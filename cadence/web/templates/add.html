@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% from "_pond.html" import empty with context %}
+{% block title %}Add · Cadence{% endblock %}
+{% block body %}
+<div class="content">
+  <h1 style="font-size:36px;text-shadow:4px 4px 0 var(--pond-deep)">Add</h1>
+  <form class="searchbar" role="search" action="/add" style="max-width:none">
+    <label class="sr-only" for="q">Search the ledger</label>
+    <input id="q" name="q" type="search" value="{{ q }}" placeholder="Search artists in your ledger" autocomplete="off" autofocus>
+    <button class="btn notch bevel press" type="submit">Search</button>
+  </form>
+  {% if q %}
+    {% if hits %}
+    <section class="grid" aria-label="Results">
+      {% for r in hits %}
+      <a class="card notch bevel" href="/artist/{{ r.artist_id }}" style="text-decoration:none;color:var(--foam)">
+        <span class="tag">ARTIST</span><h3>{{ r.artist }}</h3>
+        <p>{{ r.recordings_owned }} of {{ r.recordings_total }} recordings owned</p>
+      </a>
+      {% endfor %}
+    </section>
+    {% else %}
+      {% call empty("Nothing by that name", "pond") %}<p>No artist called “{{ q }}” is in the ledger yet.</p>{% endcall %}
+    {% endif %}
+  {% else %}
+    {% call empty("Cast a line", "reeds") %}
+      <p>Search the artists already in your ledger. Searching Tidal and pasting links will land here once requests are wired up; for now <code>cadence sync-catalog --artist "Name"</code> brings a new artist in.</p>
+    {% endcall %}
+  {% endif %}
+</div>
+{% endblock %}

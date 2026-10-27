@@ -1,0 +1,173 @@
+{# Pixel sprites ported from the koi-pond design (ui/design/*.dc.html). Every sprite is inline SVG on an integer
+   grid, drawn at an exact multiple (`scale`). Shared shapes live once in sprite_defs() (included in base.html). #}
+
+{% macro sprite_defs() %}
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+<defs>
+<g id="koi-b"><rect x="22" y="5" width="10" height="1"/><rect x="18" y="6" width="18" height="1"/><rect x="16" y="7" width="23" height="1"/><rect x="14" y="8" width="27" height="1"/><rect x="13" y="9" width="29" height="1"/><rect x="12" y="10" width="31" height="1"/><rect x="12" y="11" width="32" height="2"/><rect x="12" y="13" width="31" height="1"/><rect x="13" y="14" width="29" height="1"/><rect x="14" y="15" width="27" height="1"/><rect x="16" y="16" width="23" height="1"/><rect x="18" y="17" width="18" height="1"/><rect x="22" y="18" width="10" height="1"/></g>
+<g id="koi-t"><rect x="0" y="1" width="3" height="1"/><rect x="0" y="2" width="5" height="1"/><rect x="1" y="3" width="6" height="1"/><rect x="2" y="4" width="7" height="1"/><rect x="3" y="5" width="7" height="1"/><rect x="5" y="6" width="6" height="1"/><rect x="6" y="7" width="6" height="1"/><rect x="8" y="8" width="5" height="1"/><rect x="9" y="9" width="4" height="1"/><rect x="10" y="10" width="3" height="4"/><rect x="9" y="14" width="4" height="1"/><rect x="8" y="15" width="5" height="1"/><rect x="6" y="16" width="6" height="1"/><rect x="5" y="17" width="6" height="1"/><rect x="3" y="18" width="7" height="1"/><rect x="2" y="19" width="7" height="1"/><rect x="1" y="20" width="6" height="1"/><rect x="0" y="21" width="5" height="1"/><rect x="0" y="22" width="3" height="1"/></g>
+<g id="koi-ft"><rect x="26" y="1" width="3" height="1"/><rect x="26" y="2" width="5" height="1"/><rect x="27" y="3" width="5" height="1"/><rect x="28" y="4" width="4" height="1"/></g>
+<g id="koi-fb"><rect x="28" y="19" width="4" height="1"/><rect x="27" y="20" width="5" height="1"/><rect x="26" y="21" width="5" height="1"/><rect x="26" y="22" width="3" height="1"/></g>
+<g id="koi-p"><rect x="19" y="3" width="2" height="1"/><rect x="19" y="4" width="3" height="1"/><rect x="19" y="19" width="3" height="1"/><rect x="19" y="20" width="2" height="1"/></g>
+<g id="lily-pad"><rect x="9" y="2" width="3" height="1"/><rect x="8" y="3" width="4" height="1"/><rect x="6" y="4" width="6" height="1"/><rect x="17" y="4" width="1" height="1"/><rect x="5" y="5" width="7" height="1"/><rect x="17" y="5" width="2" height="1"/><rect x="4" y="6" width="8" height="1"/><rect x="16" y="6" width="4" height="1"/><rect x="3" y="7" width="9" height="1"/><rect x="16" y="7" width="5" height="1"/><rect x="3" y="8" width="9" height="1"/><rect x="15" y="8" width="6" height="1"/><rect x="2" y="9" width="10" height="1"/><rect x="15" y="9" width="7" height="1"/><rect x="2" y="10" width="10" height="2"/><rect x="14" y="10" width="8" height="2"/><rect x="2" y="12" width="10" height="1"/><rect x="13" y="12" width="9" height="1"/><rect x="2" y="13" width="20" height="4"/><rect x="3" y="17" width="18" height="2"/><rect x="4" y="19" width="16" height="1"/><rect x="5" y="20" width="14" height="1"/><rect x="6" y="21" width="12" height="1"/><rect x="8" y="22" width="8" height="1"/><rect x="9" y="23" width="6" height="1"/></g>
+<g id="vin-disc"><rect x="13" y="1" width="6" height="1"/><rect x="11" y="2" width="10" height="1"/><rect x="8" y="3" width="16" height="1"/><rect x="7" y="4" width="18" height="1"/><rect x="6" y="5" width="20" height="1"/><rect x="5" y="6" width="22" height="1"/><rect x="4" y="7" width="24" height="1"/><rect x="3" y="8" width="26" height="1"/><rect x="2" y="9" width="28" height="3"/><rect x="1" y="12" width="30" height="4"/><rect x="0" y="16" width="32" height="2"/><rect x="1" y="18" width="30" height="4"/><rect x="2" y="22" width="28" height="3"/><rect x="3" y="25" width="26" height="1"/><rect x="4" y="26" width="24" height="1"/><rect x="5" y="27" width="22" height="1"/><rect x="6" y="28" width="20" height="1"/><rect x="7" y="29" width="18" height="1"/><rect x="8" y="30" width="16" height="1"/><rect x="11" y="31" width="10" height="1"/><rect x="13" y="32" width="6" height="1"/></g>
+<pattern id="koi-check" width="2" height="2" patternUnits="userSpaceOnUse"><rect x="0" y="0" width="1" height="1" fill="#000"/><rect x="1" y="1" width="1" height="1" fill="#000"/></pattern>
+<pattern id="koi-scale" width="4" height="2" patternUnits="userSpaceOnUse"><rect x="0" y="0" width="1" height="1" fill="#fff"/><rect x="2" y="1" width="1" height="1" fill="#fff"/></pattern>
+<clipPath id="koi-clip"><use href="#koi-b"/></clipPath>
+</defs>
+</svg>
+{% endmacro %}
+
+{# variants: kohaku = Tidal, yamabuki = OrpheusDL, kumonryu = Soulseek, showa = needs-you / alert #}
+{% set KOI = {
+  'kohaku':   {'w1':'#FFF6E8','w2':'#D9CDBA','hl':'#FFFFFF','o1':'#F06A2A','o2':'#B8401F','o3':'#FF9A55','f1':'#F4D9BC','f2':'#D9A57A','k':'#14232A','ol':'#3A2018'},
+  'yamabuki': {'w1':'#F7C948','w2':'#C9952A','hl':'#FFF0A8','o1':'#E89A2A','o2':'#B4701C','o3':'#FFE08A','f1':'#F7DFA0','f2':'#D9AE5A','k':'#14232A','ol':'#4A3010'},
+  'showa':    {'w1':'#FFF6E8','w2':'#CFC3B0','hl':'#FFFFFF','o1':'#E0502A','o2':'#1C2226','o3':'#FF8450','f1':'#E9DCCB','f2':'#2A3338','k':'#0B1418','ol':'#0B1418'},
+  'kumonryu': {'w1':'#E9EEF0','w2':'#B5C0C4','hl':'#FFFFFF','o1':'#24323A','o2':'#0E181D','o3':'#4A5E68','f1':'#C8D2D6','f2':'#6F7F86','k':'#0B1418','ol':'#121C21'},
+} %}
+
+{% macro koi(scale=2, variant='kohaku', swim=False, wag=True, label=None) %}
+{% set c = KOI.get(variant, KOI['kohaku']) %}
+{% set still = '' if wag else ' koi-still' %}
+<span class="sprite{{ ' koi-drift' if swim }}" style="width:{{ 52*scale }}px;height:{{ 28*scale }}px">
+<svg class="px" width="{{ 52*scale }}" height="{{ 28*scale }}" viewBox="-1 -1 52 28" {% if label %}role="img" aria-label="{{ label }}"{% else %}aria-hidden="true"{% endif %} style="overflow:visible">
+<g transform="translate(2 3)" fill="#06141A" opacity="0.4"><use href="#koi-b"/><use href="#koi-t"/><use href="#koi-ft"/><use href="#koi-fb"/></g>
+<g class="koi-tail{{ still }}">
+<g fill="{{ c.ol }}" opacity="0.7"><use href="#koi-t" x="-1"/><use href="#koi-t" x="1"/><use href="#koi-t" y="-1"/><use href="#koi-t" y="1"/></g>
+<use href="#koi-t" fill="{{ c.f1 }}"/>
+<g fill="{{ c.f2 }}"><rect x="0" y="1" width="3" height="1"/><rect x="0" y="22" width="3" height="1"/><rect x="0" y="2" width="2" height="1"/><rect x="2" y="3" width="2" height="1"/><rect x="4" y="4" width="2" height="1"/><rect x="6" y="5" width="2" height="1"/><rect x="8" y="6" width="2" height="1"/><rect x="0" y="21" width="2" height="1"/><rect x="2" y="20" width="2" height="1"/><rect x="4" y="19" width="2" height="1"/><rect x="6" y="18" width="2" height="1"/><rect x="8" y="17" width="2" height="1"/></g>
+<g fill="{{ c.o1 }}"><rect x="10" y="9" width="3" height="6"/><rect x="9" y="10" width="1" height="4"/></g>
+<g fill="{{ c.o2 }}"><rect x="10" y="13" width="3" height="2"/></g>
+</g>
+<g fill="{{ c.ol }}" opacity="0.7"><use href="#koi-p" x="-1"/><use href="#koi-p" x="1"/><use href="#koi-p" y="-1"/><use href="#koi-p" y="1"/></g>
+<use href="#koi-p" fill="{{ c.f1 }}"/>
+<g fill="{{ c.f2 }}"><rect x="19" y="3" width="2" height="1"/><rect x="19" y="20" width="2" height="1"/></g>
+<g class="koi-fin-t{{ still }}">
+<g fill="{{ c.ol }}" opacity="0.7"><use href="#koi-ft" x="-1"/><use href="#koi-ft" x="1"/><use href="#koi-ft" y="-1"/><use href="#koi-ft" y="1"/></g>
+<use href="#koi-ft" fill="{{ c.f1 }}"/>
+<g fill="{{ c.f2 }}"><rect x="26" y="1" width="3" height="1"/><rect x="27" y="2" width="1" height="1"/><rect x="29" y="3" width="1" height="1"/></g>
+</g>
+<g class="koi-fin-b{{ still }}">
+<g fill="{{ c.ol }}" opacity="0.7"><use href="#koi-fb" x="-1"/><use href="#koi-fb" x="1"/><use href="#koi-fb" y="-1"/><use href="#koi-fb" y="1"/></g>
+<use href="#koi-fb" fill="{{ c.f1 }}"/>
+<g fill="{{ c.f2 }}"><rect x="26" y="22" width="3" height="1"/><rect x="27" y="21" width="1" height="1"/><rect x="29" y="20" width="1" height="1"/></g>
+</g>
+<g fill="{{ c.ol }}"><use href="#koi-b" x="-1"/><use href="#koi-b" x="1"/><use href="#koi-b" y="-1"/><use href="#koi-b" y="1"/></g>
+<use href="#koi-b" fill="{{ c.w1 }}"/>
+<g fill="{{ c.w2 }}"><rect x="16" y="16" width="23" height="1"/><rect x="18" y="17" width="18" height="1"/><rect x="22" y="18" width="10" height="1"/><rect x="12" y="13" width="2" height="1"/><rect x="13" y="14" width="2" height="1"/><rect x="42" y="12" width="1" height="2"/></g>
+<rect x="13" y="14" width="29" height="1" fill="url(#koi-check)" opacity="0.18"/>
+<rect x="14" y="15" width="27" height="1" fill="url(#koi-check)" opacity="0.28"/>
+<g fill="{{ c.hl }}"><rect x="19" y="6" width="6" height="1"/><rect x="17" y="7" width="4" height="1"/><rect x="15" y="8" width="3" height="1"/><rect x="41" y="10" width="1" height="1"/><rect x="42" y="11" width="1" height="1"/></g>
+<g fill="{{ c.o1 }}"><rect x="33" y="7" width="5" height="1"/><rect x="32" y="8" width="8" height="1"/><rect x="32" y="9" width="9" height="1"/><rect x="33" y="10" width="8" height="1"/><rect x="34" y="11" width="7" height="2"/><rect x="33" y="13" width="8" height="1"/><rect x="32" y="14" width="8" height="1"/><rect x="32" y="15" width="7" height="1"/><rect x="33" y="16" width="4" height="1"/><rect x="22" y="5" width="8" height="1"/><rect x="20" y="6" width="12" height="1"/><rect x="18" y="7" width="13" height="1"/><rect x="17" y="8" width="13" height="1"/><rect x="18" y="9" width="11" height="1"/><rect x="20" y="10" width="8" height="1"/><rect x="22" y="11" width="5" height="1"/><rect x="24" y="14" width="6" height="1"/><rect x="23" y="15" width="8" height="1"/><rect x="24" y="16" width="6" height="1"/><rect x="25" y="17" width="4" height="1"/><rect x="14" y="9" width="4" height="1"/><rect x="13" y="10" width="6" height="1"/><rect x="13" y="11" width="7" height="1"/><rect x="13" y="12" width="6" height="1"/><rect x="14" y="13" width="4" height="1"/></g>
+<g fill="{{ c.o2 }}"><rect x="32" y="15" width="7" height="1"/><rect x="33" y="16" width="4" height="1"/><rect x="38" y="13" width="3" height="2"/><rect x="20" y="10" width="8" height="1"/><rect x="22" y="11" width="5" height="1"/><rect x="24" y="16" width="6" height="1"/><rect x="25" y="17" width="4" height="1"/><rect x="13" y="12" width="6" height="1"/><rect x="14" y="13" width="4" height="1"/></g>
+<g fill="{{ c.o3 }}"><rect x="33" y="7" width="3" height="1"/><rect x="32" y="8" width="3" height="1"/><rect x="22" y="5" width="5" height="1"/><rect x="20" y="6" width="4" height="1"/><rect x="18" y="7" width="3" height="1"/><rect x="24" y="14" width="3" height="1"/><rect x="14" y="9" width="3" height="1"/></g>
+<g clip-path="url(#koi-clip)"><rect x="12" y="5" width="32" height="14" fill="url(#koi-scale)" opacity="0.16"/></g>
+<g fill="{{ c.k }}"><rect x="36" y="8" width="2" height="1"/><rect x="36" y="15" width="2" height="1"/></g>
+<g fill="{{ c.hl }}"><rect x="37" y="8" width="1" height="1" opacity="0.8"/><rect x="37" y="15" width="1" height="1" opacity="0.8"/></g>
+<g fill="{{ c.f2 }}"><rect x="44" y="10" width="1" height="1"/><rect x="44" y="13" width="1" height="1"/><rect x="45" y="9" width="1" height="1"/><rect x="45" y="14" width="1" height="1"/></g>
+</svg></span>
+{% endmacro %}
+
+{# `offset` (seconds) desyncs several ripples on one page. #}
+{% macro ripple(scale=4, color='#9FF2DF', offset=0, animate=True) %}
+<span class="sprite{{ '' if animate else ' rip-static' }}" style="width:{{ 24*scale }}px;height:{{ 12*scale }}px">
+<svg class="px" width="{{ 24*scale }}" height="{{ 12*scale }}" viewBox="0 0 24 12" aria-hidden="true">
+<g class="rip-f" fill="{{ color }}" opacity="0.95" style="animation-delay:{{ -offset }}s"><rect x="10" y="5" width="4" height="1"/><rect x="9" y="6" width="1" height="1"/><rect x="14" y="6" width="1" height="1"/><rect x="10" y="7" width="4" height="1"/></g>
+<g class="rip-f rip-f2" fill="{{ color }}" style="animation-delay:{{ 0.4 - offset }}s"><g opacity="0.7"><rect x="8" y="3" width="8" height="1"/><rect x="6" y="4" width="2" height="1"/><rect x="16" y="4" width="2" height="1"/><rect x="5" y="5" width="1" height="2"/><rect x="18" y="5" width="1" height="2"/><rect x="6" y="7" width="2" height="1"/><rect x="16" y="7" width="2" height="1"/><rect x="8" y="8" width="8" height="1"/></g><rect x="11" y="6" width="2" height="1" opacity="0.35"/></g>
+<g class="rip-f rip-f3" fill="{{ color }}" style="animation-delay:{{ 0.8 - offset }}s"><g opacity="0.35"><rect x="6" y="1" width="12" height="1"/><rect x="3" y="2" width="3" height="1"/><rect x="18" y="2" width="3" height="1"/><rect x="2" y="3" width="1" height="2"/><rect x="21" y="3" width="1" height="2"/><rect x="1" y="5" width="1" height="2"/><rect x="22" y="5" width="1" height="2"/><rect x="2" y="7" width="1" height="2"/><rect x="21" y="7" width="1" height="2"/><rect x="3" y="9" width="3" height="1"/><rect x="18" y="9" width="3" height="1"/><rect x="6" y="10" width="12" height="1"/></g><g opacity="0.2"><rect x="9" y="5" width="6" height="1"/><rect x="9" y="7" width="6" height="1"/></g></g>
+</svg></span>
+{% endmacro %}
+
+{% macro lily(scale=3, bloom=True, animate=True) %}
+<span class="sprite{{ ' lily-bob' if animate }}" style="width:{{ 24*scale }}px;height:{{ 25*scale }}px">
+<svg class="px" width="{{ 24*scale }}" height="{{ 25*scale }}" viewBox="0 0 24 25" aria-hidden="true">
+<use href="#lily-pad" x="1" y="1" fill="#06141A" opacity="0.4"/>
+<use href="#lily-pad" fill="#5FAF5A"/>
+<g fill="#3F8A43"><rect x="3" y="18" width="18" height="1"/><rect x="4" y="19" width="16" height="1"/><rect x="5" y="20" width="14" height="1"/><rect x="6" y="21" width="12" height="1"/><rect x="8" y="22" width="8" height="1"/><rect x="9" y="23" width="6" height="1"/><rect x="21" y="13" width="1" height="4"/><rect x="20" y="17" width="1" height="1"/><rect x="21" y="9" width="1" height="4"/></g>
+<g fill="#8AD47A"><rect x="9" y="2" width="3" height="1"/><rect x="8" y="3" width="2" height="1"/><rect x="6" y="4" width="2" height="1"/><rect x="5" y="5" width="1" height="1"/><rect x="4" y="6" width="1" height="1"/><rect x="3" y="7" width="1" height="2"/><rect x="2" y="9" width="1" height="3"/><rect x="17" y="4" width="1" height="1"/><rect x="17" y="5" width="1" height="1"/></g>
+<g fill="#A8E08F"><rect x="10" y="2" width="1" height="1"/><rect x="2" y="10" width="1" height="1"/></g>
+<g fill="#4A9A48"><rect x="3" y="13" width="9" height="1"/><rect x="13" y="13" width="8" height="1"/><rect x="12" y="14" width="1" height="8"/><rect x="11" y="14" width="1" height="1"/><rect x="10" y="15" width="1" height="1"/><rect x="9" y="16" width="1" height="1"/><rect x="8" y="17" width="1" height="1"/><rect x="7" y="18" width="1" height="1"/><rect x="13" y="14" width="1" height="1"/><rect x="14" y="15" width="1" height="1"/><rect x="15" y="16" width="1" height="1"/><rect x="16" y="17" width="1" height="1"/><rect x="17" y="18" width="1" height="1"/><rect x="11" y="12" width="1" height="1"/><rect x="10" y="11" width="1" height="1"/><rect x="9" y="10" width="1" height="1"/><rect x="16" y="11" width="1" height="1"/><rect x="18" y="10" width="1" height="1"/></g>
+<rect x="12" y="13" width="1" height="1" fill="#3F8A43"/>
+{% if bloom %}
+<rect x="5" y="9" width="6" height="1" fill="#3F8A43"/>
+<g class="{{ 'lily-sway' if animate }}">
+<g fill="#F7B8CF"><rect x="7" y="3" width="2" height="1"/><rect x="6" y="4" width="4" height="1"/><rect x="4" y="5" width="2" height="2"/><rect x="10" y="5" width="2" height="2"/><rect x="4" y="7" width="8" height="1"/></g>
+<g fill="#FFE6EF"><rect x="7" y="4" width="1" height="1"/><rect x="6" y="5" width="4" height="2"/><rect x="4" y="5" width="1" height="1"/></g>
+<g fill="#D9779A"><rect x="5" y="8" width="6" height="1"/><rect x="11" y="6" width="1" height="1"/><rect x="9" y="5" width="1" height="1"/></g>
+<rect x="7" y="6" width="2" height="1" fill="#F4D35E"/><rect x="8" y="5" width="1" height="1" fill="#F4D35E"/>
+</g>
+{% endif %}
+</svg></span>
+{% endmacro %}
+
+{# The record spins while something is fetching; labelColor picks the label (teal / lily / koi). #}
+{% macro vinyl(scale=3, playing=True, label_color='#4FE0C1') %}
+{% set shade = {'#4FE0C1':'#2E9C88','#8AD47A':'#5FAF5A','#F4A640':'#C47A22'}.get(label_color, '#2E9C88') %}
+<span class="sprite" style="width:{{ 40*scale }}px;height:{{ 34*scale }}px">
+<svg class="px" width="{{ 40*scale }}" height="{{ 34*scale }}" viewBox="0 0 40 34" role="img" aria-label="{{ 'Record spinning' if playing else 'Record stopped' }}">
+<use href="#vin-disc" x="1" y="1" fill="#06141A" opacity="0.5"/>
+<use href="#vin-disc" fill="#101A1F"/>
+<g fill="#18262C"><rect x="4" y="16" width="1" height="2"/><rect x="27" y="16" width="1" height="2"/><rect x="15" y="4" width="2" height="1"/><rect x="15" y="30" width="2" height="1"/><rect x="7" y="9" width="1" height="1"/><rect x="24" y="25" width="1" height="1"/><rect x="24" y="9" width="1" height="1"/><rect x="7" y="25" width="1" height="1"/></g>
+<g fill="#33464D"><rect x="6" y="12" width="1" height="2"/><rect x="7" y="11" width="1" height="1"/><rect x="10" y="8" width="1" height="1"/><rect x="11" y="7" width="2" height="1"/><rect x="9" y="12" width="1" height="2"/><rect x="10" y="11" width="1" height="1"/><rect x="11" y="10" width="2" height="1"/><rect x="25" y="20" width="1" height="2"/><rect x="24" y="22" width="1" height="1"/><rect x="21" y="25" width="1" height="1"/><rect x="19" y="26" width="2" height="1"/><rect x="22" y="20" width="1" height="2"/><rect x="21" y="22" width="1" height="1"/><rect x="19" y="23" width="2" height="1"/></g>
+<g fill="#5E7A82"><rect x="8" y="10" width="1" height="1"/><rect x="9" y="9" width="1" height="1"/><rect x="13" y="1" width="6" height="1"/></g>
+<g class="{{ 'vin-spin' if playing }}">
+<g fill="{{ label_color }}"><rect x="14" y="11" width="4" height="1"/><rect x="13" y="12" width="6" height="1"/><rect x="12" y="13" width="8" height="1"/><rect x="11" y="14" width="10" height="2"/><rect x="10" y="16" width="12" height="2"/><rect x="11" y="18" width="10" height="2"/><rect x="12" y="20" width="8" height="1"/><rect x="13" y="21" width="6" height="1"/><rect x="14" y="22" width="4" height="1"/></g>
+<g fill="{{ shade }}"><rect x="16" y="18" width="5" height="2"/><rect x="16" y="20" width="4" height="1"/><rect x="16" y="21" width="3" height="1"/><rect x="16" y="22" width="2" height="1"/><rect x="20" y="16" width="2" height="2"/></g>
+<g fill="#FFFFFF" opacity="0.45"><rect x="13" y="12" width="3" height="1"/><rect x="12" y="13" width="2" height="1"/></g>
+<rect x="12" y="15" width="1" height="2" fill="#F4D9BC"/><rect x="13" y="15" width="4" height="1" fill="#F06A2A"/><rect x="13" y="16" width="3" height="1" fill="#FFF6E8"/>
+<g fill="#0F2B33" opacity="0.55"><rect x="13" y="19" width="6" height="1"/><rect x="14" y="21" width="3" height="1"/></g>
+</g>
+<rect x="15" y="16" width="2" height="2" fill="#DDF3EC"/><rect x="16" y="17" width="1" height="1" fill="#8FB8B0"/>
+<rect x="37" y="18" width="2" height="4" fill="#5D8580"/>
+<g fill="#8FB8B0"><rect x="34" y="2" width="4" height="1"/><rect x="33" y="3" width="6" height="4"/><rect x="34" y="7" width="4" height="1"/></g>
+<rect x="34" y="3" width="2" height="1" fill="#DDF3EC"/><rect x="33" y="6" width="6" height="1" fill="#5D8580"/><rect x="35" y="4" width="2" height="2" fill="#14232A"/>
+{% if playing %}
+<g fill="#B9D8D1"><rect x="35" y="7" width="1" height="2"/><rect x="34" y="9" width="1" height="1"/><rect x="33" y="10" width="1" height="1"/><rect x="32" y="11" width="1" height="1"/><rect x="31" y="12" width="1" height="1"/><rect x="29" y="13" width="2" height="1"/><rect x="28" y="14" width="1" height="1"/></g>
+<rect x="25" y="14" width="3" height="2" fill="#DDF3EC"/><rect x="25" y="15" width="1" height="1" fill="#F4A640"/>
+{% else %}
+<rect x="36" y="7" width="1" height="12" fill="#B9D8D1"/><rect x="35" y="19" width="3" height="2" fill="#DDF3EC"/>
+{% endif %}
+</svg></span>
+{% endmacro %}
+
+{# Analog VU meter on a warm cream face. active = needle dancing, else resting. #}
+{% macro vu(scale=3, active=True) %}
+<span class="sprite" style="width:{{ 40*scale }}px;height:{{ 28*scale }}px">
+<svg class="px" width="{{ 40*scale }}" height="{{ 28*scale }}" viewBox="0 0 40 28" role="img" aria-label="{{ 'VU meter bouncing' if active else 'VU meter at rest' }}">
+<rect width="40" height="28" fill="#1F5560"/><rect width="40" height="1" fill="#3A8494"/><rect width="1" height="28" fill="#2E7080"/><rect y="27" width="40" height="1" fill="#0F3540"/><rect x="39" width="1" height="28" fill="#0F3540"/>
+<rect x="2" y="2" width="36" height="19" fill="#0B1F26"/><rect x="3" y="3" width="34" height="17" fill="#F4DFA8"/><rect x="3" y="3" width="34" height="1" fill="#FFF0C8"/><rect x="5" y="4" width="30" height="1" fill="#FFF0C8" opacity="0.6"/>
+<rect x="3" y="18" width="34" height="2" fill="#E2C784"/><rect x="3" y="17" width="34" height="1" fill="#E2C784" opacity="0.5"/>
+<g fill="#14232A"><rect x="10" y="12" width="1" height="2"/><rect x="11" y="10" width="1" height="2"/><rect x="12" y="10" width="1" height="1"/><rect x="13" y="9" width="2" height="1"/><rect x="15" y="8" width="2" height="1"/><rect x="17" y="7" width="8" height="1"/><rect x="11" y="14" width="1" height="1"/><rect x="15" y="9" width="1" height="1"/><rect x="20" y="8" width="1" height="1"/><rect x="24" y="9" width="1" height="1"/></g>
+<g fill="#D9452B"><rect x="25" y="8" width="1" height="1"/><rect x="26" y="9" width="2" height="1"/><rect x="28" y="10" width="1" height="2"/><rect x="29" y="12" width="1" height="2"/><rect x="26" y="10" width="2" height="1"/><rect x="28" y="12" width="1" height="1"/></g>
+<g fill="#14232A"><rect x="17" y="13" width="1" height="2"/><rect x="18" y="15" width="1" height="1"/><rect x="19" y="13" width="1" height="2"/><rect x="21" y="13" width="1" height="3"/><rect x="22" y="15" width="1" height="1"/><rect x="23" y="13" width="1" height="3"/><rect x="7" y="13" width="2" height="1"/></g>
+<g fill="#D9452B"><rect x="31" y="13" width="3" height="1"/><rect x="32" y="12" width="1" height="3"/></g>
+<g class="{{ 'vu-needle' if active else 'vu-rest' }}"><rect x="21" y="9" width="1" height="10" fill="#06141A" opacity="0.18"/><rect x="20" y="8" width="1" height="11" fill="#14232A"/><rect x="20" y="8" width="1" height="2" fill="#D9452B"/></g>
+<rect x="15" y="18" width="11" height="2" fill="#1C2A30"/><rect x="15" y="18" width="11" height="1" fill="#33464D"/><rect x="19" y="18" width="3" height="1" fill="#5E7A82"/>
+<rect x="2" y="22" width="36" height="4" fill="#163C46"/><rect x="2" y="22" width="36" height="1" fill="#1F5560"/>
+<rect x="5" y="23" width="3" height="3" fill="#8FB8B0"/><rect x="5" y="23" width="1" height="1" fill="#DDF3EC"/><rect x="7" y="25" width="1" height="1" fill="#5D8580"/>
+<rect x="10" y="23" width="3" height="3" fill="#8FB8B0"/><rect x="10" y="23" width="1" height="1" fill="#DDF3EC"/><rect x="12" y="25" width="1" height="1" fill="#5D8580"/>
+<rect x="28" y="24" width="2" height="1" fill="#4FE0C1"/><rect x="32" y="24" width="2" height="1" fill="#E5603C" class="{{ 'vu-led' if active else 'vu-led-off' }}"/>
+</svg></span>
+{% endmacro %}
+
+{# Cassette: reels spin while the card syncs. #}
+{% macro tape(scale=3, playing=True) %}
+<span class="sprite" style="width:{{ 40*scale }}px;height:{{ 26*scale }}px">
+<svg class="px" width="{{ 40*scale }}" height="{{ 26*scale }}" viewBox="0 0 40 26" role="img" aria-label="{{ 'Cassette playing' if playing else 'Cassette stopped' }}">
+<g fill="#06141A" opacity="0.4"><rect x="2" y="2" width="38" height="24"/></g>
+<rect x="1" width="38" height="1" fill="#B9D8D1"/><rect y="1" width="40" height="24" fill="#8FB8B0"/><rect x="1" y="25" width="38" height="1" fill="#5D8580"/><rect y="1" width="1" height="24" fill="#A9CCC5"/><rect x="39" y="1" width="1" height="24" fill="#5D8580"/><rect x="1" y="1" width="38" height="1" fill="#A9CCC5"/>
+<g fill="#14232A"><rect x="2" y="2" width="1" height="1"/><rect x="37" y="2" width="1" height="1"/><rect x="2" y="23" width="1" height="1"/><rect x="37" y="23" width="1" height="1"/><rect x="19" y="23" width="2" height="1"/></g>
+<rect x="3" y="3" width="34" height="14" fill="#DDF3EC"/><rect x="3" y="3" width="34" height="2" fill="#F4A640"/><rect x="3" y="4" width="34" height="1" fill="#C47A22"/><rect x="3" y="16" width="34" height="1" fill="#B9D8D1"/>
+<g fill="#14232A"><rect x="6" y="8" width="1" height="1"/><rect x="5" y="9" width="1" height="3"/><rect x="7" y="9" width="1" height="3"/><rect x="6" y="10" width="1" height="1"/></g>
+<g fill="#5E7A82"><rect x="9" y="6" width="5" height="1"/><rect x="15" y="6" width="3" height="1"/><rect x="19" y="6" width="7" height="1"/><rect x="27" y="6" width="2" height="1"/></g>
+<rect x="31" y="8" width="1" height="2" fill="#F4D9BC"/><rect x="32" y="8" width="3" height="1" fill="#F06A2A"/><rect x="32" y="9" width="2" height="1" fill="#FFF6E8"/>
+<rect x="10" y="7" width="20" height="8" fill="#B9D8D1"/><rect x="11" y="8" width="18" height="6" fill="#1F5560"/><rect x="11" y="8" width="18" height="1" fill="#2A6B78"/>
+<g fill="#4A3326"><rect x="12" y="8" width="5" height="1"/><rect x="11" y="9" width="7" height="4"/><rect x="12" y="13" width="5" height="1"/><rect x="24" y="9" width="3" height="1"/><rect x="23" y="10" width="5" height="3"/><rect x="24" y="13" width="3" height="1"/><rect x="17" y="13" width="7" height="1"/></g>
+<g fill="#6B4B38"><rect x="12" y="9" width="3" height="1"/><rect x="24" y="10" width="2" height="1"/></g>
+<g class="{{ 'tape-hub-l' if playing }}"><rect x="14" y="10" width="1" height="3" fill="#DDF3EC"/><rect x="13" y="11" width="3" height="1" fill="#DDF3EC"/><rect x="13" y="10" width="1" height="1" fill="#8FB8B0"/><rect x="15" y="12" width="1" height="1" fill="#8FB8B0"/></g>
+<g class="{{ 'tape-hub-r' if playing }}"><rect x="25" y="10" width="1" height="3" fill="#DDF3EC"/><rect x="24" y="11" width="3" height="1" fill="#DDF3EC"/><rect x="24" y="10" width="1" height="1" fill="#8FB8B0"/><rect x="26" y="12" width="1" height="1" fill="#8FB8B0"/></g>
+<rect x="11" y="13" width="18" height="1" fill="#0F2B33" opacity="0.4"/>
+<rect x="8" y="19" width="24" height="1" fill="#5D8580"/><rect x="7" y="20" width="26" height="1" fill="#5D8580"/><rect x="6" y="21" width="28" height="4" fill="#5D8580"/><rect x="8" y="19" width="24" height="1" fill="#7FA39D"/>
+<g fill="#14232A"><rect x="10" y="22" width="2" height="2"/><rect x="28" y="22" width="2" height="2"/><rect x="15" y="22" width="1" height="1"/><rect x="24" y="22" width="1" height="1"/></g>
+</svg></span>
+{% endmacro %}

@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% from "_pond.html" import empty with context %}
+{% block title %}Not found · Cadence{% endblock %}
+{% block body %}<div class="content">
+{% call empty("That fish got away", "pond") %}<p>There is nothing at this address. <a href="/library">Back to the library</a>.</p>{% endcall %}
+</div>{% endblock %}

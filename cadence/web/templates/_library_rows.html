@@ -1,0 +1,13 @@
+{% from "_pond.html" import empty with context %}
+{% for r in rows %}
+<tr>
+  <td><a href="/artist/{{ r.artist_id }}">{{ r.artist }}{% if r.tidal_match == 'ambiguous' %} <span class="badge notch b-lossy" style="font-size:10px;padding:3px 7px">Which one?</span>{% endif %}</a></td>
+  <td class="num"><span>{{ r.recordings_owned }}/{{ r.recordings_total }}</span></td>
+  <td class="num"><span>{{ r.missing }}</span></td>
+  <td><span><div class="meter" role="meter" aria-label="Owned" aria-valuemin="0" aria-valuemax="{{ r.recordings_total }}" aria-valuenow="{{ r.recordings_owned }}"><i style="width:{{ (100 * r.recordings_owned / r.recordings_total)|round|int if r.recordings_total else 0 }}%"></i></div></span></td>
+  <td class="num"><span>{{ r.lossy or '' }}</span></td>
+  <td class="num"><span>{{ r.unmatched_files or '' }}</span></td>
+</tr>
+{% else %}
+<tr><td colspan="6"><span style="text-align:center;padding:32px 14px;color:var(--mist)">{% if q %}No artist called “{{ q }}” swims here. Check the spelling, or add them from <a href="/add?q={{ q|urlencode }}">Add</a>.{% else %}Nobody here yet. Import your library and the artists will surface.{% endif %}</span></td></tr>
+{% endfor %}

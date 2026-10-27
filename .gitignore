@@ -19,3 +19,4 @@ spikes/out/
 *.env
 *token*.json
 cookies.txt
+*.egg-info/

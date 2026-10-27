@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "_pond.html" import pond, empty, badge with context %}
+{% from "_sprites.html" import koi, lily with context %}
+{% block title %}{{ a.artist }} · Cadence{% endblock %}
+{% block body %}
+<div class="content">
+  {% call pond(tall=True) %}<h1>{{ a.artist }}</h1><span class="label">{{ 'Following' if a.followed else 'Not following' }} · default {{ a.default_dest }}</span>{% endcall %}
+
+  <div class="tiles">
+    <div class="tile notch bevel good"><span class="n">{{ a.recordings_owned }}</span><span class="label">Owned</span></div>
+    <div class="tile notch bevel"><span class="n">{{ a.missing_main }}</span><span class="label">Missing</span></div>
+    <div class="tile notch bevel {{ 'hot' if a.lossy_count }}"><span class="n">{{ a.lossy_count }}</span><span class="label">Lossy</span></div>
+    <div class="tile notch bevel"><span class="n">{{ a.appears_on }}</span><span class="label">Appears on</span></div>
+  </div>
+
+  {% if a.tidal_match == 'ambiguous' %}
+  <article class="card gold notch bevel"><span class="tag">WHICH ONE?</span><h3>More than one Tidal artist has this name</h3>
+  <p>Cadence will not guess. Until you pick, the releases below may belong to a different artist.</p></article>
+  {% endif %}
+
+  <h2 style="font-size:24px">Releases</h2>
+  {% if a.releases %}
+  <section class="grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr))" aria-label="Releases">
+    {% for r in a.releases %}
+    <article class="release notch bevel">
+      <div class="cover notch" aria-hidden="true">{{ koi(1, 'kohaku', wag=False) if r.state == 'owned' else lily(2, bloom=(r.state == 'partial'), animate=False) }}</div>
+      <h3>{{ r.title }}</h3>
+      <span class="sub">{{ r.type|capitalize }}{% if r.date %} · {{ r.date[:4] }}{% endif %}{% if r.editions > 1 %} · {{ r.editions }} editions{% endif %}</span>
+      {{ badge(r.state, r.owned, r.total) }}
+    </article>
+    {% endfor %}
+  </section>
+  {% else %}
+    {% call empty("No releases yet", "reeds") %}<p>The catalogue has not been synced for this artist. <code>cadence sync-catalog --artist "{{ a.artist }}"</code></p>{% endcall %}
+  {% endif %}
+
+  {% if a.missing_recordings %}
+  <h2 style="font-size:24px">Missing recordings</h2>
+  <div class="tblwrap notch"><ul class="tracks">
+    {% for m in a.missing_recordings %}
+    <li><span style="flex:1">{{ m.title }}{% if m.variant %} <span class="label">{{ m.variant }}</span>{% endif %}</span><span class="sub label">{{ m.releases|join(', ') }}</span></li>
+    {% endfor %}
+  </ul></div>
+  {% endif %}
+
+  {% if a.lossy_files %}
+  <h2 style="font-size:24px">Held as lossy</h2>
+  <div class="tblwrap notch"><ul class="tracks">{% for p in a.lossy_files %}<li><span class="badge notch b-lossy">Lossy</span><span>{{ p }}</span></li>{% endfor %}</ul></div>
+  {% endif %}
+</div>
+{% endblock %}

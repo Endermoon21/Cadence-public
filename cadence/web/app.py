@@ -1,0 +1,108 @@
+"""FastAPI app for the koi-pond UI. Server-rendered Jinja; HTMX swaps fragments; no build step.
+
+The UI only reads the ledger (opened read-only) and never starts a download: `fetch --execute` stays a CLI
+decision. Run it with `python -m cadence.web` (see __main__.py)."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+from cadence.web import data
+
+HERE = Path(__file__).parent
+DEFAULT_DB = HERE.parents[1] / "data" / "cadence.db"  # same default as the CLI: project root, not the cwd
+
+NAV = [("inbox", "/", "Inbox"), ("library", "/library", "Library"), ("add", "/add", "Add"),
+       ("activity", "/activity", "Activity"), ("fiio", "/fiio", "FiiO")]
+
+
+def create_app(db_path: str | Path | None = None) -> FastAPI:
+    db_path = db_path or os.environ.get("CADENCE_DB") or DEFAULT_DB
+    app = FastAPI(title="Cadence", docs_url=None, redoc_url=None, openapi_url=None)
+    app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+    templates = Jinja2Templates(directory=HERE / "templates")
+
+    def render(request: Request, name: str, conn, active: str, status_code: int = 200, **ctx) -> HTMLResponse:
+        return templates.TemplateResponse(request, name, {"nav": NAV, "active": active, "status": data.status(conn),
+                                                          "ledger": conn is not None, **ctx},
+                                          status_code=status_code)
+
+    def with_conn(fn):
+        """Run fn(conn) with a read-only connection that is always closed."""
+        conn = data.open_ro(db_path)
+        try:
+            return fn(conn)
+        finally:
+            if conn is not None:
+                conn.close()
+
+    @app.get("/", response_class=HTMLResponse)
+    def inbox(request: Request):
+        return with_conn(lambda c: render(request, "inbox.html", c, "inbox", inbox=data.inbox(c)))
+
+    @app.get("/library", response_class=HTMLResponse)
+    def library(request: Request, q: str = "", filter: str = "", sort: str = "name"):
+        def go(c):
+            rows = data.library(c, q, filter, sort)
+            return render(request, "library.html", c, "library", rows=rows, q=q, filter=filter, sort=sort)
+        return with_conn(go)
+
+    @app.get("/library/rows", response_class=HTMLResponse)
+    def library_rows(request: Request, q: str = "", filter: str = "", sort: str = "name"):
+        """HTMX fragment: just the table body, so typing in the search box never reloads the page."""
+        def go(c):
+            rows = data.library(c, q, filter, sort)
+            return templates.TemplateResponse(request, "_library_rows.html", {"rows": rows, "q": q})
+        return with_conn(go)
+
+    @app.get("/artist/{artist_id}", response_class=HTMLResponse)
+    def artist(request: Request, artist_id: int):
+        def go(c):
+            d = data.artist(c, artist_id)
+            if d is None:
+                return render(request, "missing.html", c, "library", status_code=404)
+            return render(request, "artist.html", c, "library", a=d)
+        return with_conn(go)
+
+    @app.get("/add", response_class=HTMLResponse)
+    def add(request: Request, q: str = ""):
+        def go(c):
+            hits = data.library(c, q) if q.strip() else []
+            return render(request, "add.html", c, "add", q=q, hits=hits[:20])
+        return with_conn(go)
+
+    @app.get("/activity", response_class=HTMLResponse)
+    def activity(request: Request):
+        return with_conn(lambda c: render(request, "activity.html", c, "activity", act=data.activity(c)))
+
+    @app.get("/fiio", response_class=HTMLResponse)
+    def fiio(request: Request):
+        return with_conn(lambda c: render(request, "fiio.html", c, "fiio", cards=data.card(c)))
+
+    @app.get("/healthz")
+    def healthz():
+        return JSONResponse({"ok": True})
+
+    @app.get("/manifest.webmanifest")
+    def manifest():
+        return JSONResponse({
+            "name": "Cadence", "short_name": "Cadence", "start_url": "/", "scope": "/", "display": "standalone",
+            "background_color": "#0B1F26", "theme_color": "#0B1F26",
+            "description": "A quiet pond for your music.",
+            "icons": [{"src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
+                      {"src": "/static/icon-maskable.svg", "sizes": "any", "type": "image/svg+xml",
+                       "purpose": "maskable"}]},
+            media_type="application/manifest+json")
+
+    @app.get("/sw.js")
+    def service_worker():
+        """Served from the root so its scope covers the whole app."""
+        return Response((HERE / "static" / "sw.js").read_text(), media_type="text/javascript",
+                        headers={"Cache-Control": "no-cache"})
+
+    return app

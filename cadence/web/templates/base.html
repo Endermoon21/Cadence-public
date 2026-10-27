@@ -1,0 +1,55 @@
+{% from "_sprites.html" import sprite_defs, koi, ripple with context %}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{% block title %}Cadence{% endblock %}</title>
+<meta name="theme-color" content="#0B1F26">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/tokens.css">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/htmx.min.js" defer></script>
+<script src="/static/pond.js" defer></script>
+</head>
+<body>
+{{ sprite_defs() }}
+<template id="ripple-tpl">{{ ripple(2) }}</template>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell">
+  <nav class="rail" aria-label="Main">
+    <a class="logo" href="/" aria-label="Cadence home">{{ koi(1, 'kohaku', wag=True) }}<span>Cadence</span></a>
+    <div class="nav">
+      {% for key, href, label in nav %}
+      <a class="navlink notch" href="{{ href }}"{% if key == active %} aria-current="page"{% endif %}>
+        <svg class="ico px" viewBox="0 0 9 9" aria-hidden="true" fill="currentColor">
+        {% if key == 'inbox' %}<path d="M1 1h7v4H6v1H3V5H1zM0 6h1v2h7V6h1v3H0z"/>
+        {% elif key == 'library' %}<path d="M0 1h2v7H0zM3 1h2v7H3zM6 2h2v6H6z"/>
+        {% elif key == 'add' %}<path d="M4 1h1v3h3v1H5v3H4V5H1V4h3z"/>
+        {% elif key == 'activity' %}<path d="M0 5h2V3h1V1h1v7H3V5H2v1H0zM5 3h1v4h1V4h2v1H8v3H5z"/>
+        {% else %}<path d="M1 0h5l2 2v7H1zM3 1v2h1V1zM5 1v2h1V1z"/>{% endif %}
+        </svg>
+        <span>{{ label }}</span>
+      </a>
+      {% endfor %}
+    </div>
+    <div class="statusbox notch" aria-label="Status">
+      <span class="label">Status</span>
+      {% set t = status.tidal %}
+      <span class="row"><span>Tidal gate</span><span class="led {{ 'ok' if t == 'ok' else 'warn' if t == 'cooling' else 'off' }}">{{ 'OK' if t == 'ok' else 'COOLING' if t == 'cooling' else '—' }}</span></span>
+      <span class="row"><span>Mullvad VPN</span><span class="led off">—</span></span>
+      <span class="row"><span>FiiO card</span><span class="led {{ 'warn' if status.card else 'off' }}">{{ 'AWAY' if status.card else '—' }}</span></span>
+    </div>
+  </nav>
+  <main id="main">
+    <div class="phone-status" aria-label="Status">
+      <span>TIDAL {{ 'OK' if status.tidal == 'ok' else 'COOLING' if status.tidal == 'cooling' else '—' }}</span>
+      <span>VPN —</span><span>CARD {{ 'AWAY' if status.card else '—' }}</span>
+    </div>
+    {% block body %}{% endblock %}
+  </main>
+</div>
+</body>
+</html>
