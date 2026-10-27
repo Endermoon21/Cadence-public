@@ -144,3 +144,19 @@ def card(conn: sqlite3.Connection | None) -> list[dict]:
     if conn is None:
         return []
     return [dict(r) for r in conn.execute("SELECT uuid, label, capacity, budget, last_seen FROM card ORDER BY last_seen DESC")]
+
+
+def artist_index(conn: sqlite3.Connection | None) -> list[dict]:
+    """Small list for the command palette: id, name, and how much is missing."""
+    if conn is None:
+        return []
+    return [{"id": r["artist_id"], "name": r["artist"], "owned": r["recordings_owned"],
+             "total": r["recordings_total"], "missing": r["missing"]} for r in report.library_summary(conn)]
+
+
+def random_artist(conn: sqlite3.Connection | None) -> int | None:
+    """'Cast a net': a random artist that has something missing, else any artist."""
+    import random
+    rows = artist_index(conn)
+    pool = [r for r in rows if r["missing"]] or rows
+    return random.choice(pool)["id"] if pool else None

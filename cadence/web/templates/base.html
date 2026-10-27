@@ -1,4 +1,4 @@
-{% from "_sprites.html" import sprite_defs, koi, ripple with context %}
+{% from "_sprites.html" import sprite_defs, koi, ripple, tape with context %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -6,6 +6,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{% block title %}Cadence{% endblock %}</title>
 <meta name="theme-color" content="#0B1F26">
+<meta name="artists-url" content="/api/artists">
+<script>try{if(localStorage.getItem("cadence.quiet")==="1")document.documentElement.dataset.quiet="1"}catch(e){}</script>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/icon.svg">
@@ -13,10 +15,12 @@
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/htmx.min.js" defer></script>
 <script src="/static/pond.js" defer></script>
+<script src="/static/ux.js" defer></script>
 </head>
 <body>
 {{ sprite_defs() }}
 <template id="ripple-tpl">{{ ripple(2) }}</template>
+<template id="koi-tpl">{{ koi(2, 'kohaku') }}</template>
 <a class="skip" href="#main">Skip to content</a>
 <div class="shell">
   <nav class="rail" aria-label="Main">
@@ -49,7 +53,38 @@
       <span>VPN —</span><span>CARD {{ 'AWAY' if status.card else '—' }}</span>
     </div>
     {% block body %}{% endblock %}
+    <footer class="pondfoot" aria-label="Pond settings">
+      <button class="chip notch" type="button" data-pref="sound" aria-pressed="false">Sound: off</button>
+      <button class="chip notch" type="button" data-pref="quiet" aria-pressed="false">Quiet pond: off</button>
+      <button class="chip notch" type="button" data-open="palette">Jump to&hellip; <kbd>Ctrl K</kbd></button>
+      <button class="chip notch" type="button" data-open="help">Shortcuts <kbd>?</kbd></button>
+    </footer>
   </main>
 </div>
+<dialog id="palette" class="sheet notch" aria-label="Jump to">
+  <form method="dialog" class="sheet-in">
+    <label class="sr-only" for="pal-q">Jump to a page or an artist</label>
+    <input id="pal-q" type="text" placeholder="Jump to a page or an artist" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="pal-list">
+    <ul id="pal-list" role="listbox"></ul>
+    <p class="label">Up and down to choose, Enter to go, Esc to close</p>
+  </form>
+</dialog>
+<dialog id="help" class="sheet notch" aria-label="Keyboard shortcuts">
+  <form method="dialog" class="sheet-in">
+    <div class="row-between"><h2 style="font-size:24px">Shortcuts</h2><span aria-hidden="true">{{ tape(2, playing=False) }}</span></div>
+    <dl class="keys">
+      <dt><kbd>Ctrl K</kbd> or <kbd>/</kbd></dt><dd>Jump to a page or artist</dd>
+      <dt><kbd>g</kbd> then <kbd>i</kbd></dt><dd>Inbox</dd>
+      <dt><kbd>g</kbd> then <kbd>l</kbd></dt><dd>Library</dd>
+      <dt><kbd>g</kbd> then <kbd>a</kbd></dt><dd>Add</dd>
+      <dt><kbd>g</kbd> then <kbd>t</kbd></dt><dd>Activity</dd>
+      <dt><kbd>g</kbd> then <kbd>f</kbd></dt><dd>FiiO card</dd>
+      <dt><kbd>n</kbd></dt><dd>Cast a net: a random artist with something missing</dd>
+      <dt><kbd>?</kbd></dt><dd>This list</dd>
+      <dt><kbd>&uarr;&uarr;&darr;&darr;&larr;&rarr;&larr;&rarr;BA</kbd></dt><dd>Try it</dd>
+    </dl>
+    <button class="btn notch bevel press" value="close">Close</button>
+  </form>
+</dialog>
 </body>
 </html>

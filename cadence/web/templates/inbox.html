@@ -4,7 +4,7 @@
 {% block title %}Inbox · Cadence{% endblock %}
 {% block body %}
 <div class="content">
-  {% call pond(tall=True) %}<h1>Inbox</h1>{% endcall %}
+  {% call pond(tall=True) %}<h1>Inbox</h1><span class="label" aria-live="polite"><span data-greet>Hello</span>.{% if inbox.ledger %} {{ inbox.cards|length }} thing{{ '' if inbox.cards|length == 1 else 's' }} need{{ 's' if inbox.cards|length == 1 else '' }} you.{% endif %}</span>{% endcall %}
 
   <form class="searchbar" action="/add" role="search">
     <label class="sr-only" for="q">Search the ledger or paste a link</label>
@@ -27,9 +27,10 @@
     </div>
 
     {% if inbox.cards %}
+    <div id="tucked" class="tucked" hidden><span></span> <button class="chip notch" type="button" data-untuck>Bring them back</button></div>
     <section class="grid" aria-label="Needs you">
       {% for c in inbox.cards %}
-      <article class="card notch bevel{{ ' gold' if c.tone == 'gold' }}">
+      <article class="card notch bevel{{ ' gold' if c.tone == 'gold' }}" data-key="{{ c.tag }}|{{ c.title }}">
         <div class="row-between">
           <span class="tag">{{ c.tag }}</span>
           {% if c.koi %}<span data-flip aria-hidden="true">{{ koi(2, c.koi) }}</span>{% endif %}
@@ -46,6 +47,7 @@
     {% else %}
       {% call empty("Nothing needs you", "sleepy") %}
         <p>Every file is where it belongs and the koi are napping. Go listen to something.</p>
+        <p class="label" style="text-transform:none;letter-spacing:.3px;font-size:13px">{{ wisdom() }}</p>
       {% endcall %}
     {% endif %}
   {% endif %}

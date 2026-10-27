@@ -1,28 +1,10 @@
 {% extends "base.html" %}
 {% from "_pond.html" import empty with context %}
-{% from "_sprites.html" import koi, vu, vinyl with context %}
-{% block title %}Activity · Cadence{% endblock %}
+{% block title %}Activity &middot; Cadence{% endblock %}
 {% block body %}
 <div class="content">
-  <div class="row-between"><h1 style="font-size:36px;text-shadow:4px 4px 0 var(--pond-deep)">Activity</h1>
-    <span aria-hidden="true">{{ vu(2, active=act.jobs|selectattr('state', 'eq', 'running')|list|length > 0) }}</span></div>
-
-  <h2 style="font-size:22px">Fetching now</h2>
-  {% if act.jobs %}
-  <section class="stack">
-    {% for j in act.jobs %}
-    <article class="card notch bevel">
-      <div class="row-between"><span class="tag">{{ j.kind|upper }} · {{ j.state|upper }}</span><span class="label">{{ j.stage }}</span></div>
-      <h3>{{ j.target }}</h3>
-      {% if j.state == 'running' %}<div style="display:flex;align-items:center;gap:12px"><span aria-hidden="true">{{ vinyl(1, playing=True) }}</span><span class="badge notch bevel glint b-unknown" style="color:var(--teal-light)">Fetching</span></div>{% endif %}
-      {% if j.error %}<p>{{ j.error }}</p>{% endif %}
-    </article>
-    {% endfor %}
-  </section>
-  {% else %}
-    {% call empty("Quiet water", "record") %}<p>No fetches running and none queued. The record is parked until you start one.</p>{% endcall %}
-  {% endif %}
-
+  <h1 style="font-size:36px;text-shadow:4px 4px 0 var(--pond-deep)">Activity</h1>
+  {% include "_activity_live.html" %}
   <h2 style="font-size:22px">History</h2>
   {% if act.events %}
   <div class="tblwrap notch"><ul class="tracks log">

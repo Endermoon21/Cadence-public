@@ -5,17 +5,26 @@ decision. Run it with `python -m cadence.web` (see __main__.py)."""
 from __future__ import annotations
 
 import os
+import random
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from cadence.web import data
+from cadence.web.covers import cover
 
 HERE = Path(__file__).parent
 DEFAULT_DB = HERE.parents[1] / "data" / "cadence.db"  # same default as the CLI: project root, not the cwd
+
+WISDOM = ["A tidy library is a pond with the lily pads in the right places.",
+          "Nothing was deleted today. Nothing was overwritten either.",
+          "Every album you own is a koi that stayed.",
+          "The best fish are slow. So is a good rip.",
+          "Lossless is a state of mind. Also a codec.",
+          "If the water is still, the music is probably playing."]
 
 NAV = [("inbox", "/", "Inbox"), ("library", "/library", "Library"), ("add", "/add", "Add"),
        ("activity", "/activity", "Activity"), ("fiio", "/fiio", "FiiO")]
@@ -26,6 +35,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     app = FastAPI(title="Cadence", docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
+    templates.env.filters["cover"] = cover
+    templates.env.globals["wisdom"] = lambda: random.choice(WISDOM)
 
     def render(request: Request, name: str, conn, active: str, status_code: int = 200, **ctx) -> HTMLResponse:
         return templates.TemplateResponse(request, name, {"nav": NAV, "active": active, "status": data.status(conn),
@@ -79,6 +90,22 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     @app.get("/activity", response_class=HTMLResponse)
     def activity(request: Request):
         return with_conn(lambda c: render(request, "activity.html", c, "activity", act=data.activity(c)))
+
+    @app.get("/activity/live", response_class=HTMLResponse)
+    def activity_live(request: Request):
+        """HTMX fragment polled while something is fetching, so the page stays alive without a reload."""
+        return with_conn(lambda c: templates.TemplateResponse(request, "_activity_live.html", {"act": data.activity(c)}))
+
+    @app.get("/api/artists")
+    def api_artists():
+        """Feeds the command palette (Ctrl/Cmd+K)."""
+        return JSONResponse(with_conn(data.artist_index), headers={"Cache-Control": "no-cache"})
+
+    @app.get("/surprise")
+    def surprise():
+        """Cast a net: jump to a random artist that has something missing."""
+        aid = with_conn(data.random_artist)
+        return RedirectResponse(f"/artist/{aid}" if aid else "/library", status_code=303)
 
     @app.get("/fiio", response_class=HTMLResponse)
     def fiio(request: Request):

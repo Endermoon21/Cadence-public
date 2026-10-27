@@ -1,0 +1,20 @@
+{% from "_pond.html" import empty with context %}
+{% from "_sprites.html" import vu, vinyl with context %}
+{% set running = act.jobs|selectattr('state', 'eq', 'running')|list|length %}
+<div id="live"{% if act.jobs %} hx-get="/activity/live" hx-trigger="every 4s" hx-swap="outerHTML"{% endif %} class="stack">
+  <div class="row-between"><h2 style="font-size:22px">Fetching now</h2><span aria-hidden="true">{{ vu(2, active=running > 0) }}</span></div>
+  {% if act.jobs %}
+  <section class="stack" aria-live="polite">
+    {% for j in act.jobs %}
+    <article class="card notch bevel">
+      <div class="row-between"><span class="tag">{{ j.kind|upper }} &middot; {{ j.state|upper }}</span><span class="label">{{ j.stage }}</span></div>
+      <h3>{{ j.target }}</h3>
+      {% if j.state == 'running' %}<div style="display:flex;align-items:center;gap:12px"><span aria-hidden="true">{{ vinyl(1, playing=True) }}</span><span class="badge notch bevel glint b-unknown" style="color:var(--teal-light)">Fetching</span></div>{% endif %}
+      {% if j.error %}<p>{{ j.error }}</p>{% endif %}
+    </article>
+    {% endfor %}
+  </section>
+  {% else %}
+    {% call empty("Quiet water", "record") %}<p>No fetches running and none queued. The record is parked until you start one.</p>{% endcall %}
+  {% endif %}
+</div>

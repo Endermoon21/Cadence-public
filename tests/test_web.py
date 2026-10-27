@@ -73,3 +73,42 @@ def test_every_sprite_renders_and_variants_differ(seeded):
     assert len(parts) == 7 and all("<svg" in p for p in parts)
     assert parts[0] != parts[1]
     assert 'width="104"' in parts[0]  # 52 x scale 2
+
+
+def test_api_artists_and_surprise(seeded):
+    c = TestClient(create_app(seeded))
+    rows = c.get("/api/artists").json()
+    assert rows and {"id", "name", "owned", "total", "missing"} <= set(rows[0])
+    r = c.get("/surprise", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/artist/")
+    empty = TestClient(create_app(seeded + ".none"))
+    assert empty.get("/api/artists").json() == []
+    assert empty.get("/surprise", follow_redirects=False).headers["location"] == "/library"
+
+
+def test_activity_live_fragment_polls_only_while_busy(tmp_path):
+    from cadence.ledger import db
+    path = tmp_path / "c.db"
+    conn = db.connect(path); db.migrate(conn)
+    c = TestClient(create_app(str(path)))
+    assert "hx-trigger" not in c.get("/activity/live").text          # idle: no polling, parked record
+    conn.execute("INSERT INTO job(kind, target, stage, state) VALUES ('fetch', 'x', 'verify', 'running')")
+    conn.commit(); conn.close()
+    frag = c.get("/activity/live").text
+    assert "hx-trigger" in frag and "<html" not in frag
+
+
+def test_pixel_cover_is_deterministic_and_fills_from_the_bottom():
+    from cadence.web.covers import cover
+    assert cover("Alpha", 1, 2) == cover("alpha", 1, 2)            # same title (case-insensitive), same sprite
+    assert cover("Alpha", 0, 4) != cover("Beta", 0, 4)
+    lit = lambda svg: svg.count("#1F5560")
+    assert lit(cover("Alpha", 4, 4)) == 0 and lit(cover("Alpha", 0, 4)) == str(cover("Alpha", 0, 4)).count("<rect")
+    assert 0 < lit(cover("Alpha", 1, 2)) < lit(cover("Alpha", 0, 2))
+
+
+def test_artist_page_has_filters_why_and_copy_actions(seeded):
+    html = TestClient(create_app(seeded)).get("/artist/1").text
+    assert 'data-filter="all"' in html and "Why?" in html and "cadence fetch --artist" in html
+    assert "--execute" not in html                                     # the UI only ever offers the dry run
+    assert "/static/ux.js" in html and 'id="palette"' in html

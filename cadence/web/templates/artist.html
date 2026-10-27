@@ -1,10 +1,11 @@
 {% extends "base.html" %}
 {% from "_pond.html" import pond, empty, badge with context %}
-{% from "_sprites.html" import koi, lily with context %}
-{% block title %}{{ a.artist }} · Cadence{% endblock %}
+{% block title %}{{ a.artist }} &middot; Cadence{% endblock %}
 {% block body %}
+{% set missing_text %}{{ a.artist }}: missing recordings{% for m in a.missing_recordings %}
+- {{ m.title }}{% if m.variant %} ({{ m.variant }}){% endif %} [{{ m.releases|join(', ') }}]{% endfor %}{% endset %}
 <div class="content">
-  {% call pond(tall=True) %}<h1>{{ a.artist }}</h1><span class="label">{{ 'Following' if a.followed else 'Not following' }} · default {{ a.default_dest }}</span>{% endcall %}
+  {% call pond(tall=True) %}<h1>{{ a.artist }}</h1><span class="label">{{ 'Following' if a.followed else 'Not following' }} &middot; default {{ a.default_dest }}</span>{% endcall %}
 
   <div class="tiles">
     <div class="tile notch bevel good"><span class="n">{{ a.recordings_owned }}</span><span class="label">Owned</span></div>
@@ -13,23 +14,45 @@
     <div class="tile notch bevel"><span class="n">{{ a.appears_on }}</span><span class="label">Appears on</span></div>
   </div>
 
+  <div class="chips" aria-label="Actions">
+    <button class="chip notch" type="button" data-copy="cadence fetch --artist &quot;{{ a.artist }}&quot;">Copy dry-run command</button>
+    {% if a.missing_recordings %}<button class="chip notch" type="button" data-copy="{{ missing_text|trim }}">Copy missing list</button>{% endif %}
+    <a class="chip notch" href="/surprise" data-net>Cast a net</a>
+  </div>
+
   {% if a.tidal_match == 'ambiguous' %}
   <article class="card gold notch bevel"><span class="tag">WHICH ONE?</span><h3>More than one Tidal artist has this name</h3>
   <p>Cadence will not guess. Until you pick, the releases below may belong to a different artist.</p></article>
   {% endif %}
 
-  <h2 style="font-size:24px">Releases</h2>
+  <div class="row-between"><h2 style="font-size:24px">Releases</h2>
+    {% if a.releases %}
+    {% set counts = {'owned': 0, 'partial': 0, 'missing': 0, 'unknown': 0} %}
+    {% for r in a.releases %}{% if counts.update({r.state: counts[r.state] + 1}) %}{% endif %}{% endfor %}
+    <div class="chips js-only" role="group" aria-label="Show releases" hidden>
+      <button class="chip notch" type="button" data-filter="all" aria-pressed="true">All {{ a.releases|length }}</button>
+      {% for st, label in [('missing', 'Missing'), ('partial', 'Partial'), ('owned', 'Owned'), ('unknown', 'No tracks yet')] %}{% if counts[st] %}
+      <button class="chip notch" type="button" data-filter="{{ st }}" aria-pressed="false">{{ label }} {{ counts[st] }}</button>{% endif %}{% endfor %}
+    </div>
+    {% endif %}
+  </div>
   {% if a.releases %}
-  <section class="grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr))" aria-label="Releases">
+  <section class="grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr))" aria-label="Releases" id="releases">
     {% for r in a.releases %}
-    <article class="release notch bevel">
-      <div class="cover notch" aria-hidden="true">{{ koi(1, 'kohaku', wag=False) if r.state == 'owned' else lily(2, bloom=(r.state == 'partial'), animate=False) }}</div>
+    <article class="release notch bevel" data-state="{{ r.state }}">
+      <div class="cover notch" aria-hidden="true">{{ r.title|cover(r.owned, r.total) }}</div>
       <h3>{{ r.title }}</h3>
-      <span class="sub">{{ r.type|capitalize }}{% if r.date %} · {{ r.date[:4] }}{% endif %}{% if r.editions > 1 %} · {{ r.editions }} editions{% endif %}</span>
+      <span class="sub">{{ r.type|capitalize }}{% if r.date %} &middot; {{ r.date[:4] }}{% endif %}{% if r.editions > 1 %} &middot; {{ r.editions }} editions{% endif %}</span>
       {{ badge(r.state, r.owned, r.total) }}
+      <details class="why"><summary>Why?</summary>
+        <p>{% if r.state == 'owned' %}Every recording on this release is linked to a file in your library.
+        {% elif r.state == 'partial' %}{{ r.owned }} of {{ r.total }} recordings are linked to files. The rest have no file yet{% if r.extras_missing %}, and {{ r.extras_missing }} more appear only on other editions{% endif %}.
+        {% elif r.state == 'missing' %}No file in your library is linked to a recording on this release.
+        {% else %}The track list has not been fetched, so Cadence cannot say what is missing.{% endif %}</p></details>
     </article>
     {% endfor %}
   </section>
+  <p class="label" aria-hidden="true" style="text-transform:none;letter-spacing:.3px;font-size:13px">The pixel covers fill from the bottom as you own more of a release.</p>
   {% else %}
     {% call empty("No releases yet", "reeds") %}<p>The catalogue has not been synced for this artist. <code>cadence sync-catalog --artist "{{ a.artist }}"</code></p>{% endcall %}
   {% endif %}
