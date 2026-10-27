@@ -1,6 +1,32 @@
 {# Pixel sprites ported from the koi-pond design (ui/design/*.dc.html). Every sprite is inline SVG on an integer
    grid, drawn at an exact multiple (`scale`). Shared shapes live once in sprite_defs() (included in base.html). #}
 
+{% macro koi_art(c) %}
+<g>
+<g fill="{{ c.ol }}" opacity="0.7"><use href="#koi-t" x="-1"/><use href="#koi-t" x="1"/><use href="#koi-t" y="-1"/><use href="#koi-t" y="1"/></g>
+<use href="#koi-t" fill="{{ c.f1 }}"/>
+<g fill="{{ c.f2 }}"><rect x="0" y="1" width="3" height="1"/><rect x="0" y="22" width="3" height="1"/><rect x="0" y="2" width="2" height="1"/><rect x="2" y="3" width="2" height="1"/><rect x="4" y="4" width="2" height="1"/><rect x="6" y="5" width="2" height="1"/><rect x="8" y="6" width="2" height="1"/><rect x="0" y="21" width="2" height="1"/><rect x="2" y="20" width="2" height="1"/><rect x="4" y="19" width="2" height="1"/><rect x="6" y="18" width="2" height="1"/><rect x="8" y="17" width="2" height="1"/></g>
+<g fill="{{ c.o1 }}"><rect x="10" y="9" width="3" height="6"/><rect x="9" y="10" width="1" height="4"/></g>
+<g fill="{{ c.o2 }}"><rect x="10" y="13" width="3" height="2"/></g>
+</g>
+<g fill="{{ c.ol }}" opacity="0.7"><use href="#koi-p" x="-1"/><use href="#koi-p" x="1"/><use href="#koi-p" y="-1"/><use href="#koi-p" y="1"/></g>
+<use href="#koi-p" fill="{{ c.f1 }}"/>
+<g fill="{{ c.f2 }}"><rect x="19" y="3" width="2" height="1"/><rect x="19" y="20" width="2" height="1"/></g>
+<g fill="{{ c.ol }}"><use href="#koi-b" x="-1"/><use href="#koi-b" x="1"/><use href="#koi-b" y="-1"/><use href="#koi-b" y="1"/></g>
+<use href="#koi-b" fill="{{ c.w1 }}"/>
+<g fill="{{ c.w2 }}"><rect x="16" y="16" width="23" height="1"/><rect x="18" y="17" width="18" height="1"/><rect x="22" y="18" width="10" height="1"/><rect x="12" y="13" width="2" height="1"/><rect x="13" y="14" width="2" height="1"/><rect x="42" y="12" width="1" height="2"/></g>
+<rect x="13" y="14" width="29" height="1" fill="url(#koi-check)" opacity="0.18"/>
+<rect x="14" y="15" width="27" height="1" fill="url(#koi-check)" opacity="0.28"/>
+<g fill="{{ c.hl }}"><rect x="19" y="6" width="6" height="1"/><rect x="17" y="7" width="4" height="1"/><rect x="15" y="8" width="3" height="1"/><rect x="41" y="10" width="1" height="1"/><rect x="42" y="11" width="1" height="1"/></g>
+<g fill="{{ c.o1 }}"><rect x="33" y="7" width="5" height="1"/><rect x="32" y="8" width="8" height="1"/><rect x="32" y="9" width="9" height="1"/><rect x="33" y="10" width="8" height="1"/><rect x="34" y="11" width="7" height="2"/><rect x="33" y="13" width="8" height="1"/><rect x="32" y="14" width="8" height="1"/><rect x="32" y="15" width="7" height="1"/><rect x="33" y="16" width="4" height="1"/><rect x="22" y="5" width="8" height="1"/><rect x="20" y="6" width="12" height="1"/><rect x="18" y="7" width="13" height="1"/><rect x="17" y="8" width="13" height="1"/><rect x="18" y="9" width="11" height="1"/><rect x="20" y="10" width="8" height="1"/><rect x="22" y="11" width="5" height="1"/><rect x="24" y="14" width="6" height="1"/><rect x="23" y="15" width="8" height="1"/><rect x="24" y="16" width="6" height="1"/><rect x="25" y="17" width="4" height="1"/><rect x="14" y="9" width="4" height="1"/><rect x="13" y="10" width="6" height="1"/><rect x="13" y="11" width="7" height="1"/><rect x="13" y="12" width="6" height="1"/><rect x="14" y="13" width="4" height="1"/></g>
+<g fill="{{ c.o2 }}"><rect x="32" y="15" width="7" height="1"/><rect x="33" y="16" width="4" height="1"/><rect x="38" y="13" width="3" height="2"/><rect x="20" y="10" width="8" height="1"/><rect x="22" y="11" width="5" height="1"/><rect x="24" y="16" width="6" height="1"/><rect x="25" y="17" width="4" height="1"/><rect x="13" y="12" width="6" height="1"/><rect x="14" y="13" width="4" height="1"/></g>
+<g fill="{{ c.o3 }}"><rect x="33" y="7" width="3" height="1"/><rect x="32" y="8" width="3" height="1"/><rect x="22" y="5" width="5" height="1"/><rect x="20" y="6" width="4" height="1"/><rect x="18" y="7" width="3" height="1"/><rect x="24" y="14" width="3" height="1"/><rect x="14" y="9" width="3" height="1"/></g>
+<g clip-path="url(#koi-clip)"><rect x="12" y="5" width="32" height="14" fill="url(#koi-scale)" opacity="0.16"/></g>
+<g fill="{{ c.k }}"><rect x="36" y="8" width="2" height="1"/><rect x="36" y="15" width="2" height="1"/></g>
+<g fill="{{ c.hl }}"><rect x="37" y="8" width="1" height="1" opacity="0.8"/><rect x="37" y="15" width="1" height="1" opacity="0.8"/></g>
+<g fill="{{ c.f2 }}"><rect x="44" y="10" width="1" height="1"/><rect x="44" y="13" width="1" height="1"/><rect x="45" y="9" width="1" height="1"/><rect x="45" y="14" width="1" height="1"/></g>
+{% endmacro %}
+
 {% macro sprite_defs() %}
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
 <defs>
@@ -14,6 +40,8 @@
 <pattern id="koi-check" width="2" height="2" patternUnits="userSpaceOnUse"><rect x="0" y="0" width="1" height="1" fill="#000"/><rect x="1" y="1" width="1" height="1" fill="#000"/></pattern>
 <pattern id="koi-scale" width="4" height="2" patternUnits="userSpaceOnUse"><rect x="0" y="0" width="1" height="1" fill="#fff"/><rect x="2" y="1" width="1" height="1" fill="#fff"/></pattern>
 <clipPath id="koi-clip"><use href="#koi-b"/></clipPath>
+<clipPath id="rc0"><rect x="33" y="-3" width="20" height="30"/></clipPath><clipPath id="rc1"><rect x="26" y="-3" width="8" height="30"/></clipPath><clipPath id="rc2"><rect x="19" y="-3" width="8" height="30"/></clipPath><clipPath id="rc3"><rect x="12" y="-3" width="8" height="30"/></clipPath><clipPath id="rc4"><rect x="6" y="-3" width="7" height="30"/></clipPath><clipPath id="rc5"><rect x="-3" y="-3" width="10" height="30"/></clipPath>
+{% for v in KOI %}<g id="koir-{{ v }}">{{ koi_art(KOI[v]) }}</g>{% endfor %}
 </defs>
 </svg>
 {% endmacro %}
@@ -67,6 +95,36 @@
 <g fill="{{ c.f2 }}"><rect x="44" y="10" width="1" height="1"/><rect x="44" y="13" width="1" height="1"/><rect x="45" y="9" width="1" height="1"/><rect x="45" y="14" width="1" height="1"/></g>
 </svg></span>
 {% endmacro %}
+
+{# Jointed koi for the swimming pond. The art is drawn once per variant (koir-*), then cut into six slices
+   (head plus five body segments) nested joint inside joint, so rotating one joint carries everything behind it.
+   static/pond.js drives the joint angles as a travelling wave. Pectoral fins stay separate so they can flutter. #}
+{% macro koi_rig(scale=2, variant='kohaku') %}
+{% set c = KOI.get(variant, KOI['kohaku']) %}
+<span class="sprite rig" style="width:{{ 52*scale }}px;height:{{ 28*scale }}px">
+<svg class="px" width="{{ 52*scale }}" height="{{ 28*scale }}" viewBox="-1 -1 52 28" aria-hidden="true" style="overflow:visible">
+<g data-j="0"><g clip-path="url(#rc0)"><use href="#koir-{{ variant }}"/></g>
+<g data-j="1" data-px="33">
+<g class="koi-fin-t">
+<g fill="{{ c.ol }}" opacity="0.7"><use href="#koi-ft" x="-1"/><use href="#koi-ft" x="1"/><use href="#koi-ft" y="-1"/><use href="#koi-ft" y="1"/></g>
+<use href="#koi-ft" fill="{{ c.f1 }}"/>
+<g fill="{{ c.f2 }}"><rect x="26" y="1" width="3" height="1"/><rect x="27" y="2" width="1" height="1"/><rect x="29" y="3" width="1" height="1"/></g>
+</g>
+<g class="koi-fin-b">
+<g fill="{{ c.ol }}" opacity="0.7"><use href="#koi-fb" x="-1"/><use href="#koi-fb" x="1"/><use href="#koi-fb" y="-1"/><use href="#koi-fb" y="1"/></g>
+<use href="#koi-fb" fill="{{ c.f1 }}"/>
+<g fill="{{ c.f2 }}"><rect x="26" y="22" width="3" height="1"/><rect x="27" y="21" width="1" height="1"/><rect x="29" y="20" width="1" height="1"/></g>
+</g>
+<g clip-path="url(#rc1)"><use href="#koir-{{ variant }}"/></g>
+<g data-j="2" data-px="26"><g clip-path="url(#rc2)"><use href="#koir-{{ variant }}"/></g>
+<g data-j="3" data-px="19"><g clip-path="url(#rc3)"><use href="#koir-{{ variant }}"/></g>
+<g data-j="4" data-px="12"><g clip-path="url(#rc4)"><use href="#koir-{{ variant }}"/></g>
+<g data-j="5" data-px="6"><g clip-path="url(#rc5)"><use href="#koir-{{ variant }}"/></g>
+</g></g></g></g></g></g>
+</svg></span>
+{% endmacro %}
+
+
 
 {# `offset` (seconds) desyncs several ripples on one page. #}
 {% macro ripple(scale=4, color='#9FF2DF', offset=0, animate=True) %}
