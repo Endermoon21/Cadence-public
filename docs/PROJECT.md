@@ -266,6 +266,9 @@ Tried, in the order given, **only** when a LOSSLESS/HI_RES request is still loss
 - required env: `CADENCE_GLUETUN_URL` and `CADENCE_GLUETUN_API_KEY`; **the slskd URL and gluetun URL must have the same hostname** (a mismatch is a config error, exit 2); the only opt-out is an explicit `CADENCE_SLSKD_VPN=off`;
 - checked at preflight and **again before every acquire and every candidate after the first**; "up" is never cached. If it is down (unreachable, 3xx/5xx, or not `running`) a `VpnDown` disables Soulseek for the rest of the run (`fetch.vpn_down` logged once, shown in the summary) while Tidal and the other fallbacks continue. A gluetun 401 is a config error and stops setup.
 
+### 8.5a Retrying held tracks (`fetch --retry-held`)
+Plans as usual, then keeps only the items whose lossy copy is held in staging (`held_items`: `<stem> [tidal <id>].m4a`; staging is only looked at, also in a dry run, so `--staging`/`CADENCE_STAGING` is required). `--limit` applies after that filter. A lossless `--quality` is required (exit 2 otherwise: at HIGH the held AAC would just be placed). For each item the planned Tidal track is resolved again and a `fetch.retry_held` event records what Tidal served. Lossless: downloaded, verified, placed, and the held `.m4a` removed after the commit as usual. Still lossy: the edition probes, then the fallbacks; if all of those fail the held copy is kept exactly as it is (never downloaded again) and the item counts as `held`. Without the flag a held track is still not asked again.
+
 ### 8.6 Stops and exit codes
 | Exit | Meaning |
 |---|---|
@@ -302,7 +305,7 @@ A 401 on one track's playback logs `fetch.blocked` and continues unless the body
 | `report [--artist NAME] [--json]` | owned / missing | no |
 | `artist set-tidal NAME TIDAL_ID` | pin an artist to a Tidal id | no |
 | `alias add ALIAS TARGET [--note]` / `alias list` / `alias remove ALIAS` | map a tag name to an artist | no |
-| `fetch [--artist NAME \| --release ID] [--scope partial\|all] [--quality Q] [--staging DIR] [--library DIR] [--execute] [--limit N] [--include-variants] [--fallback orpheus\|soulseek]...` | plan (dry run) or execute | only with `--execute` |
+| `fetch [--artist NAME \| --release ID] [--scope partial\|all] [--quality Q] [--staging DIR] [--library DIR] [--execute] [--limit N] [--include-variants] [--fallback orpheus\|soulseek]... [--retry-held]` | plan (dry run) or execute; `--retry-held` keeps only tracks with a held AAC in staging and asks Tidal again for each | only with `--execute` |
 | `cache-clear [--artist NAME]` | forget cached Tidal responses | no |
 | `quality` | lossless/lossy file counts | no |
 | `audit-tags` | album-artist tags a primary-artist rule would change (read-only) | no |
@@ -391,7 +394,7 @@ Settled direction: a quiet koi pond at night, heavy teal/green highlights, laid-
 
 **Code**
 - A commit that fails after the file is placed is reported as failed although the file is in the library; an auth stop during an edition probe is reported as "not attempted"; some note text is wrong ("not fetched again").
-- `--retry-held` is not built, so held AAC tracks are only retried when they hit the "already held" path.
+- `--retry-held` (built after `3fc133d`) only recognises held copies named `<stem> [tidal <id>].m4a`; see the next line.
 - Held files from before the `[tidal <id>]` rename (plain `.m4a`) are not recognised as held.
 - A Tidal-blocked track (401) prints `blocked` but the exit code is unchanged.
 - Dolby Atmos tracks are not skipped as variants; the dry run prints one line per skipped track (long for artists with many unowned releases); a library folder spelled differently (`DECADE` vs `Decade`) is not reused.

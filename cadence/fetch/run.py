@@ -547,9 +547,12 @@ def _try_fallbacks(conn, gate: Gate, item: FetchItem, fallbacks: list, staging: 
 
 
 def _fetch_one(conn, session, gate: Gate, http, item: FetchItem, staging: Path, library: Path, quality: str,
-               verify: bool, ffmpeg: str | None, fallbacks: list = ()) -> tuple[str, str]:
+               verify: bool, ffmpeg: str | None, fallbacks: list = (), retry_held: bool = False) -> tuple[str, str]:
     """(status, note): status is 'placed', 'exists', 'conflict' (the target is taken by a file that is not this track's)
-    or 'held_lossy' (a lossy file stays in staging unless HIGH was requested; `fallbacks` are tried first). Raises GatePaused, AuthStop, Blocked, FetchError or StreamRefused."""
+    or 'held_lossy' (a lossy file stays in staging unless HIGH was requested; `fallbacks` are tried first). A held track
+    is not asked for again unless `retry_held`: then the planned track is resolved once more, and only a lossless answer
+    is downloaded (a lossy one goes to the edition probes and fallbacks; the held copy is never re-downloaded). Raises
+    GatePaused, AuthStop, Blocked, FetchError or StreamRefused."""
     rel = item.target_rel
     if not _safe_rel(rel):
         raise FetchError(f"unsafe target path '{rel}'")
@@ -557,9 +560,17 @@ def _fetch_one(conn, session, gate: Gate, http, item: FetchItem, staging: Path, 
         return taken
     held = _staged(staging, item, rel, ".m4a")  # where a lossy result for this track is held
     already_held = quality in ("LOSSLESS", "HI_RES_LOSSLESS") and os.path.lexists(held)
-    stream = None if already_held else _resolve(gate, session, item.tidal_track_id, quality)  # a held track is not asked again
+    stream = None if already_held and not retry_held else _resolve(gate, session, item.tidal_track_id, quality)
+    if already_held and retry_held:
+        lossless = not quality_facts.is_lossy(stream.codec)
+        log_event(conn, "fetch.retry_held", rel, f"Asked Tidal again for held '{item.title}' by {item.artist}: "
+                  f"{stream.audio_quality} ({stream.codec})", {
+                      "tidal_track_id": item.tidal_track_id, "recording_id": item.recording_id, "path": rel,
+                      "staged": str(held), "quality_requested": quality, "audio_quality": stream.audio_quality,
+                      "codec": stream.codec, "lossless": lossless})
+        conn.commit()
     src, tried = item, []  # src: the Tidal track the bytes come from, the planned one unless another edition is lossless
-    if quality in ("LOSSLESS", "HI_RES_LOSSLESS") and (already_held or quality_facts.is_lossy(stream.codec)):
+    if quality in ("LOSSLESS", "HI_RES_LOSSLESS") and (stream is None or quality_facts.is_lossy(stream.codec)):
         alt, tried = _probe_editions(conn, session, gate, item, quality)
         if alt:
             src = replace(item, tidal_track_id=alt[0], duration_s=alt[1] if item.duration_s is None else item.duration_s)
@@ -567,6 +578,8 @@ def _fetch_one(conn, session, gate: Gate, http, item: FetchItem, staging: Path, 
         elif already_held:  # no other edition is lossless: the held copy stays as it is
             if fallbacks and (done := _try_fallbacks(conn, gate, item, fallbacks, staging, library, quality, ffmpeg)[0]):
                 return done
+            if stream is not None:  # retried: Tidal still serves it lossy, so the held copy is kept, not downloaded again
+                return "held_lossy", f"still {stream.audio_quality} on Tidal; held copy kept in staging: {held}"
             return "held_lossy", f"already held in staging, not fetched again: {held}"
     if stream.ext != Path(rel).suffix:
         rel = item.target(stream.ext)
@@ -608,6 +621,13 @@ def _fetch_one(conn, session, gate: Gate, http, item: FetchItem, staging: Path, 
 
 
 # ---- the run ----
+
+def held_items(items: list[FetchItem], staging_dir) -> list[FetchItem]:
+    """The items whose lossy copy is held in staging under its `[tidal <id>]` name (see _staged): what --retry-held
+    asks Tidal and the fallbacks about again. Only looks; staging is neither created nor changed."""
+    staging = Path(staging_dir)
+    return [it for it in items if os.path.lexists(_staged(staging, it, it.target_rel, ".m4a"))]
+
 
 def _report_plan(plan: Plan | None, items: list[FetchItem], out) -> None:
     """The planner's skipped tracks (one line each, with reason and Tidal id), the collisions of the items about to be
@@ -655,11 +675,13 @@ def _dry_run(conn, items: list[FetchItem], library_root: Path, quality: str, out
 def fetch_items(conn: sqlite3.Connection, session, gate: Gate | None, items: list[FetchItem], staging_dir,
                 library_root, dry_run: bool = True, quality: str = DEFAULT_QUALITY, verify: bool = True, *,
                 http=None, ffmpeg: str | None = None, out=print, plan: Plan | None = None,
-                fallbacks: list | None = None) -> dict:
+                fallbacks: list | None = None, retry_held: bool = False) -> dict:
     """Result keys: placed, exists, conflict, held_lossy, blocked, failed, skipped_dest, stopped (None | paused | auth | network |
     setup), until, remaining (items not attempted, including the one a stop happened on). `fallbacks` (fallback.py) are
     tried, in order, for tracks Tidal serves lossy under a lossless request; when any are given the result also has
-    via_fallback (placed items whose file came from one), and their check() runs once in the preflight."""
+    via_fallback (placed items whose file came from one), and their check() runs once in the preflight. `retry_held`:
+    a track already held in staging asks Tidal again for the planned track instead of going straight to the edition
+    probes and fallbacks."""
     library_root = Path(library_root)
     if dry_run:  # `plan` is the planner's result: its skipped tracks and counts are printed with the items
         return _dry_run(conn, items, library_root, quality, out, plan)
@@ -702,7 +724,7 @@ def fetch_items(conn: sqlite3.Connection, session, gate: Gate | None, items: lis
             continue
         try:
             status, note = _fetch_one(conn, session, gate, http, it, staging_dir, library_root, quality, verify, ffmpeg,
-                                      active)
+                                      active, retry_held)
             res[status] += 1
             if status == "placed" and note.startswith(VIA):
                 res["via_fallback"] += 1

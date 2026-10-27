@@ -1,0 +1,5 @@
+tidalapi==0.8.11
+mutagen
+
+[dev]
+pytest

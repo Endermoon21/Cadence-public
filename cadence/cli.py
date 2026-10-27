@@ -16,7 +16,7 @@ from cadence.catalog.link import link_files
 from cadence.catalog.sync import clear_cache, pending_work, sync_all
 from cadence.fetch.fallback import NAMES as FALLBACK_NAMES, fallbacks_from_env
 from cadence.fetch.plan import plan_missing
-from cadence.fetch.run import DEFAULT_QUALITY, _report_plan, fetch_items
+from cadence.fetch.run import DEFAULT_QUALITY, LOSSLESS, _report_plan, fetch_items, held_items
 from cadence.fetch.stream import QUALITIES, ext_for_quality
 from cadence.gate.bucket import Gate, GatePaused
 from cadence.identity.normalize import norm_artist
@@ -179,9 +179,14 @@ def _fetch_scope(conn, args) -> tuple[int | None, int | None, str | None]:
 def cmd_fetch(args, conn) -> int:
     library = args.library or os.environ.get("CADENCE_LIBRARY")
     staging = args.staging or os.environ.get("CADENCE_STAGING")
-    if not library or (args.execute and not staging):
-        print("fetch: set CADENCE_LIBRARY" + (" and CADENCE_STAGING" if args.execute else "")
+    needs_staging = args.execute or args.retry_held  # --retry-held looks for the held copies even in a dry run
+    if not library or (needs_staging and not staging):
+        print("fetch: set CADENCE_LIBRARY" + (" and CADENCE_STAGING" if needs_staging else "")
               + " (or --library / --staging)", file=sys.stderr)
+        return 2
+    if args.retry_held and args.quality not in LOSSLESS:
+        print(f"fetch: --retry-held needs a lossless --quality (held copies only exist for lossless requests; "
+              f"{args.quality} would place the lossy file)", file=sys.stderr)
         return 2
     names = args.fallback or [n.strip() for n in os.environ.get("CADENCE_FALLBACKS", "").split(",") if n.strip()]
     fallbacks, err = fallbacks_from_env(names)
@@ -193,9 +198,14 @@ def cmd_fetch(args, conn) -> int:
         print(f"fetch: {err}", file=sys.stderr)
         return 1
     plan = plan_missing(conn, artist_id, release_id, args.include_variants, ext_for_quality(args.quality), args.scope)
-    items = plan.items[:args.limit] if args.limit else plan.items
-    if len(items) < len(plan.items):
-        print(f"fetch: --limit {args.limit}: {len(plan.items) - len(items)} planned item(s) not attempted")
+    planned = plan.items
+    if args.retry_held:
+        planned = held_items(plan.items, staging)
+        print(f"fetch: --retry-held: {len(planned)} of {len(plan.items)} planned item(s) have a lossy copy held in "
+              f"staging; only those are tried, and Tidal is asked again for each")
+    items = planned[:args.limit] if args.limit else planned
+    if len(items) < len(planned):
+        print(f"fetch: --limit {args.limit}: {len(planned) - len(items)} planned item(s) not attempted")
     if args.scope == "all" and release_id is None:
         print(f"WARNING: --scope all plans {len(items)} track(s) across {len({i.album_dir for i in items})} release(s), "
               "including whole releases you do not own at all (default scope is partial)")
@@ -224,7 +234,7 @@ def cmd_fetch(args, conn) -> int:
         print(f"fetch: cannot start Tidal session: {exc}", file=sys.stderr)
         return 1
     res = fetch_items(conn, session, gate, items, staging, library, dry_run=False, quality=args.quality, plan=plan,
-                      fallbacks=fallbacks)
+                      fallbacks=fallbacks, retry_held=args.retry_held)
     if res["stopped"] == "paused":
         print(f"gate paused until {res['until']}")
     if res["stopped"] == "auth":
@@ -435,6 +445,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--fallback", choices=FALLBACK_NAMES, action="append", metavar="{" + ",".join(FALLBACK_NAMES) + "}",
                    help="where to look for a lossless copy of a track Tidal serves lossy; repeatable, tried in order "
                         "(default: $CADENCE_FALLBACKS, a comma list)")
+    s.add_argument("--retry-held", action="store_true",
+                   help="only the tracks whose lossy copy is held in staging: ask Tidal again, then other editions, "
+                        "then the fallbacks; a lossy answer keeps the held copy as it is")
     s.set_defaults(fn=cmd_fetch)
 
     s = sub.add_parser("cache-clear", help="forget cached Tidal responses")
