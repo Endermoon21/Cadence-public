@@ -112,3 +112,14 @@ def test_artist_page_has_filters_why_and_copy_actions(seeded):
     assert 'data-filter="all"' in html and "Why?" in html and "cadence fetch --artist" in html
     assert "--execute" not in html                                     # the UI only ever offers the dry run
     assert "/static/ux.js" in html and 'id="palette"' in html
+
+
+def test_pond_markup_and_engine_assets(seeded):
+    c = TestClient(create_app(seeded))
+    html = c.get("/").text
+    assert "<canvas" in html and 'data-pond' in html and 'data-koi="kohaku:3:0.1,yamabuki:2:0.5,kumonryu:2:0.88"' in html
+    assert 'id="sprite-defs"' in html and 'id="koir-kohaku"' in html and 'id="koift-showa"' in html and 'id="koifb-kumonryu"' in html
+    assert 'id="lily-tpl"' in html and "pond-engine.js" in html
+    eng = c.get("/static/pond-engine.js")
+    assert eng.status_code == 200 and "CadencePond" in eng.text
+    assert "Light:" in html                                           # the pond-light chip is in the footer

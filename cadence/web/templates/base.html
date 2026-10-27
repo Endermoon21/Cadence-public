@@ -1,4 +1,4 @@
-{% from "_sprites.html" import sprite_defs, koi, ripple, tape with context %}
+{% from "_sprites.html" import sprite_defs, koi, ripple, lily, tape with context %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -14,11 +14,13 @@
 <link rel="stylesheet" href="/static/tokens.css">
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/htmx.min.js" defer></script>
+<script src="/static/pond-engine.js" defer></script>
 <script src="/static/pond.js" defer></script>
 <script src="/static/ux.js" defer></script>
 </head>
 <body>
 {{ sprite_defs() }}
+<template id="lily-tpl">{{ lily(1, animate=False) }}</template>
 <template id="ripple-tpl">{{ ripple(2) }}</template>
 <template id="koi-tpl">{{ koi(2, 'kohaku') }}</template>
 <a class="skip" href="#main">Skip to content</a>
@@ -56,6 +58,7 @@
     <footer class="pondfoot" aria-label="Pond settings">
       <button class="chip notch" type="button" data-pref="sound" aria-pressed="false">Sound: off</button>
       <button class="chip notch" type="button" data-pref="quiet" aria-pressed="false">Quiet pond: off</button>
+      <button class="chip notch" type="button" data-cycle="light">Light: auto</button>
       <button class="chip notch" type="button" data-open="palette">Jump to&hellip; <kbd>Ctrl K</kbd></button>
       <button class="chip notch" type="button" data-open="help">Shortcuts <kbd>?</kbd></button>
     </footer>

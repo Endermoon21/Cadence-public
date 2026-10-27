@@ -220,3 +220,9 @@ details.why summary:hover { color: var(--teal-light); } details.why p { margin: 
 .rig .koi-fin-t { transform-origin: 28px 5px; animation: koiFinT .9s steps(3) infinite alternate; animation-duration: calc(var(--wag, 1.1s) * .8); }
 .rig .koi-fin-b { transform-origin: 28px 18px; animation: koiFinB .9s steps(3) infinite alternate; animation-duration: calc(var(--wag, 1.1s) * .8); }
 .wake.faint { opacity: .5; }
+
+/* ---- canvas pond ---- */
+.pond-fallback { position: absolute; inset: 0; z-index: 0; }
+.pond-fallback .at { position: absolute; }
+.pond-cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; z-index: 1; image-rendering: pixelated; }
+.pond.live .pond-fallback { display: none; }

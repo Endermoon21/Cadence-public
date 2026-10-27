@@ -41,6 +41,15 @@
     if (b.dataset.pref === 'sound' && on) window.CadenceUX.plip('drop');
     if (b.dataset.pref === 'quiet') location.reload(); // the pond engine reads this once at load
   });
+  // Pond light: follow the clock, or pin dawn, day, dusk or night.
+  var LIGHTS = ['auto', 'dawn', 'day', 'dusk', 'night'];
+  function syncLight() { $$('[data-cycle="light"]').forEach(function (b) { var v = store('cadence.light') || 'auto'; b.textContent = 'Light: ' + v; }); }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-cycle="light"]'); if (!b) return;
+    var cur = store('cadence.light') || 'auto', next = LIGHTS[(LIGHTS.indexOf(cur) + 1) % LIGHTS.length];
+    store('cadence.light', next); syncLight();
+  });
+  syncLight();
   syncPrefs();
 
   // ---- greeting by the viewer's clock --------------------------------------------------------------------------
