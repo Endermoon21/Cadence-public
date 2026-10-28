@@ -117,9 +117,46 @@ def test_artist_page_has_filters_why_and_copy_actions(seeded):
 def test_pond_markup_and_engine_assets(seeded):
     c = TestClient(create_app(seeded))
     html = c.get("/").text
-    assert "<canvas" in html and 'data-pond' in html and 'data-koi="kohaku:3:0.1,yamabuki:2:0.5,kumonryu:2:0.88"' in html
+    assert "<canvas" in html and 'data-pond' in html and 'data-koi="kohaku:3:0.1:' in html
     assert 'id="sprite-defs"' in html and 'id="koir-kohaku"' in html and 'id="koift-showa"' in html and 'id="koifb-kumonryu"' in html
     assert 'id="lily-tpl"' in html and "pond-engine.js" in html
     eng = c.get("/static/pond-engine.js")
     assert eng.status_code == 200 and "CadencePond" in eng.text
     assert "Light:" in html                                           # the pond-light chip is in the footer
+
+
+def _pond_ledger(path, rows):
+    import sqlite3
+    led = ledger_gen.build(7, str(path))
+    c = led.conn
+    for src, lossy, age in rows:
+        c.execute("INSERT INTO file(path, source, lossy, seen_at) VALUES (?, ?, ?, datetime('now', ?))",
+                  (f"pond/{src}{age}{lossy}.flac", src, lossy, age))
+    c.commit()
+    c.close()
+    return str(path)
+
+
+def test_pond_follows_the_ledger(tmp_path):
+    from cadence.web import data
+    # no ledger: a lone kohaku and no fry
+    st = data.pond_state(None)
+    assert [k["v"] for k in st["koi"]] == ["kohaku"] and st["fry"] == []
+    path = _pond_ledger(tmp_path / "p.db", [("orpheus", 0, "-1 hours"), ("soulseek", 0, "-3 days"), ("soulseek", 1, "-20 days")])
+    conn = data.open_ro(path)
+    try:
+        st = data.pond_state(conn)
+    finally:
+        conn.close()
+    names = [k["v"] for k in st["koi"]]
+    assert names[0] == "kohaku" and {"yamabuki", "kumonryu", "showa"} <= set(names)     # a source koi each, gold showa for lossy
+    assert [k for k in st["koi"] if k["v"] == "showa"][0]["alert"] == 1
+    assert len(st["fry"]) == 2 and all(0 <= a <= 1 for a in st["fry"])                     # only this week's non-legacy files
+    html = TestClient(create_app(path)).get("/").text
+    assert "showa:" in html and 'data-fry="' in html and "gold showa" in html
+
+
+def test_pond_engine_has_the_life_layers(seeded):
+    js = TestClient(create_app(seeded)).get("/static/pond-engine.js").text
+    for word in ("drawFrog", "flyers", "heron", "weather", "SEASON", "data-fry"):
+        assert word in js

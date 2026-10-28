@@ -40,7 +40,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
 
     def render(request: Request, name: str, conn, active: str, status_code: int = 200, **ctx) -> HTMLResponse:
         return templates.TemplateResponse(request, name, {"nav": NAV, "active": active, "status": data.status(conn),
-                                                          "ledger": conn is not None, **ctx},
+                                                          "ledger": conn is not None, "pondstate": data.pond_state(conn), **ctx},
                                           status_code=status_code)
 
     def with_conn(fn):

@@ -43,6 +43,42 @@ def status(conn: sqlite3.Connection | None) -> dict:
     return out
 
 
+# One koi per source, in the order they appear in the pond: (variant, ledger sources, resting depth)
+_POND_KOI = (("kohaku", ("tidal", "legacy", "ytm"), 0.1), ("yamabuki", ("orpheus",), 0.5), ("kumonryu", ("soulseek",), 0.88))
+
+
+def pond_state(conn: sqlite3.Connection | None) -> dict:
+    """What the pond banner shows. Koi follow the ledger: one per source that holds files (bigger with its share), a gold
+    showa while lossy files wait for you, and fry for files fetched this week (aged in weeks, so they grow up and leave).
+    Without a ledger the pond is a single koi."""
+    koi = [{"v": "kohaku", "z": 0.1, "size": 1.0}]
+    out = {"ledger": False, "files": 0, "lossy": 0, "fry": [], "koi": koi, "label": "A koi pond with one koi, waiting for a ledger."}
+    if conn is None:
+        return out
+    try:
+        by = {r["source"]: r["n"] for r in conn.execute("SELECT source, COUNT(*) AS n FROM file GROUP BY source")}
+        lossy = _count(conn, "SELECT COUNT(*) FROM file WHERE lossy = 1")
+        ages = [r[0] for r in conn.execute(
+            "SELECT (julianday('now') - julianday(seen_at)) / 7.0 FROM file WHERE source != 'legacy' "
+            "AND seen_at >= datetime('now', '-7 days') ORDER BY seen_at DESC LIMIT 8")]
+    except sqlite3.Error:
+        return out
+    total = sum(by.values())
+    koi, names = [], []
+    for v, sources, z in _POND_KOI:
+        n = sum(by.get(s, 0) for s in sources)
+        if n or (v == "kohaku" and not koi):
+            koi.append({"v": v, "z": z, "size": round(0.8 + 0.35 * (n / total) ** 0.5, 2) if total else 1.0})
+            names.append(f"{v} for {sources[0].capitalize() if v != 'kohaku' else 'Tidal'}")
+    if lossy:
+        koi.append({"v": "showa", "z": 0.25, "size": 1.0, "alert": 1})
+        names.append("a gold showa because lossy files need you")
+    fry = [round(max(0.0, min(1.0, a)), 2) for a in ages]
+    out.update(ledger=True, files=total, lossy=lossy, fry=fry, koi=koi,
+               label="A koi pond. " + "Koi: " + ", ".join(names) + "." + (f" {len(fry)} fry from this week's downloads." if fry else ""))
+    return out
+
+
 def inbox(conn: sqlite3.Connection | None) -> dict:
     """Cards that need the owner. Counts only; each links to the page that explains it."""
     if conn is None:
