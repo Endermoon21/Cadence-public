@@ -140,7 +140,7 @@
       var parts = spec.split(':'), S = parseInt(parts[1], 10) || 2, z = parseFloat(parts[2]) || 0.3, pr = PERSONAS[PERSONA_ORDER[i % 3]];
       var buf = canvas(BW * S, BH * S), sh = canvas(BW * S, BH * S);
       return { v: parts[0], S: S, spr: null, buf: buf, bctx: buf.getContext('2d'), sh: sh, sctx: sh.getContext('2d'), persona: pr, name: PERSONA_ORDER[i % 3],
-               x: W * (0.15 + 0.32 * i), y: H * (0.3 + 0.2 * (i % 2)), heading: i % 2 ? Math.PI : 0, speed: 18, cruise: rr(pr.cruise[0], pr.cruise[1]),
+               x: W * (0.15 + 0.32 * i), y: H * (0.3 + 0.2 * (i % 2)), heading: i % 2 ? Math.PI : 0, speed: 18, vx: Math.cos(i % 2 ? Math.PI : 0) * 18, vy: 0, omega: 0, glideT: 0, brake: 0, ampS: 0.05, yaw: 0, roll: 0, cruise: rr(pr.cruise[0], pr.cruise[1]),
                phase: i * 2, fphase: i, tx: 0, ty: 0, wait: 0, trail: 0, boost: 0, z: z, zt: z, zwait: 2 + i * 1.7, zPrev: z, bend: 0, lead: 0,
                nib: null, follow: null, followT: 0, bubT: 0, amp: 0.05, neck: 0, scared: 0, zone: 1, len: 46 * S, yoff: new Array(52) };
     }
@@ -221,18 +221,33 @@
         // depth: glide between levels, slower and calmer when deep
         k.z += (k.zt - k.z) * Math.min(1, dt * 0.9);
         want *= lerp(1, 0.62, k.z);
-        // steering: limited turn rate; the neck leads the turn so the head looks where it is going first
-        var da = wrap(Math.atan2(k.ty - k.y, k.tx - k.x) - k.heading), dh = clamp(da, -turn * dt, turn * dt);
-        k.heading += dh;
+        // arriving: ease off as the target nears, and veer off walls before touching them
+        if (!chase && !k.nib && !k.follow && k.wait <= 0) want *= clamp(Math.hypot(k.tx - k.x, k.ty - k.y) / 80, 0.35, 1);
+        if (!chase && (k.x < 56 || k.x > W - 56 || k.y < 30 || k.y > H - 30) && (Math.cos(k.heading) * (W / 2 - k.x) + Math.sin(k.heading) * (H / 2 - k.y)) < 0 && !k.boost) { k.tx = lerp(k.x, W / 2, 0.6); k.ty = lerp(k.y, H / 2, 0.6); turn = Math.max(turn, 2.2); }
+        // steering has inertia: the turn rate eases in and out, so heading never snaps
+        var da = wrap(Math.atan2(k.ty - k.y, k.tx - k.x) - k.heading);
+        k.omega += (clamp(da * 3.2, -turn, turn) - k.omega) * Math.min(1, dt * 4.5);
+        k.heading += k.omega * dt; var dh = k.omega * dt;
         k.lead += (clamp(da, -0.8, 0.8) * 0.55 - k.lead) * Math.min(1, dt * 6);
         var tight = Math.abs(da) > 0.9 ? 0.55 : 1;
-        k.speed += (want * tight - k.speed) * Math.min(1, dt * 2.2);
-        k.x += Math.cos(k.heading) * k.speed * dt; k.y += Math.sin(k.heading) * k.speed * dt;
+        // kick and glide: thrust comes in pulses as the tail crosses the midline, and calm koi coast between bursts
+        k.glideT -= dt;
+        if (k.glideT <= -0.5 && !chase && !k.nib && !k.boost && want > 8 && Math.random() < dt * (k.name === 'lazy' ? 0.5 : 0.12)) k.glideT = rr(0.8, 1.8);
+        var gl = k.glideT > 0 ? 1 : 0, pulse = 0.5 + 0.5 * Math.sin(2 * k.phase + 0.6);
+        var ch = Math.cos(k.heading), sh = Math.sin(k.heading), fwd = k.vx * ch + k.vy * sh, lat = -k.vx * sh + k.vy * ch;
+        var tgt = want * tight, acc = (tgt - fwd) * (gl ? 0.25 : 2.6) * (0.35 + 1.3 * pulse);
+        k.brake += (clamp((fwd - tgt) / 18, 0, 1) + Math.min(1, Math.abs(k.omega) * 0.25) - k.brake) * Math.min(1, dt * 4);
+        fwd += acc * dt - fwd * 0.12 * dt; lat *= Math.exp(-dt * 2.4);      // sideways slip fades slowly, so turns carve
+        k.vx = ch * fwd - sh * lat; k.vy = sh * fwd + ch * lat; k.speed = Math.hypot(k.vx, k.vy);
+        k.x += k.vx * dt; k.y += k.vy * dt;
         k.x = clamp(k.x, 30, W - 30); k.y = clamp(k.y, 16, H - 16);
-        k.phase += dt * (1.6 + k.speed * 0.085);
+        k.phase += dt * (gl ? 1.1 : 1.5 + Math.abs(fwd) * 0.075);
         k.fphase += dt * (2.2 + k.speed * 0.1) * pr.fin;
-        k.bend += (clamp(dh / Math.max(dt, 0.001), -3.5, 3.5) * 0.045 - k.bend) * Math.min(1, dt * 5);
-        k.amp = Math.min(0.14, 0.035 + k.speed * 0.0017); k.neck = neck;
+        k.bend += (clamp(k.omega, -3.5, 3.5) * 0.045 - k.bend) * Math.min(1, dt * 5);
+        k.ampS += ((0.035 + k.speed * 0.0017) * (gl ? 0.35 : 1) * (0.8 + 0.4 * pulse) - k.ampS) * Math.min(1, dt * 5);
+        k.amp = Math.min(0.15, k.ampS); k.neck = neck;
+        k.yaw = Math.sin(k.phase - 0.3) * k.amp * 0.45;                       // the head swings against the tail
+        k.roll += (Math.min(1, Math.abs(k.omega) / 2) - k.roll) * Math.min(1, dt * 4);
         // wakes only near the surface; bubbles when diving
         k.trail += k.speed * dt;
         var gap = (k.boost > 0 ? 22 : 46) * (k.z < 0.34 ? 1 : 2);
@@ -274,7 +289,7 @@
         if (s2 > 0) y -= Math.sin(cum); yo[c] = Math.round(y);
       }
       // fins first, so the body overlaps their roots; they flutter on their own, even when the koi idles
-      var fa = 0.1 + k.speed * 0.004;
+      var fa = 0.1 + k.speed * 0.004 + k.brake * 0.3;
       b.imageSmoothingEnabled = true;
       b.save(); b.translate(ox + 29 * S, oy + (6 + yo[29]) * S); b.rotate(Math.sin(k.fphase) * fa * 1.4 - 0.05); b.drawImage(spr.ft, -29 * S, -6 * S); b.restore();
       b.save(); b.translate(ox + 29 * S, oy + (19 + yo[29]) * S); b.rotate(-Math.sin(k.fphase + 1.1) * fa * 1.4 + 0.05); b.drawImage(spr.fb, -29 * S, -19 * S); b.restore();
@@ -294,7 +309,7 @@
     }
     function blitFish(c, k, img, dx, dy, alpha) {
       var S = k.S, sc = lerp(1, 0.7, k.z), ax = (((BW - 52) / 2) + 29) * S, ay = (((BH - 28) / 2) + 12.5) * S;
-      c.save(); c.translate(k.x + dx, k.y + dy); c.rotate(k.heading); c.scale(sc, sc); c.globalAlpha = alpha;
+      c.save(); c.translate(k.x + dx, k.y + dy); c.rotate(k.heading + k.yaw); c.scale(sc, sc * (1 - 0.1 * k.roll)); c.globalAlpha = alpha;
       c.imageSmoothingEnabled = true; c.drawImage(img, -ax, -ay); c.restore();
     }
     function silhouette(k) {
