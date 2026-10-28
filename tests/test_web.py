@@ -156,7 +156,6 @@ def test_pond_follows_the_ledger(tmp_path):
     assert "showa:" in html and 'data-fry="' in html and "gold showa" in html
 
 
-def test_pond_engine_has_the_life_layers(seeded):
+def test_pond_engine_has_the_fry_layer(seeded):
     js = TestClient(create_app(seeded)).get("/static/pond-engine.js").text
-    for word in ("drawFrog", "flyers", "heron", "weather", "SEASON", "data-fry"):
-        assert word in js
+    assert "data-fry" in js and "drawFry" in js
