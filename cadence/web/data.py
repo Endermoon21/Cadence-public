@@ -148,6 +148,10 @@ def library(conn: sqlite3.Connection | None, q: str = "", filter: str = "", sort
         rows.sort(key=lambda r: (-r["missing"], r["artist"].lower()))
     elif sort == "owned":
         rows.sort(key=lambda r: (-r["recordings_owned"], r["artist"].lower()))
+    elif sort == "lossy":
+        rows.sort(key=lambda r: (-r["lossy"], r["artist"].lower()))
+    elif sort == "unmatched":
+        rows.sort(key=lambda r: (-r["unmatched_files"], r["artist"].lower()))
     return rows
 
 

@@ -20,10 +20,10 @@
   {% else %}
     {% set t = inbox.totals %}
     <div class="tiles" aria-label="Ledger totals">
-      <div class="tile notch bevel"><span class="n">{{ '{:,}'.format(t.files) }}</span><span class="label">Files</span></div>
-      <div class="tile notch bevel"><span class="n">{{ '{:,}'.format(t.artists) }}</span><span class="label">Artists</span></div>
-      <div class="tile notch bevel {{ 'hot' if t.lossy }}"><span class="n">{{ '{:,}'.format(t.lossy) }}</span><span class="label">Lossy</span></div>
-      <div class="tile notch bevel {{ 'good' if t.running }}"><span class="n">{{ t.running }}</span><span class="label">Fetching now</span></div>
+      <a class="tile notch bevel" href="/library"><span class="n">{{ '{:,}'.format(t.files) }}</span><span class="label">Files</span></a>
+      <a class="tile notch bevel" href="/library"><span class="n">{{ '{:,}'.format(t.artists) }}</span><span class="label">Artists</span></a>
+      <a class="tile notch bevel {{ 'hot' if t.lossy }}" href="/library?filter=lossy"><span class="n">{{ '{:,}'.format(t.lossy) }}</span><span class="label">Lossy</span></a>
+      <a class="tile notch bevel {{ 'good' if t.running }}" href="/activity"><span class="n">{{ t.running }}</span><span class="label">Fetching now</span></a>
     </div>
 
     {% if inbox.cards %}

@@ -159,3 +159,12 @@ def test_pond_follows_the_ledger(tmp_path):
 def test_pond_engine_has_the_fry_layer(seeded):
     js = TestClient(create_app(seeded)).get("/static/pond-engine.js").text
     assert "data-fry" in js and "drawFry" in js
+
+
+def test_library_sorts_aligns_and_adds_chips(seeded):
+    c = TestClient(create_app(seeded))
+    html = c.get("/library?sort=lossy").text
+    assert 'aria-sort="descending"' in html and 'class="pct"' in html and 'data-label="Lossy"' in html
+    assert c.get("/library/rows?sort=unmatched").status_code == 200
+    assert 'href="/library?filter=lossy"' in c.get("/").text and 'class="tile' in c.get("/").text    # inbox tiles are links
+    assert "Already swimming here" in c.get("/add").text and "Already swimming here" not in c.get("/add?q=a").text

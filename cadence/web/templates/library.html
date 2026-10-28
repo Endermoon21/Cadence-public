@@ -25,10 +25,9 @@
   <div class="tblwrap notch">
     <table class="tbl">
       <thead><tr>
-        <th scope="col"><a href="/library?filter={{ filter }}&q={{ q|urlencode }}">Artist</a></th>
-        <th scope="col" class="num"><a href="/library?filter={{ filter }}&sort=owned&q={{ q|urlencode }}">Owned</a></th>
-        <th scope="col" class="num"><a href="/library?filter={{ filter }}&sort=missing&q={{ q|urlencode }}">Missing</a></th>
-        <th scope="col">Progress</th><th scope="col" class="num">Lossy</th><th scope="col" class="num">Unlinked</th>
+        {% macro th(key, label, num=False) %}<th scope="col"{% if num %} class="num"{% endif %}{% if sort == key %} aria-sort="descending" data-sorted{% endif %}><a href="/library?filter={{ filter }}&sort={{ key }}&q={{ q|urlencode }}">{{ label }}{% if sort == key and key != 'name' %} <span aria-hidden="true">&#9662;</span>{% endif %}</a></th>{% endmacro %}
+        {{ th('name', 'Artist') }}{{ th('owned', 'Owned', True) }}{{ th('missing', 'Missing', True) }}
+        <th scope="col">Progress</th>{{ th('lossy', 'Lossy', True) }}{{ th('unmatched', 'Unlinked', True) }}
       </tr></thead>
       <tbody id="rows">{% include "_library_rows.html" %}</tbody>
     </table>

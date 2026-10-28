@@ -226,3 +226,22 @@ details.why summary:hover { color: var(--teal-light); } details.why p { margin: 
 .pond-fallback .at { position: absolute; }
 .pond-cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; z-index: 1; image-rendering: pixelated; }
 .pond.live .pond-fallback { display: none; }
+
+/* ---- library table: aligned numbers, sort marker, percent labels, phone cards ---- */
+.tbl th.num { text-align: right; } .tbl th[data-sorted] a { color: var(--teal-light); }
+.progcell { display: flex !important; align-items: center; gap: 10px; }
+.progcell .meter { flex: 1; } .pct { font-family: var(--font-label); font-size: 11px; letter-spacing: 1px; color: var(--mist); min-width: 38px; text-align: right; font-weight: 400; }
+.tbl tr.whole .pct { color: var(--teal-light); } .tbl td.hot { color: var(--koi); } .tbl td.hot span { color: var(--koi); }
+@media (max-width: 760px) {
+  .tblwrap { overflow: visible; background: none; } .tbl, .tbl tbody { display: block; } .tbl thead { position: absolute; left: -9999px; }
+  .tbl tr { display: grid; grid-template-columns: repeat(4, auto) 1fr; align-items: center; background: var(--pond-shallow); margin-bottom: 10px; padding: 4px 0 8px; }
+  .tbl td { border: 0; display: block; } .tbl td.who { grid-column: 1 / -1; } .tbl td.prog { grid-column: 1 / -1; order: 5; }
+  .tbl td.num { text-align: left; } .tbl td.num > span { padding: 4px 14px; min-height: 0; }
+  .tbl td.num > span::before { content: attr(data-label) " "; font-family: var(--font-label); font-size: 10px; letter-spacing: 1px; color: var(--reed-text); text-transform: uppercase; margin-right: 6px; }
+  .tbl td.num > span:empty, .tbl td.flag > span:empty { display: none; }
+  .tbl td.who a { font-family: var(--font-display); font-size: 18px; padding-bottom: 4px; }
+  .tbl td.prog > span { padding-top: 2px; } .tbl tr:hover td { background: none; }
+}
+/* ---- inbox tiles are links ---- */
+a.tile { color: inherit; text-decoration: none; cursor: pointer; transition: transform .12s steps(2), background .12s steps(2); }
+a.tile:hover { background: var(--pond-reed); transform: translateY(-2px); color: inherit; } a.tile:active { transform: translateY(1px); }
