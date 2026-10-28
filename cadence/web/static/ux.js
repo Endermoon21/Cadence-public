@@ -61,7 +61,7 @@
   // ---- command palette ------------------------------------------------------------------------------------------
   var pal = $('#palette'), help = $('#help'), q = $('#pal-q'), list = $('#pal-list');
   var pages = [['Inbox', '/', 'page'], ['Library', '/library', 'page'], ['Add', '/add', 'page'], ['Activity', '/activity', 'page'],
-               ['FiiO card', '/fiio', 'page'], ['Cast a net: random artist with something missing', '/surprise', 'action']];
+               ['FiiO card', '/fiio', 'page'], ['Held as lossy', '/lossy', 'page'], ['Command shelf', '#shelf', 'action'], ['Cast a net: random artist with something missing', '/surprise', 'action']];
   var artists = null, items = [], sel = 0;
   function loadArtists(cb) {
     if (artists) return cb();
@@ -98,18 +98,18 @@
     q.addEventListener('keydown', function (e) {
       if (e.key === 'ArrowDown') { sel = Math.min(items.length - 1, sel + 1); render(); e.preventDefault(); }
       else if (e.key === 'ArrowUp') { sel = Math.max(0, sel - 1); render(); e.preventDefault(); }
-      else if (e.key === 'Enter' && items[sel]) { e.preventDefault(); location.href = items[sel].href; }
+      else if (e.key === 'Enter' && items[sel]) { e.preventDefault(); if (items[sel].href === '#shelf') { pal.close(); var sh = $('#shelf'); sh && sh.showModal && sh.showModal(); } else location.href = items[sel].href; }
     });
     pal.addEventListener('click', function (e) { if (e.target === pal) pal.close(); });
   }
   if (help) help.addEventListener('click', function (e) { if (e.target === help) help.close(); });
   document.addEventListener('click', function (e) {
     var o = e.target.closest('[data-open]'); if (!o) return;
-    if (o.dataset.open === 'palette') openPalette(); else if (help && help.showModal) help.showModal();
+    if (o.dataset.open === 'palette') openPalette(); else if (o.dataset.open === 'help' && help && help.showModal) help.showModal();
   });
 
   // ---- keyboard shortcuts ---------------------------------------------------------------------------------------
-  var goKeys = { i: '/', l: '/library', a: '/add', t: '/activity', f: '/fiio' }, pending = 0;
+  var goKeys = { i: '/', l: '/library', a: '/add', t: '/activity', f: '/fiio', h: '/lossy' }, pending = 0;
   var konami = ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'b', 'a'], kpos = 0;
   document.addEventListener('keydown', function (e) {
     var typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || '') || e.target.isContentEditable;
@@ -180,5 +180,6 @@
     var f = b.dataset.filter;
     $$('[data-filter]').forEach(function (x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
     $$('#releases [data-state]').forEach(function (r) { r.hidden = !(f === 'all' || r.dataset.state === f); });
+    $$('#releases .yearhead').forEach(function (h) { h.hidden = !$$('#releases [data-state][data-year="' + h.dataset.year + '"]').some(function (r) { return !r.hidden; }); });
   });
 })();

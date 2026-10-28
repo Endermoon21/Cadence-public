@@ -3,12 +3,16 @@
 {% block title %}Activity &middot; Cadence{% endblock %}
 {% block body %}
 <div class="content">
-  <h1 style="font-size:36px;text-shadow:4px 4px 0 var(--pond-deep)">Activity</h1>
+  <div class="row-between"><h1 style="font-size:36px;text-shadow:4px 4px 0 var(--pond-deep)">Activity</h1>
+    <button class="chip notch js-only" type="button" data-notify aria-pressed="false" hidden>Notify me when fetches finish</button></div>
   {% include "_activity_live.html" %}
   <h2 style="font-size:22px">History</h2>
   {% if act.events %}
+  {% set days = namespace(d='') %}
   <div class="tblwrap notch"><ul class="tracks log">
-    {% for e in act.events %}<li><time datetime="{{ e.at }}">{{ e.at[5:16] }}</time><span>{{ e.message }}{% if e.subject %} <span class="label">{{ e.subject }}</span>{% endif %}</span></li>{% endfor %}
+    {% for e in act.events %}
+    {% if e.at[:10] != days.d %}{% set days.d = e.at[:10] %}<li class="dayhead" aria-hidden="true"><span class="label">{{ days.d }}</span></li>{% endif %}
+    <li><time datetime="{{ e.at }}" title="{{ e.at }} UTC">{{ e.at[11:16] }}</time><span>{{ e.message }}{% if e.subject %} <span class="label">{{ e.subject }}</span>{% endif %}</span></li>{% endfor %}
   </ul></div>
   {% else %}
     {% call empty("Nothing has happened yet", "reeds") %}<p>Every decision Cadence makes is written here, with the reason, so you never have to wonder.</p>{% endcall %}

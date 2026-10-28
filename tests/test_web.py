@@ -168,3 +168,34 @@ def test_library_sorts_aligns_and_adds_chips(seeded):
     assert c.get("/library/rows?sort=unmatched").status_code == 200
     assert 'href="/library?filter=lossy"' in c.get("/").text and 'class="tile' in c.get("/").text    # inbox tiles are links
     assert "Already swimming here" in c.get("/add").text and "Already swimming here" not in c.get("/add?q=a").text
+
+
+def test_activity_stages_held_page_and_helpers(tmp_path):
+    from cadence.web import data
+    path = _pond_ledger(tmp_path / "q.db", [("tidal", 1, "-2 days")])
+    import sqlite3
+    c = sqlite3.connect(path)
+    c.execute("INSERT INTO job(kind,target,stage,state) VALUES ('fetch','Ann - Song','verify','running')")
+    c.execute("INSERT INTO job(kind,target,stage,state,attempts,error) VALUES ('fetch','Bo - Tune','download','failed',2,'timeout')")
+    c.execute("INSERT INTO job(kind,target,stage,state) VALUES ('fallback','Ann - Song','search','done')")
+    c.commit()
+    c.close()
+    cl = TestClient(create_app(path))
+    act = cl.get("/activity").text
+    assert 'class="steps"' in act and "Copy retry" in act and 'data-copy="cadence fetch --artist &quot;Bo&quot;"' in act
+    assert "--execute" not in act
+    held = cl.get("/lossy")
+    assert held.status_code == 200 and "Held as lossy" in held.text and "--fallback orpheus" in held.text and "--execute" not in held.text
+    st = cl.get("/api/status").json()
+    assert st["running"] == 1 and "attention" in st
+    assert cl.get("/library.csv").headers["content-type"].startswith("text/csv")
+    assert "artist,owned,total" in cl.get("/library.csv").text
+    assert "text" in cl.get("/api/missing?ids=1,2").json()
+    assert "out of reach" in cl.get("/offline").text.lower()
+    assert data.held(None)["artists"] == [] and data.live_status(None)["attention"] == 0
+    sw = cl.get("/sw.js").text
+    assert "/offline" in sw and "qol.js" in sw
+    assert "/static/qol.js" in cl.get("/").text and "Command shelf" in cl.get("/").text
+    # read-only: nothing here accepts writes
+    for url in ("/lossy", "/api/status", "/library.csv", "/api/missing", "/offline"):
+        assert cl.post(url).status_code == 405, url

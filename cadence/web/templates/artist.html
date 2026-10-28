@@ -16,6 +16,7 @@
 
   <div class="chips" aria-label="Actions">
     <button class="chip notch" type="button" data-copy="cadence fetch --artist &quot;{{ a.artist }}&quot;">Copy dry-run command</button>
+    <button class="chip notch" type="button" data-shelf="cadence fetch --artist &quot;{{ a.artist }}&quot;">Add to shelf</button>
     {% if a.missing_recordings %}<button class="chip notch" type="button" data-copy="{{ missing_text|trim }}">Copy missing list</button>{% endif %}
     <a class="chip notch" href="/surprise" data-net>Cast a net</a>
   </div>
@@ -23,6 +24,15 @@
   {% if a.tidal_match == 'ambiguous' %}
   <article class="card gold notch bevel"><span class="tag">WHICH ONE?</span><h3>More than one Tidal artist has this name</h3>
   <p>Cadence will not guess. Until you pick, the releases below may belong to a different artist.</p></article>
+  {% endif %}
+
+  {% if a.lossy_files %}
+  <section class="stack" aria-labelledby="heldh">
+    <div class="row-between"><h2 id="heldh" style="font-size:24px">Held as lossy</h2><a class="chip notch" href="/lossy">Fallback attempts</a></div>
+    <div class="tblwrap notch"><ul class="tracks">{% for p in a.lossy_files %}<li><span class="badge notch b-lossy">Lossy</span><span>{{ p }}</span></li>{% endfor %}</ul></div>
+    {% set fb = 'cadence fetch --artist "' ~ a.artist ~ '" --fallback orpheus --fallback soulseek' %}
+    <div class="chips"><button class="chip notch" type="button" data-copy="{{ fb }}">Copy fallback dry-run</button><button class="chip notch" type="button" data-shelf="{{ fb }}">Add to shelf</button></div>
+  </section>
   {% endif %}
 
   <div class="row-between"><h2 style="font-size:24px">Releases</h2>
@@ -38,8 +48,10 @@
   </div>
   {% if a.releases %}
   <section class="grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr))" aria-label="Releases" id="releases">
+    {% set yr = namespace(y='') %}
     {% for r in a.releases %}
-    <article class="release notch bevel" data-state="{{ r.state }}">
+    {% if r.year != yr.y %}{% set yr.y = r.year %}<h3 class="yearhead" style="grid-column:1/-1" data-year="{{ r.year }}">{{ r.year }}</h3>{% endif %}
+    <article class="release notch bevel" data-state="{{ r.state }}" data-year="{{ r.year }}">
       <div class="cover notch" aria-hidden="true">{{ r.title|cover(r.owned, r.total) }}</div>
       <h3>{{ r.title }}</h3>
       <span class="sub">{{ r.type|capitalize }}{% if r.date %} &middot; {{ r.date[:4] }}{% endif %}{% if r.editions > 1 %} &middot; {{ r.editions }} editions{% endif %}</span>
@@ -66,9 +78,5 @@
   </ul></div>
   {% endif %}
 
-  {% if a.lossy_files %}
-  <h2 style="font-size:24px">Held as lossy</h2>
-  <div class="tblwrap notch"><ul class="tracks">{% for p in a.lossy_files %}<li><span class="badge notch b-lossy">Lossy</span><span>{{ p }}</span></li>{% endfor %}</ul></div>
-  {% endif %}
 </div>
 {% endblock %}

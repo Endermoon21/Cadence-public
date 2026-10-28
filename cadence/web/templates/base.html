@@ -7,7 +7,7 @@
 <title>{% block title %}Cadence{% endblock %}</title>
 <meta name="theme-color" content="#0B1F26">
 <meta name="artists-url" content="/api/artists">
-<script>try{if(localStorage.getItem("cadence.quiet")==="1")document.documentElement.dataset.quiet="1"}catch(e){}</script>
+<script>document.documentElement.classList.add("js");try{if(localStorage.getItem("cadence.quiet")==="1")document.documentElement.dataset.quiet="1";var tx=localStorage.getItem("cadence.text");if(tx)document.documentElement.dataset.text=tx}catch(e){}</script>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/icon.svg">
@@ -17,6 +17,7 @@
 <script src="/static/pond-engine.js" defer></script>
 <script src="/static/pond.js" defer></script>
 <script src="/static/ux.js" defer></script>
+<script src="/static/qol.js" defer></script>
 </head>
 <body>
 {{ sprite_defs() }}
@@ -59,6 +60,8 @@
       <button class="chip notch" type="button" data-pref="sound" aria-pressed="false">Sound: off</button>
       <button class="chip notch" type="button" data-pref="quiet" aria-pressed="false">Quiet pond: off</button>
       <button class="chip notch" type="button" data-cycle="light">Light: auto</button>
+      <button class="chip notch" type="button" data-cycle="text">Text: normal</button>
+      <button class="chip notch" type="button" data-open="shelf">Shelf <b data-shelf-count>0</b></button>
       <button class="chip notch" type="button" data-open="palette">Jump to&hellip; <kbd>Ctrl K</kbd></button>
       <button class="chip notch" type="button" data-open="help">Shortcuts <kbd>?</kbd></button>
     </footer>
@@ -72,6 +75,15 @@
     <p class="label">Up and down to choose, Enter to go, Esc to close</p>
   </form>
 </dialog>
+<dialog id="shelf" class="sheet notch" aria-label="Command shelf">
+  <form method="dialog" class="sheet-in">
+    <div class="row-between"><h2 style="font-size:24px">Command shelf</h2><span class="label" data-shelf-n></span></div>
+    <p class="label" style="text-transform:none;letter-spacing:.3px;font-size:13px">Commands you set aside. Cadence never runs them for you, and it refuses to shelve any command that would act for real. Copy the lot as a dry-run script and run it yourself.</p>
+    <ol id="shelf-list" class="shelf-list"></ol>
+    <div class="chips"><button class="chip notch" type="button" data-shelf-copy>Copy all as a script</button><button class="chip notch" type="button" data-shelf-clear>Clear shelf</button></div>
+    <button class="btn notch bevel press" value="close">Close</button>
+  </form>
+</dialog>
 <dialog id="help" class="sheet notch" aria-label="Keyboard shortcuts">
   <form method="dialog" class="sheet-in">
     <div class="row-between"><h2 style="font-size:24px">Shortcuts</h2><span aria-hidden="true">{{ tape(2, playing=False) }}</span></div>
@@ -82,6 +94,10 @@
       <dt><kbd>g</kbd> then <kbd>a</kbd></dt><dd>Add</dd>
       <dt><kbd>g</kbd> then <kbd>t</kbd></dt><dd>Activity</dd>
       <dt><kbd>g</kbd> then <kbd>f</kbd></dt><dd>FiiO card</dd>
+      <dt><kbd>g</kbd> then <kbd>h</kbd></dt><dd>Held as lossy</dd>
+      <dt><kbd>j</kbd> / <kbd>k</kbd></dt><dd>Next or previous item in a list; <kbd>Enter</kbd> opens it</dd>
+      <dt><kbd>x</kbd></dt><dd>Select the focused library row</dd>
+      <dt><kbd>s</kbd></dt><dd>Open the command shelf</dd>
       <dt><kbd>n</kbd></dt><dd>Cast a net: a random artist with something missing</dd>
       <dt><kbd>?</kbd></dt><dd>This list</dd>
       <dt><kbd>&uarr;&uarr;&darr;&darr;&larr;&rarr;&larr;&rarr;BA</kbd></dt><dd>Try it</dd>

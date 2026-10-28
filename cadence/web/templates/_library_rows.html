@@ -2,7 +2,8 @@
 {% for r in rows %}
 {% set pct = ((100 * r.recordings_owned / r.recordings_total)|round|int) if r.recordings_total else 0 %}
 <tr{% if pct >= 100 %} class="whole"{% endif %}>
-  <td class="who"><a href="/artist/{{ r.artist_id }}">{{ r.artist }}{% if r.tidal_match == 'ambiguous' %} <span class="badge notch b-lossy" style="font-size:10px;padding:3px 7px">Which one?</span>{% endif %}</a></td>
+  <td class="sel"><input type="checkbox" data-sel value="{{ r.artist_id }}" data-name="{{ r.artist }}" aria-label="Select {{ r.artist }}"></td>
+  <td class="who"><a href="/artist/{{ r.artist_id }}" data-jk>{{ r.artist }}{% if r.tidal_match == 'ambiguous' %} <span class="badge notch b-lossy" style="font-size:10px;padding:3px 7px">Which one?</span>{% endif %}</a></td>
   <td class="num"><span data-label="Owned">{{ r.recordings_owned }}/{{ r.recordings_total }}</span></td>
   <td class="num"><span data-label="Missing">{{ r.missing }}</span></td>
   <td class="prog"><span class="progcell"><div class="meter" role="meter" aria-label="Owned" aria-valuemin="0" aria-valuemax="{{ r.recordings_total }}" aria-valuenow="{{ r.recordings_owned }}"><i style="width:{{ pct }}%"></i></div><b class="pct">{{ pct }}%</b></span></td>
@@ -10,5 +11,5 @@
   <td class="num flag"><span data-label="Unlinked">{{ r.unmatched_files or '' }}</span></td>
 </tr>
 {% else %}
-<tr><td colspan="6"><span style="text-align:center;padding:32px 14px;color:var(--mist)">{% if q %}No artist called “{{ q }}” swims here. Check the spelling, or add them from <a href="/add?q={{ q|urlencode }}">Add</a>.{% else %}Nobody here yet. Import your library and the artists will surface.{% endif %}</span></td></tr>
+<tr><td colspan="7"><span style="text-align:center;padding:32px 14px;color:var(--mist)">{% if q %}No artist called “{{ q }}” swims here. Check the spelling, or add them from <a href="/add?q={{ q|urlencode }}">Add</a>.{% else %}Nobody here yet. Import your library and the artists will surface.{% endif %}</span></td></tr>
 {% endfor %}

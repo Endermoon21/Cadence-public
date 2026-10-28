@@ -30,12 +30,25 @@ NAV = [("inbox", "/", "Inbox"), ("library", "/library", "Library"), ("add", "/ad
        ("activity", "/activity", "Activity"), ("fiio", "/fiio", "FiiO")]
 
 
+def ago(seconds) -> str:
+    """'under a minute', '4 min', '3 h', '2 d' for a duration in seconds."""
+    s = int(seconds or 0)
+    if s < 60:
+        return "under a minute"
+    if s < 3600:
+        return f"{round(s / 60)} min"
+    if s < 86400:
+        return f"{round(s / 3600)} h"
+    return f"{round(s / 86400)} d"
+
+
 def create_app(db_path: str | Path | None = None) -> FastAPI:
     db_path = db_path or os.environ.get("CADENCE_DB") or DEFAULT_DB
     app = FastAPI(title="Cadence", docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.filters["cover"] = cover
+    templates.env.filters["ago"] = ago
     templates.env.globals["wisdom"] = lambda: random.choice(WISDOM)
 
     def render(request: Request, name: str, conn, active: str, status_code: int = 200, **ctx) -> HTMLResponse:
@@ -57,10 +70,11 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         return with_conn(lambda c: render(request, "inbox.html", c, "inbox", inbox=data.inbox(c)))
 
     @app.get("/library", response_class=HTMLResponse)
-    def library(request: Request, q: str = "", filter: str = "", sort: str = "name"):
+    def library(request: Request, q: str = "", filter: str = "", sort: str = "name", view: str = "table"):
         def go(c):
             rows = data.library(c, q, filter, sort)
-            return render(request, "library.html", c, "library", rows=rows, q=q, filter=filter, sort=sort)
+            return render(request, "library.html", c, "library", rows=rows, q=q, filter=filter, sort=sort,
+                          view="grid" if view == "grid" else "table")
         return with_conn(go)
 
     @app.get("/library/rows", response_class=HTMLResponse)
@@ -70,6 +84,39 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             rows = data.library(c, q, filter, sort)
             return templates.TemplateResponse(request, "_library_rows.html", {"rows": rows, "q": q})
         return with_conn(go)
+
+    @app.get("/library.csv")
+    def library_csv(q: str = "", filter: str = "", sort: str = "name"):
+        """The library table as CSV, for a spreadsheet. Honours the same search, filter and sort as the page."""
+        import csv
+        import io
+
+        def go(c):
+            buf = io.StringIO()
+            w = csv.writer(buf)
+            w.writerow(["artist", "owned", "total", "missing", "lossy", "unlinked_files"])
+            for r in data.library(c, q, filter, sort):
+                w.writerow([r["artist"], r["recordings_owned"], r["recordings_total"], r["missing"], r["lossy"], r["unmatched_files"]])
+            return Response(buf.getvalue(), media_type="text/csv",
+                            headers={"Content-Disposition": 'attachment; filename="cadence-library.csv"'})
+        return with_conn(go)
+
+    @app.get("/api/missing")
+    def api_missing(ids: str = ""):
+        wanted = [int(i) for i in ids.split(",") if i.strip().isdigit()]
+        return with_conn(lambda c: JSONResponse({"text": data.missing_text(c, wanted)}))
+
+    @app.get("/api/status")
+    def api_status():
+        return with_conn(lambda c: JSONResponse(data.live_status(c), headers={"Cache-Control": "no-store"}))
+
+    @app.get("/lossy", response_class=HTMLResponse)
+    def lossy(request: Request):
+        return with_conn(lambda c: render(request, "lossy.html", c, "inbox", held=data.held(c)))
+
+    @app.get("/offline", response_class=HTMLResponse)
+    def offline(request: Request):
+        return render(request, "offline.html", None, "inbox")
 
     @app.get("/artist/{artist_id}", response_class=HTMLResponse)
     def artist(request: Request, artist_id: int):

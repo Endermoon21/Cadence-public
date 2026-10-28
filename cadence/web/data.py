@@ -96,7 +96,7 @@ def inbox(conn: sqlite3.Connection | None) -> dict:
     }
     cards = []
     if t["lossy"]:
-        cards.append({"tone": "gold", "koi": "showa", "tag": "NEEDS YOU", "href": "/library?filter=lossy",
+        cards.append({"tone": "gold", "koi": "showa", "tag": "NEEDS YOU", "href": "/lossy",
                       "title": f"{t['lossy']:,} lossy file{'s' if t['lossy'] != 1 else ''} in the library",
                       "body": "Tidal served these as AAC. Cadence holds lossy results instead of placing them; "
                               "the lossless fallbacks can look for better copies.",
@@ -165,19 +165,90 @@ def artist(conn: sqlite3.Connection | None, artist_id: int) -> dict | None:
     d["followed"] = bool(row["followed"])
     d["default_dest"] = row["default_dest"]
     d["lossy_count"] = len(d.get("lossy_files", []))
+    d["releases"] = sorted(d.get("releases", []), key=lambda r: (r.get("date") or ""), reverse=True)
+    for r in d["releases"]:
+        r["year"] = (r.get("date") or "")[:4] or "Undated"
     return d
 
 
+# Stage names a fetch job passes through, in order; a stage Cadence does not know is shown as plain text.
+STAGES = ("queued", "search", "download", "verify", "tag", "place")
+_AGE = "CAST((julianday('now') - julianday({c})) * 86400 AS INTEGER)"
+
+
+def _job_extras(j: dict) -> dict:
+    j["step"] = STAGES.index(j["stage"]) if j["stage"] in STAGES else None
+    j["stalled"] = j["state"] == "running" and j["idle"] > 600
+    # "Artist - Title" targets: the part before the dash is the artist, which is what a dry run is scoped by
+    j["artist"] = j["target"].split(" - ", 1)[0].strip() if " - " in j["target"] else ""
+    return j
+
+
 def activity(conn: sqlite3.Connection | None, limit: int = 40) -> dict:
+    """Running and queued jobs with their stage and how long they have run, recent finished jobs, and the event log."""
     if conn is None:
-        return {"jobs": [], "events": []}
-    jobs = [dict(r) for r in conn.execute(
-        "SELECT id, kind, target, stage, state, attempts, error, updated_at FROM job "
-        "WHERE state IN ('running', 'queued') ORDER BY CASE state WHEN 'running' THEN 0 ELSE 1 END, id LIMIT ?",
+        return {"jobs": [], "recent": [], "events": [], "stages": STAGES}
+    cols = f"id, kind, target, stage, state, attempts, error, created_at, updated_at, {_AGE.format(c='created_at')} AS age, {_AGE.format(c='updated_at')} AS idle"
+    jobs = [_job_extras(dict(r)) for r in conn.execute(
+        f"SELECT {cols} FROM job WHERE state IN ('running', 'queued') ORDER BY CASE state WHEN 'running' THEN 0 ELSE 1 END, id LIMIT ?",
         (limit,))]
+    recent = [_job_extras(dict(r)) for r in conn.execute(
+        f"SELECT {cols} FROM job WHERE state IN ('done', 'failed', 'cancelled') ORDER BY updated_at DESC, id DESC LIMIT 12")]
     events = [dict(r) for r in conn.execute(
         "SELECT id, at, kind, subject, message FROM event_log ORDER BY id DESC LIMIT ?", (limit,))]
-    return {"jobs": jobs, "events": events}
+    return {"jobs": jobs, "recent": recent, "events": events, "stages": STAGES}
+
+
+def held(conn: sqlite3.Connection | None) -> dict:
+    """Lossy files Cadence is holding, grouped by artist, with any fallback jobs and log lines that mention each track.
+    Only what the ledger says: nothing here is guessed about where a lossless copy might be."""
+    out = {"ledger": False, "artists": [], "files": 0, "jobs": [], "events": []}
+    if conn is None:
+        return out
+    try:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT f.id, f.path, f.artist_id, COALESCE(a.name, '(unlinked)') AS artist, f.source, f.codec, f.bitrate, "
+            "f.quality_requested AS asked, f.quality_received AS got, f.tag_title AS title, f.seen_at "
+            "FROM file f LEFT JOIN artist a ON a.id = f.artist_id WHERE f.lossy = 1 ORDER BY a.name COLLATE NOCASE, f.path")]
+        jobs = [dict(r) for r in conn.execute(
+            f"SELECT id, target, stage, state, attempts, error, updated_at, {_AGE.format(c='updated_at')} AS idle FROM job "
+            "WHERE kind = 'fallback' ORDER BY id DESC LIMIT 60")]
+        events = [dict(r) for r in conn.execute(
+            "SELECT id, at, kind, subject, message FROM event_log WHERE kind LIKE '%fallback%' ORDER BY id DESC LIMIT 60")]
+    except sqlite3.Error:
+        return out
+    groups: dict[str, dict] = {}
+    for r in rows:
+        stem = r["path"].rsplit("/", 1)[-1].rsplit(".", 1)[0].lower()
+        needle = (r["title"] or stem).lower()
+        r["jobs"] = [j for j in jobs if needle and needle in j["target"].lower()]
+        r["notes"] = [e for e in events if needle and (needle in (e["subject"] or "").lower() or needle in e["message"].lower())][:3]
+        g = groups.setdefault(r["artist"], {"artist": r["artist"], "artist_id": r["artist_id"], "files": []})
+        g["files"].append(r)
+    out.update(ledger=True, artists=list(groups.values()), files=len(rows), jobs=jobs[:12], events=events[:12])
+    return out
+
+
+def live_status(conn: sqlite3.Connection | None) -> dict:
+    """Small JSON for the pages' background check: tab-title count, rail LEDs, and whether fetches are running."""
+    st = status(conn)
+    box = inbox(conn)
+    return {"tidal": st["tidal"], "card": st["card"], "attention": len(box["cards"]),
+            "running": box.get("totals", {}).get("running", 0), "queued": box.get("totals", {}).get("queued", 0)}
+
+
+def missing_text(conn: sqlite3.Connection | None, ids: list[int]) -> str:
+    """Plain-text missing lists for several artists, for the bulk 'copy missing' button."""
+    if conn is None:
+        return ""
+    parts = []
+    for i in ids[:50]:
+        d = artist(conn, i)
+        if d and d["missing_recordings"]:
+            lines = [f"- {m['title']}{' (' + m['variant'] + ')' if m['variant'] else ''} [{', '.join(m['releases'])}]"
+                     for m in d["missing_recordings"]]
+            parts.append(f"{d['artist']}: missing recordings\n" + "\n".join(lines))
+    return "\n\n".join(parts)
 
 
 def card(conn: sqlite3.Connection | None) -> list[dict]:
