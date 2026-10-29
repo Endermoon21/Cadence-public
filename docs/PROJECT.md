@@ -313,6 +313,7 @@ A 401 on one track's playback logs `fetch.blocked` and continues unless the body
 | `fetch [--artist NAME \| --release ID] [--scope partial\|all] [--quality Q] [--staging DIR] [--library DIR] [--execute] [--limit N] [--include-variants] [--fallback orpheus\|soulseek]... [--retry-held] [--hold-lossy]` | plan (dry run) or execute; `--retry-held` keeps only tracks with a held AAC in staging and asks Tidal again for each | only with `--execute` |
 | `cache-clear [--artist NAME]` | forget cached Tidal responses | no |
 | `quality` | lossless/lossy file counts | no |
+| `dr [--artist NAME] [--limit N] [--remeasure] [--report]` | measure dynamic range of lossless library files (read-only, migration 009) and list the most compressed albums and owned editions side by side | no |
 | `audit-tags` | album-artist tags a primary-artist rule would change (read-only) | no |
 | `gate-status` | is the Tidal gate paused | no |
 | `request TEXT [--no-notify]` | plan a request ("get the new Will Paquin album") as a dry run, store it pending, send ntfy Approve/Reject | ntfy only |

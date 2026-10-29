@@ -261,6 +261,37 @@ def cmd_quality(args, conn) -> int:
     return 0
 
 
+def cmd_dr(args, conn) -> int:
+    import shutil
+    from cadence.ledger import dynamic
+    artist_id = None
+    if args.artist:
+        row = _artist_by_name(conn, args.artist)
+        if row is None:
+            print(f"dr: no artist '{args.artist}'", file=sys.stderr)
+            return 1
+        artist_id = row["id"]
+    if not args.report:
+        library = args.library or os.environ.get("CADENCE_LIBRARY")
+        ffmpeg = shutil.which("ffmpeg")
+        if not library or not ffmpeg:
+            print("dr: needs CADENCE_LIBRARY (or --library) and ffmpeg on PATH", file=sys.stderr)
+            return 2
+        res = dynamic.scan(conn, Path(library), ffmpeg, artist_id, args.limit, args.remeasure,
+                           progress=lambda path, dr: print(f"  DR {dr if dr is not None else '?':>4}  {path}",
+                                                           flush=True))
+        print(f"dr: {res['measured']} measured, {res['unmeasurable']} not measurable, {res['missing']} missing on disk "
+              "(files are only read)")
+    albums = dynamic.album_report(conn, artist_id)
+    for a in albums[:args.top]:
+        print(f"  DR {a['dr']:>4} (min {a['min']:>4}, {a['files']:>2} files){'  brick-walled' if a['brickwalled'] else ''}"
+              f"  {a['album']}")
+    for e in dynamic.edition_report(conn, artist_id):
+        if e["spread"] >= 2:
+            print(f"  editions of '{e['title']}': " + ", ".join(f"DR {dr} {p}" for p, dr in e["files"]))
+    return 0
+
+
 def cmd_audit_tags(args, conn) -> int:
     print(format_audit(audit_albumartist(conn)))  # read-only: nothing is written to files or the ledger
     return 0
@@ -612,6 +643,16 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(fn=cmd_alias_remove)
 
     sub.add_parser("quality", help="lossless / lossy file counts").set_defaults(fn=cmd_quality)
+
+    s = sub.add_parser("dr", help="measure dynamic range of lossless library files (read-only) and list the most "
+                                  "compressed albums and editions")
+    s.add_argument("--artist", metavar="NAME")
+    s.add_argument("--library", metavar="DIR", help="default: $CADENCE_LIBRARY")
+    s.add_argument("--limit", type=_at_least_one, metavar="N", help="measure at most N files this run")
+    s.add_argument("--remeasure", action="store_true", help="measure files that already have a DR too")
+    s.add_argument("--report", action="store_true", help="only print the report from stored values")
+    s.add_argument("--top", type=_at_least_one, default=20, help="albums listed (default 20, most compressed first)")
+    s.set_defaults(fn=cmd_dr)
     sub.add_parser("audit-tags", help="album-artist tags that a primary-artist rule would change (read-only)"
                    ).set_defaults(fn=cmd_audit_tags)
 

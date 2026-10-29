@@ -36,9 +36,11 @@ def test_007_keeps_file_and_link_review_rows_and_the_column_layout(tmp_path):
     conn = at_v6(tmp_path)
     seed(conn)
     before, cols = snapshot(conn), [tuple(r) for r in conn.execute("PRAGMA table_info(file)")]
-    assert db.migrate(conn) == [7, 8]
-    assert snapshot(conn) == before
-    assert [tuple(r) for r in conn.execute("PRAGMA table_info(file)")] == cols  # same names, order, defaults
+    assert db.migrate(conn) == [7, 8, 9]
+    n = len(cols)  # later migrations (009: dr) only append columns
+    after = snapshot(conn)
+    assert ([r[:n] for r in after[0]], after[1]) == before
+    assert [tuple(r) for r in conn.execute("PRAGMA table_info(file)")][:n] == cols  # same names, order, defaults
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
 
