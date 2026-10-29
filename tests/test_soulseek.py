@@ -567,3 +567,24 @@ def test_scattered_artist_words_do_not_count():
     assert kept(ny, "Music\\Neil\\Young\\01 Heart of Gold.flac", 187) == 0
     assert kept(ny, "Music\\The Neil Young Tribute\\01 Heart of Gold.flac", 187) == 0
     assert kept(replace(ITEM, artist="The Beatles", title="Help!"), "Music\\The Beatles\\Help\\01 Help.flac", 187) == 1
+
+
+@pytest.mark.parametrize("name", [
+    "Music\\Neil Young & Crazy Horse\\Harvest\\01 Heart of Gold.flac",
+    "Music\\Crazy Horse, Neil Young - Harvest\\01 Heart of Gold.flac",
+], ids=["band-credit", "second-credit"])
+def test_a_joint_artist_folder_names_the_artist(name):
+    assert kept(ITEM, name, 187) == 1
+
+
+def test_a_joint_folder_still_needs_a_whole_credit():
+    assert kept(ITEM, "Music\\Neil Young Tribute & Friends\\01 Heart of Gold.flac", 187) == 0
+    assert kept(ITEM, "Music\\Neil Sedaka & Crazy Horse\\01 Heart of Gold.flac", 187) == 0
+
+
+def test_a_variant_word_in_the_planned_release_name_is_allowed():
+    sessions = replace(ITEM, release="The Harvest Sessions")
+    name = "Music\\Neil Young\\The Harvest Sessions\\01 Heart of Gold.flac"
+    assert kept(sessions, name, 187) == 1
+    assert kept(ITEM, name, 187) == 0  # the plain Harvest track still refuses a "sessions" folder
+    assert kept(sessions, "Music\\Neil Young\\The Harvest Sessions\\01 Heart of Gold (Live).flac", 187) == 0

@@ -78,8 +78,9 @@ def _variants(tokens) -> set[str]:
 
 
 def _allowed_variants(item: FetchItem) -> set[str]:
-    """Variants the planned title (or the artist's own name, e.g. the band Live) already has."""
-    return _variants(_tokens(item.title) + _tokens(item.artist))
+    """Variants the planned title, the artist's own name (e.g. the band Live) or the planned release's name (an album
+    called "The Sessions") already has."""
+    return _variants(_tokens(item.title) + _tokens(item.artist) + _tokens(item.release or ""))
 
 
 def _planned(item: FetchItem) -> tuple[list[str], list[str]]:
@@ -212,15 +213,18 @@ def _title_forms(stem: str, artist: list[str]) -> set[tuple]:
 
 
 def _names_artist(name: str, want_a: list[str]) -> bool:
-    """The artist's words are a whole folder name (a trailing " - album" and years allowed) or the "<artist> - " part
-    of the file name. Words merely present somewhere in the path ("Queen Latifah", "A Tribute to Queen") do not count."""
+    """The artist's words are a whole folder name (a trailing " - album" and years allowed), one whole credit of a
+    joint folder name ("Neil Young & Crazy Horse"), or the "<artist> - " part of the file name. Words merely present
+    somewhere in the path ("Queen Latifah", "A Tribute to Queen") do not count."""
     *folders, base = re.split(r"[\\/]", name)
 
     def is_artist(text: str) -> bool:
         return [t for t in _tokens(norm_artist(text)) if not (len(t) == 4 and t.isdigit())] == want_a
 
-    if any(is_artist(re.split(r"\s+-\s+", f)[0]) for f in folders):
-        return True
+    for f in folders:
+        head = re.split(r"\s+-\s+", f)[0]
+        if is_artist(head) or any(is_artist(part) for part in _ARTIST_SPLIT.split(head)):
+            return True
     return any(is_artist(_strip_number(seg)) for seg in re.split(r"\s+-\s+", base.rsplit(".", 1)[0])[:-1])
 
 

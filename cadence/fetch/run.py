@@ -330,6 +330,15 @@ def _staged(staging: Path, item: FetchItem, rel: str, ext: str) -> Path:
     return staging / p.with_name(f"{p.stem} [tidal {item.tidal_track_id}]{ext}")
 
 
+def _held(staging: Path, item: FetchItem, rel: str) -> Path | None:
+    """The lossy copy held in staging for this track, if any: `<stem> [tidal <id>].m4a`, else the plain `<stem>.m4a`
+    used before the track id was added to staging names (same target path, so the same track)."""
+    for p in (_staged(staging, item, rel, ".m4a"), staging / Path(rel).with_suffix(".m4a")):
+        if os.path.lexists(p):
+            return p
+    return None
+
+
 def _resolve(gate: Gate, session, tidal_id: int, quality: str) -> StreamInfo:
     try:
         return gate.call(resolve_stream, session, tidal_id, quality)
@@ -421,9 +430,17 @@ def _place(conn, library: Path, staging: Path, item: FetchItem, rel: str, staged
                    "quality_requested": quality, "quality_received": received, "audio_quality": audio_quality,
                    **extra, "source": source})
         conn.commit()
-    except sqlite3.Error as exc:
+    except sqlite3.Error as exc:  # the file is in the library: say so, not "failed"
         conn.rollback()
-        raise FetchError(f"placed {rel} but the ledger insert failed ({exc}); import-legacy will pick it up") from exc
+        note = f"placed in the library, but the ledger insert failed ({exc}); run import-legacy to record it"
+        try:
+            log_event(conn, "fetch.unrecorded", rel, f"Placed '{item.title}' by {item.artist} at {rel}, but the "
+                      f"ledger insert failed: {exc}", {"tidal_track_id": tidal_id, "recording_id": item.recording_id,
+                                                       "path": rel, "source": source})
+            conn.commit()
+        except sqlite3.Error:
+            conn.rollback()
+        return "unrecorded", note  # the staged copy (cross-device) is left as it is
     try:  # only after the commit; a same-filesystem placement already unlinked the source, a cross-device one did not
         staged.unlink(missing_ok=True)  # already gone after a same-filesystem link
     except OSError as exc:
@@ -440,6 +457,12 @@ def _place(conn, library: Path, staging: Path, item: FetchItem, rel: str, staged
         except Exception as exc:  # the placement stands either way
             log_event(conn, "fetch.stale_held_remove_failed", rel, f"Could not remove the lossy staged copy {held}: "
                       f"{_safe_message(exc)}", {"path": rel, "staged": str(held)})
+        conn.commit()
+    legacy = staging / Path(rel).with_suffix(".m4a")  # pre-[tidal id] name: not removed, only reported
+    if os.path.lexists(legacy):
+        log_event(conn, "fetch.legacy_held_left", rel, f"A FLAC of '{item.title}' by {item.artist} was placed; the "
+                  f"older lossy staged copy {legacy} is no longer needed and can be removed by hand",
+                  {"path": rel, "staged": str(legacy)})
         conn.commit()
     return "placed", note
 
@@ -547,9 +570,14 @@ def _try_fallbacks(conn, gate: Gate, item: FetchItem, fallbacks: list, staging: 
 
 
 def _fetch_one(conn, session, gate: Gate, http, item: FetchItem, staging: Path, library: Path, quality: str,
-               verify: bool, ffmpeg: str | None, fallbacks: list = (), retry_held: bool = False) -> tuple[str, str]:
-    """(status, note): status is 'placed', 'exists', 'conflict' (the target is taken by a file that is not this track's)
-    or 'held_lossy' (a lossy file stays in staging unless HIGH was requested; `fallbacks` are tried first). A held track
+               verify: bool, ffmpeg: str | None, fallbacks: list = (), retry_held: bool = False,
+               hold_lossy: bool = False) -> tuple[str, str]:
+    """(status, note): status is 'placed', 'exists', 'conflict' (the target is taken by a file that is not this track's),
+    'unrecorded' (placed, but the ledger insert failed), 'held_lossy' (a lossy file stays in staging) or 'no_lossless'.
+    Under a lossless request a track Tidal serves only lossy is looked for in the other Tidal editions and then in
+    `fallbacks`, before anything is downloaded. If all of those miss, the lossy file is downloaded and held in staging
+    when no fallback could be tried or `hold_lossy`; otherwise nothing is written ('no_lossless') and the track stays
+    missing, so the next fetch looks again. A held track
     is not asked for again unless `retry_held`: then the planned track is resolved once more, and only a lossless answer
     is downloaded (a lossy one goes to the edition probes and fallbacks; the held copy is never re-downloaded). Raises
     GatePaused, AuthStop, Blocked, FetchError or StreamRefused."""
@@ -558,8 +586,8 @@ def _fetch_one(conn, session, gate: Gate, http, item: FetchItem, staging: Path, 
         raise FetchError(f"unsafe target path '{rel}'")
     if taken := _taken(conn, library, item, rel):
         return taken
-    held = _staged(staging, item, rel, ".m4a")  # where a lossy result for this track is held
-    already_held = quality in ("LOSSLESS", "HI_RES_LOSSLESS") and os.path.lexists(held)
+    held = _held(staging, item, rel) or _staged(staging, item, rel, ".m4a")  # where a lossy result is (or would be) held
+    already_held = quality in LOSSLESS and os.path.lexists(held)
     stream = None if already_held and not retry_held else _resolve(gate, session, item.tidal_track_id, quality)
     if already_held and retry_held:
         lossless = not quality_facts.is_lossy(stream.codec)
@@ -570,7 +598,8 @@ def _fetch_one(conn, session, gate: Gate, http, item: FetchItem, staging: Path, 
                       "codec": stream.codec, "lossless": lossless})
         conn.commit()
     src, tried = item, []  # src: the Tidal track the bytes come from, the planned one unless another edition is lossless
-    if quality in ("LOSSLESS", "HI_RES_LOSSLESS") and (stream is None or quality_facts.is_lossy(stream.codec)):
+    ftried: list[str] | None = None  # the fallbacks asked so far (None: not asked yet)
+    if quality in LOSSLESS and (stream is None or quality_facts.is_lossy(stream.codec)):
         alt, tried = _probe_editions(conn, session, gate, item, quality)
         if alt:
             src = replace(item, tidal_track_id=alt[0], duration_s=alt[1] if item.duration_s is None else item.duration_s)
@@ -580,7 +609,21 @@ def _fetch_one(conn, session, gate: Gate, http, item: FetchItem, staging: Path, 
                 return done
             if stream is not None:  # retried: Tidal still serves it lossy, so the held copy is kept, not downloaded again
                 return "held_lossy", f"still {stream.audio_quality} on Tidal; held copy kept in staging: {held}"
-            return "held_lossy", f"already held in staging, not fetched again: {held}"
+            return "held_lossy", (f"no lossless copy found; the lossy copy held in staging stays: {held} "
+                                  "(--retry-held asks Tidal again)")
+        elif fallbacks:  # Tidal has it only lossy: ask the fallbacks before downloading the lossy file at all
+            done, ftried = _try_fallbacks(conn, gate, item, fallbacks, staging, library, quality, ffmpeg)
+            if done:
+                return done
+            if ftried and not hold_lossy:  # nothing is downloaded or written; the track stays missing
+                log_event(conn, "fetch.no_lossless", rel, f"No lossless copy of '{item.title}' by {item.artist}: Tidal "
+                          f"serves {stream.audio_quality}, and {', '.join(ftried)} had nothing usable; the lossy file "
+                          "was not downloaded", {
+                              "tidal_track_id": item.tidal_track_id, "recording_id": item.recording_id, "path": rel,
+                              "quality_requested": quality, "audio_quality": stream.audio_quality,
+                              "alternates_tried": tried, "fallbacks_tried": ftried})
+                conn.commit()
+                return "no_lossless", f"Tidal {stream.audio_quality} only, {', '.join(ftried)} missed; nothing saved"
     if stream.ext != Path(rel).suffix:
         rel = item.target(stream.ext)
         if taken := _taken(conn, library, item, rel):
@@ -604,9 +647,11 @@ def _fetch_one(conn, session, gate: Gate, http, item: FetchItem, staging: Path, 
     lossy, received = quality_facts.facts(facts["codec"], facts["sample_rate"], facts["bit_depth"], facts["bitrate"])
     # lossless-only placement: keep it in staging, no library file, no file row
     if lossy and quality in LOSSLESS:
-        done, ftried = _try_fallbacks(conn, gate, item, fallbacks, staging, library, quality, ffmpeg) if fallbacks else (None, [])
-        if done:
-            return done  # a FLAC was placed (or its target is taken); the existing tail removes the held .m4a
+        if ftried is None and fallbacks:  # Tidal said lossless but sent lossy: the fallbacks were not asked yet
+            done, ftried = _try_fallbacks(conn, gate, item, fallbacks, staging, library, quality, ffmpeg)
+            if done:
+                staged.unlink(missing_ok=True)  # Cadence's own staged lossy download of this track, never kept beside a FLAC
+                return done
         note = f"{staged} ({received or facts['codec']})"
         log_event(conn, "fetch.held_lossy", rel, f"Held '{item.title}' by {item.artist} in staging: got lossy "
                   f"{received or facts['codec']} but {quality} was requested", {
@@ -623,10 +668,10 @@ def _fetch_one(conn, session, gate: Gate, http, item: FetchItem, staging: Path, 
 # ---- the run ----
 
 def held_items(items: list[FetchItem], staging_dir) -> list[FetchItem]:
-    """The items whose lossy copy is held in staging under its `[tidal <id>]` name (see _staged): what --retry-held
+    """The items whose lossy copy is held in staging (see _held, which also knows the older plain name): what --retry-held
     asks Tidal and the fallbacks about again. Only looks; staging is neither created nor changed."""
     staging = Path(staging_dir)
-    return [it for it in items if os.path.lexists(_staged(staging, it, it.target_rel, ".m4a"))]
+    return [it for it in items if _held(staging, it, it.target_rel)]
 
 
 def _report_plan(plan: Plan | None, items: list[FetchItem], out) -> None:
@@ -646,7 +691,8 @@ def _report_plan(plan: Plan | None, items: list[FetchItem], out) -> None:
 
 def _dry_run(conn, items: list[FetchItem], library_root: Path, quality: str, out, plan: Plan | None) -> dict:
     res = {"dry_run": True, "would_fetch": 0, "exists": 0, "conflict": 0, "skipped_dest": 0, "placed": 0, "held_lossy": 0,
-           "blocked": 0, "failed": 0, "stopped": None, "until": None, "remaining": []}
+           "blocked": 0, "failed": 0, "unrecorded": 0, "no_lossless": 0, "stopped": None, "stopped_on": None,
+           "until": None, "remaining": []}
     ext = ext_for_quality(quality)
     out(f"fetch (dry run, quality {quality}): {len(items)} item(s); nothing is downloaded or written. "
         "Re-run with --execute to fetch.")
@@ -675,20 +721,23 @@ def _dry_run(conn, items: list[FetchItem], library_root: Path, quality: str, out
 def fetch_items(conn: sqlite3.Connection, session, gate: Gate | None, items: list[FetchItem], staging_dir,
                 library_root, dry_run: bool = True, quality: str = DEFAULT_QUALITY, verify: bool = True, *,
                 http=None, ffmpeg: str | None = None, out=print, plan: Plan | None = None,
-                fallbacks: list | None = None, retry_held: bool = False) -> dict:
+                fallbacks: list | None = None, retry_held: bool = False, hold_lossy: bool = False) -> dict:
     """Result keys: placed, exists, conflict, held_lossy, blocked, failed, skipped_dest, stopped (None | paused | auth | network |
     setup), until, remaining (items not attempted, including the one a stop happened on). `fallbacks` (fallback.py) are
     tried, in order, for tracks Tidal serves lossy under a lossless request; when any are given the result also has
     via_fallback (placed items whose file came from one), and their check() runs once in the preflight. `retry_held`:
     a track already held in staging asks Tidal again for the planned track instead of going straight to the edition
-    probes and fallbacks."""
+    probes and fallbacks. `hold_lossy`: keep a lossy download in staging even when the fallbacks were asked and missed
+    (without it such a track is 'no_lossless' and nothing is downloaded). Also: unrecorded (placed, ledger insert failed),
+    no_lossless, stopped_on (the item a pause or auth stop happened on, also first in remaining)."""
     library_root = Path(library_root)
     if dry_run:  # `plan` is the planner's result: its skipped tracks and counts are printed with the items
         return _dry_run(conn, items, library_root, quality, out, plan)
     staging_dir = Path(staging_dir)
     ffmpeg = ffmpeg or shutil.which("ffmpeg")
     res = {"dry_run": False, "placed": 0, "exists": 0, "conflict": 0, "held_lossy": 0, "blocked": 0, "failed": 0,
-           "skipped_dest": 0, "stopped": None, "until": None, "remaining": []}
+           "skipped_dest": 0, "unrecorded": 0, "no_lossless": 0, "stopped": None, "stopped_on": None, "until": None,
+           "remaining": []}
     active = list(fallbacks or []) if quality in LOSSLESS else []  # HIGH never calls a fallback
     if fallbacks:
         res.update(via_fallback=0, vpn_down=0)
@@ -724,7 +773,7 @@ def fetch_items(conn: sqlite3.Connection, session, gate: Gate | None, items: lis
             continue
         try:
             status, note = _fetch_one(conn, session, gate, http, it, staging_dir, library_root, quality, verify, ffmpeg,
-                                      active, retry_held)
+                                      active, retry_held, hold_lossy)
             res[status] += 1
             if status == "placed" and note.startswith(VIA):
                 res["via_fallback"] += 1
@@ -732,14 +781,14 @@ def fetch_items(conn: sqlite3.Connection, session, gate: Gate | None, items: lis
             network_failures = 0
         except GatePaused as p:
             conn.rollback()
-            res.update(stopped="paused", until=p.until.isoformat(), remaining=list(items[i:]))
+            res.update(stopped="paused", until=p.until.isoformat(), remaining=list(items[i:]), stopped_on=it)
             log_event(conn, "gate.pause", it.target_rel, f"Tidal gate paused during fetch until {p.until.isoformat()}: "
                       f"{p.reason}", {"until": p.until.isoformat()})
             conn.commit()
             break
         except AuthStop as exc:
             conn.rollback()
-            res.update(stopped="auth", remaining=list(items[i:]))
+            res.update(stopped="auth", remaining=list(items[i:]), stopped_on=it)
             log_event(conn, "fetch.error", str(it.tidal_track_id), f"Tidal rejected our login: {exc}")
             conn.commit()
             break
@@ -768,10 +817,12 @@ def fetch_items(conn: sqlite3.Connection, session, gate: Gate | None, items: lis
         res["vpn_down"] = sum(1 for fb in active if getattr(fb, "disabled", None))
     _report_plan(plan, items, out)
     out(f"fetch: {res['placed']} placed, {res['exists']} already existed, {res['conflict']} conflict, "
-        f"{res['held_lossy']} held (lossy), " + (f"{res['via_fallback']} via fallback, {res['vpn_down']} vpn down, " if fallbacks else "") +
+        f"{res['held_lossy']} held (lossy), " + (f"{res['via_fallback']} via fallback, {res['no_lossless']} no lossless "
+                                                  f"found, {res['vpn_down']} vpn down, " if fallbacks else "") +
+        (f"{res['unrecorded']} placed but not recorded, " if res["unrecorded"] else "") +
         f"{res['blocked']} blocked, "
-        f"{res['failed']} failed, {res['skipped_dest']} fiio-skipped, {len(res['remaining'])} not attempted, "
-        f"stopped={res['stopped']}")
-    for it in res["remaining"]:
-        out(f"  remaining {it.target_rel}")
+        f"{res['failed']} failed, {res['skipped_dest']} fiio-skipped, "
+        f"{len(res['remaining']) - (res['stopped_on'] is not None)} not attempted, stopped={res['stopped']}")
+    for it in res["remaining"]:  # the item a stop happened on was started; it is tried again on the next run
+        out(f"  {'stopped on' if it is res['stopped_on'] else 'remaining'} {it.target_rel}")
     return res

@@ -241,7 +241,7 @@ For LOSSLESS and HI_RES_LOSSLESS requests a lossy (AAC) result is **held**: kept
 Tidal licenses lossless per release, so the same recording can be FLAC on one edition and AAC on another. When a lossless request is served lossy, Cadence asks other Tidal tracks of the **same recording**: same version (`norm_title`), available, duration within 3 s, albums first then lowest id, at most **4** probes (`MAX_EDITION_PROBES`), each through the gate and logged as `fetch.edition_probe`. The first lossless alternate is downloaded and keeps the planned path; `fetch.placed` carries `tidal_track_id` (used) and `planned_tidal_track_id`.
 
 ### 8.5 Fallback sources (new, `fetch/fallback.py`, commit `ab49bb5`)
-Tried, in the order given, **only** when a LOSSLESS/HI_RES request is still lossy after the edition probes (or a held copy already exists), and **only** if `item.duration_s` is known (otherwise `fetch.fallback_skipped` and the AAC is held as before). HIGH never calls a fallback. With no fallback configured, behaviour is byte-for-byte the old behaviour.
+Tried, in the order given, **only** when a LOSSLESS/HI_RES request is still lossy after the edition probes (or a held copy already exists), and **only** if `item.duration_s` is known (otherwise `fetch.fallback_skipped` and the AAC is held as before). They are asked **before the lossy file is downloaded**: if one places a FLAC, no AAC is ever fetched. If every fallback misses, nothing is downloaded or written (`fetch.no_lossless`, status `no_lossless`, counted as "no lossless found"); the track stays missing in the ledger, so the next fetch looks again. `--hold-lossy` restores the older behaviour of downloading the AAC and holding it in staging after the misses. If Tidal answers lossless but the downloaded file turns out lossy, the fallbacks are asked then, and the download is held if they miss. HIGH never calls a fallback. With no fallback configured, behaviour is byte-for-byte the old behaviour (lossy is held).
 
 **Acceptance of any fallback file** (all must hold; any failure is a "miss" and the next source is tried):
 - it is a `.flac` that mutagen can open and ffmpeg decodes cleanly (verify is mandatory for fallbacks even if `verify=False`);
@@ -273,7 +273,7 @@ Plans as usual, then keeps only the items whose lossy copy is held in staging (`
 | Exit | Meaning |
 |---|---|
 | 0 | Normal finish (a dry run always returns 0, even with conflicts). |
-| 1 | Execute finished with failures or conflicts; also an auth stop. |
+| 1 | Execute finished with failures, conflicts, blocked (401) tracks or placed-but-unrecorded files; also an auth stop. |
 | 2 | Configuration error (including bad fallback config, in a dry run too). |
 | 3 | Paused: 429, or the gate is paused. |
 
@@ -305,7 +305,7 @@ A 401 on one track's playback logs `fetch.blocked` and continues unless the body
 | `report [--artist NAME] [--json]` | owned / missing | no |
 | `artist set-tidal NAME TIDAL_ID` | pin an artist to a Tidal id | no |
 | `alias add ALIAS TARGET [--note]` / `alias list` / `alias remove ALIAS` | map a tag name to an artist | no |
-| `fetch [--artist NAME \| --release ID] [--scope partial\|all] [--quality Q] [--staging DIR] [--library DIR] [--execute] [--limit N] [--include-variants] [--fallback orpheus\|soulseek]... [--retry-held]` | plan (dry run) or execute; `--retry-held` keeps only tracks with a held AAC in staging and asks Tidal again for each | only with `--execute` |
+| `fetch [--artist NAME \| --release ID] [--scope partial\|all] [--quality Q] [--staging DIR] [--library DIR] [--execute] [--limit N] [--include-variants] [--fallback orpheus\|soulseek]... [--retry-held] [--hold-lossy]` | plan (dry run) or execute; `--retry-held` keeps only tracks with a held AAC in staging and asks Tidal again for each | only with `--execute` |
 | `cache-clear [--artist NAME]` | forget cached Tidal responses | no |
 | `quality` | lossless/lossy file counts | no |
 | `audit-tags` | album-artist tags a primary-artist rule would change (read-only) | no |
@@ -393,12 +393,9 @@ Settled direction: a quiet koi pond at night, heavy teal/green highlights, laid-
 ## 15. Known issues and open items
 
 **Code**
-- A commit that fails after the file is placed is reported as failed although the file is in the library; an auth stop during an edition probe is reported as "not attempted"; some note text is wrong ("not fetched again").
-- `--retry-held` (built after `3fc133d`) only recognises held copies named `<stem> [tidal <id>].m4a`; see the next line.
-- Held files from before the `[tidal <id>]` rename (plain `.m4a`) are not recognised as held.
-- A Tidal-blocked track (401) prints `blocked` but the exit code is unchanged.
+- Fixed after `3fc133d`: a failed ledger insert after placing is now `unrecorded` (exit 1, `fetch.unrecorded`, run `import-legacy`), not `failed`; the item a pause/auth stop happened on is printed as `stopped on` and not counted as "not attempted"; the held note text; held copies under the plain pre-rename `.m4a` name count as held (a FLAC placed over one leaves that file and logs `fetch.legacy_held_left` for hand removal); a blocked (401) track makes the exit code 1; `--retry-held` is built (section 8.5a).
 - Dolby Atmos tracks are not skipped as variants; the dry run prints one line per skipped track (long for artists with many unowned releases); a library folder spelled differently (`DECADE` vs `Decade`) is not reused.
-- Fallback strictness trade-off: albums whose names contain a variant word ("The Sessions") are rejected by the Soulseek filter; a folder like "Neil Young & Crazy Horse" does not satisfy the Soulseek artist rule for "Neil Young".
+- Fallback strictness (fixed after `3fc133d`): a variant word in the planned release's own name ("The Sessions") is now allowed, and one whole credit of a joint folder ("Neil Young & Crazy Horse") names the artist.
 - Soulseek/OrpheusDL integration is verified only against fakes: real slskd response shapes, transfer ids on enqueue, slskd's on-disk layout and OrpheusDL's real output have not been exercised.
 
 **Data**

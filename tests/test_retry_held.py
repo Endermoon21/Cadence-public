@@ -23,8 +23,8 @@ def test_held_items_keeps_only_tracks_with_a_held_copy_and_writes_nothing(dirs):
     items = plan_missing(conn, scope="all").items
     assert held_items(items, stg) == [] and not stg.exists()  # a missing staging dir is not created
     held_copy(stg)
-    (stg / "Neil Young/Harvest/02 - Song 2.m4a").write_bytes(b"old name")  # pre-[tidal id] name: not recognised
-    assert [i.tidal_track_id for i in held_items(items, stg)] == [1]
+    (stg / "Neil Young/Harvest/02 - Song 2.m4a").write_bytes(b"old name")  # the pre-[tidal id] name counts too
+    assert [i.tidal_track_id for i in held_items(items, stg)] == [1, 2]
     assert sorted(p.name for p in stg.rglob("*") if p.is_file()) == ["01 - Song 1 [tidal 1].m4a", "02 - Song 2.m4a"]
 
 
@@ -137,7 +137,7 @@ def test_cli_retry_held_execute_passes_the_flag_through(cli_env, monkeypatch, ca
 
     def fake_fetch(conn, session, gate, items, *a, **kw):
         seen.update(ids=[i.tidal_track_id for i in items], retry=kw.get("retry_held"), dry=kw.get("dry_run"))
-        return {"stopped": None, "failed": 0, "conflict": 0}
+        return {"stopped": None, "failed": 0, "conflict": 0, "blocked": 0, "unrecorded": 0}
     monkeypatch.setattr(cli, "fetch_items", fake_fetch)
     monkeypatch.setattr(cli, "_login", lambda gate, token: FakeTidal())
     assert cli.main(["fetch", "--execute", "--scope", "all", "--retry-held"]) == 0

@@ -212,8 +212,9 @@ def cmd_fetch(args, conn) -> int:
     if fallbacks and args.quality not in ("LOSSLESS", "HI_RES_LOSSLESS"):
         print(f"fallbacks are unused at {args.quality} (they only run for lossless requests)")
     if not args.execute:
-        print("fallbacks: " + (", ".join(f.name for f in fallbacks) + " (only for tracks Tidal serves lossy; "
-                               "not contacted in a dry run)" if fallbacks else "none"))
+        print("fallbacks: " + (", ".join(f.name for f in fallbacks) + " (asked before any lossy download, only for "
+                               "tracks Tidal serves lossy; not contacted in a dry run)" if fallbacks else
+                               "none (a track Tidal serves only lossy is held in staging)"))
         fetch_items(conn, None, None, items, staging, library, dry_run=True, quality=args.quality, plan=plan)
         return 0
     gate = _gate(conn)
@@ -234,7 +235,7 @@ def cmd_fetch(args, conn) -> int:
         print(f"fetch: cannot start Tidal session: {exc}", file=sys.stderr)
         return 1
     res = fetch_items(conn, session, gate, items, staging, library, dry_run=False, quality=args.quality, plan=plan,
-                      fallbacks=fallbacks, retry_held=args.retry_held)
+                      fallbacks=fallbacks, retry_held=args.retry_held, hold_lossy=args.hold_lossy)
     if res["stopped"] == "paused":
         print(f"gate paused until {res['until']}")
     if res["stopped"] == "auth":
@@ -244,7 +245,12 @@ def cmd_fetch(args, conn) -> int:
               + ("" if res["stopped"] == "paused" else ": exit 1"), file=sys.stderr)
     if res["stopped"] == "paused":
         return EXIT_PAUSED
-    return 1 if res["stopped"] or res["failed"] or res["conflict"] else 0
+    if res.get("blocked"):
+        print(f"fetch: {res['blocked']} track(s) refused by Tidal (401) for this account: exit 1", file=sys.stderr)
+    if res.get("unrecorded"):
+        print(f"fetch: {res['unrecorded']} file(s) placed but not recorded in the ledger; run import-legacy: exit 1",
+              file=sys.stderr)
+    return 1 if res["stopped"] or res["failed"] or res["conflict"] or res.get("blocked") or res.get("unrecorded") else 0
 
 
 def cmd_quality(args, conn) -> int:
@@ -445,6 +451,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--fallback", choices=FALLBACK_NAMES, action="append", metavar="{" + ",".join(FALLBACK_NAMES) + "}",
                    help="where to look for a lossless copy of a track Tidal serves lossy; repeatable, tried in order "
                         "(default: $CADENCE_FALLBACKS, a comma list)")
+    s.add_argument("--hold-lossy", action="store_true",
+                   help="when Tidal serves a track only lossy and every fallback misses, still download the lossy file "
+                        "and hold it in staging (default: nothing is saved and the track stays missing)")
     s.add_argument("--retry-held", action="store_true",
                    help="only the tracks whose lossy copy is held in staging: ask Tidal again, then other editions, "
                         "then the fallbacks; a lossy answer keeps the held copy as it is")
