@@ -110,7 +110,7 @@
     var hour = hourNow(), hourAt = 0, light = lightAt(hour);
     var ditherPat = null, causticPat = null;
     var showFps = /[?&]pondfps/.test(location.search);
-    var api = { koi: koi, rings: rings, pellets: pellets, bubbles: bubbles, el: el, get quality() { return quality; } };
+    var api = { koi: koi, rings: rings, pellets: pellets, bubbles: bubbles, el: el, get quality() { return quality; }, get lilies() { return lilies; } };
 
     // layout ------------------------------------------------------------------------------------------------------
     function resize() {
@@ -122,7 +122,7 @@
       koi.forEach(function (k) { k.x = clamp(k.x, 20, W - 20); k.y = clamp(k.y, 14, H - 14); });
       var lp = [[W - 70, tall ? 72 : 52], [Math.round(W * 0.36), Math.round(H * 0.8)]];
       if (!lilies.length) lilies = [{ k: 0, ang: 0, vang: 0, bob: 0, vbob: 0, r: 34 }, { k: 1, ang: 0.3, vang: 0, bob: 0, vbob: 0, r: 22 }];
-      lilies.forEach(function (l, i) { l.x = lp[i][0]; l.y = lp[i][1]; });
+      lilies.forEach(function (l, i) { l.hx = lp[i][0]; l.hy = lp[i][1]; l.x = l.hx; l.y = l.hy; l.px = l.px || 0; l.py = l.py || 0; l.pvx = l.pvx || 0; l.pvy = l.pvy || 0; l.ph = i * 2.1; });
       if (!reduced || !running) drawFrame(0);
     }
     function paintFloor() {
@@ -265,6 +265,14 @@
         });
       });
       lilies.forEach(function (l) {
+        // idle life: a slow lazy drift, a breathing bob, and a sway that never quite settles; ripples and koi shove it
+        var amp = l.r * 0.28, ti = clock * 0.35 + l.ph;
+        rings.forEach(function (rg) { var dx = l.x - rg.x, dy = l.y - rg.y, d = Math.hypot(dx, dy) || 1, front = rg.R * (rg.age / rg.life);
+          if (Math.abs(d - front) < 14 && rg.age < rg.life * 0.8) { var f = (rg.big ? 46 : 22) * dt * (1 - rg.age / rg.life); l.pvx += dx / d * f; l.pvy += dy / d * f * 0.6; l.vang += (dx > 0 ? 1 : -1) * f * 0.05; l.vbob += f * 0.4; } });
+        koi.forEach(function (k) { if (k.z < 0.5) { var dx = l.x - k.x, dy = l.y - k.y, d = Math.hypot(dx, dy) || 1; if (d < l.r + 26) { var f = Math.min(1, k.speed / 40) * 60 * dt; l.pvx += dx / d * f; l.pvy += dy / d * f; } } });
+        l.pvx += (-l.px * 6 - l.pvx * 2.2) * dt; l.pvy += (-l.py * 6 - l.pvy * 2.2) * dt; l.px += l.pvx * dt; l.py += l.pvy * dt;
+        l.x = l.hx + Math.sin(ti) * amp + l.px; l.y = l.hy + Math.cos(ti * 0.8 + 1) * amp * 0.5 + l.py;
+        l.vang += Math.sin(clock * 0.9 + l.ph * 2) * 0.35 * dt;
         l.vang += (-l.ang * 26 - l.vang * 3.4) * dt; l.ang += l.vang * dt; l.vbob += (-l.bob * 30 - l.vbob * 4) * dt; l.bob += l.vbob * dt; l.ang = clamp(l.ang, -0.5, 0.5);
       });
       for (var i = rings.length - 1; i >= 0; i--) { rings[i].age += dt; if (rings[i].age > rings[i].life) rings.splice(i, 1); }
@@ -357,9 +365,9 @@
       });
     }
     var lilyImgs = [null, null];
-    function drawLily(c, l) {
+    function drawLily(c, l, t) {
       var img = lilyImgs[l.k]; if (!img) return;
-      c.save(); c.translate(l.x, l.y + l.bob); c.rotate(l.ang); c.imageSmoothingEnabled = false;
+      var br = 1 + Math.sin(t * 1.6 + (l.ph || 0)) * 0.025; c.save(); c.translate(l.x, l.y + l.bob + Math.sin(t * 1.6 + (l.ph || 0)) * 1.5); c.rotate(l.ang + Math.sin(t * 0.5 + (l.ph || 0)) * 0.06); c.scale(br, br); c.imageSmoothingEnabled = false;
       c.globalAlpha = 0.35; c.fillStyle = '#06141A'; c.drawImage(img, -img.width / 2 + 3, -img.height / 2 + 4);
       c.globalAlpha = 1; c.drawImage(img, -img.width / 2, -img.height / 2); c.restore();
     }
@@ -410,7 +418,7 @@
       ctx.fillStyle = 'rgba(221,243,236,1)';
       glints.forEach(function (g) { var a = Math.max(0, Math.sin(g.ph + t * g.sp)); if (a > 0.5) { ctx.globalAlpha = (a - 0.5) * (night() ? 0.5 : 0.9); ctx.fillRect(Math.round((g.x + Math.sin(t * 0.2 + g.ph) * 12) / 2) * 2, Math.round(g.y / 2) * 2, g.w, 2); } });
       ctx.globalAlpha = 1;
-      lilies.forEach(function (l) { drawLily(ctx, l); });
+      lilies.forEach(function (l) { drawLily(ctx, l, t); });
       rings.forEach(function (r) { ringPixels(ctx, r); });
       pellets.forEach(function (p) {
         var bob = Math.round(Math.sin(p.age * 3 + p.x) * 1), s = 2 + p.hp * 2, x = Math.round(p.x / 2) * 2, y = Math.round(p.y / 2) * 2 + bob;
