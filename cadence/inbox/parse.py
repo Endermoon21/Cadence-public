@@ -9,7 +9,7 @@ import re
 import sqlite3
 from dataclasses import dataclass
 
-from cadence.identity.normalize import fold, norm_artist, norm_title
+from cadence.identity.normalize import fold, norm_title
 
 _LEAD = re.compile(r"^(?:hey |ok |okay )?(?:cadence )?(?:please |can you |could you |would you )*"
                    r"(?:get|grab|download|fetch|add|find|queue)(?: me| us)?(?: please)? ")
@@ -99,7 +99,7 @@ def parse_request(conn: sqlite3.Connection, text: str) -> Intent:
         kind = re.search(rf"\b({_KIND})\b", before + " " + after)
         r = _latest(conn, aid, kind.group(1) if kind else None)
         return Intent(aid, name, "release", r["id"], r["title"])
-    title = before if before else re.sub(rf"^(?:s )?", "", after)  # "<album> by <artist>" or "<artist>'s <album>"
+    title = before if before else re.sub(r"^(?:s )?", "", after)  # "<album> by <artist>" or "<artist>'s <album>"
     title = re.sub(rf"^(?:the )?{_KIND} ", "", re.sub(rf" {_KIND}$", "", title)).strip()
     if not title or (after_kind and not before):
         raise RequestError(f"which release by {name}? Say 'the new {name} album', '<album> by {name}' or "

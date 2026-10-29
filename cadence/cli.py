@@ -292,6 +292,52 @@ def cmd_dr(args, conn) -> int:
     return 0
 
 
+def cmd_assist_links(args, conn) -> int:
+    from cadence.assist import links
+    from cadence.assist.llm import from_env
+    llm, err = from_env()
+    if err:
+        print(f"assist: {err}", file=sys.stderr)
+        return 2
+    artist_id = None
+    if args.artist:
+        row = _artist_by_name(conn, args.artist)
+        if row is None:
+            print(f"assist: no artist '{args.artist}'", file=sys.stderr)
+            return 1
+        artist_id = row["id"]
+    res = links.suggest(conn, llm, artist_id, args.limit, progress=lambda path, msg: print(f"  {path}  {msg}", flush=True))
+    print(f"assist: asked about {res['asked']} file(s): {res['suggested']} suggestion(s), {res['none']} 'none of them', "
+          f"{res['rejected']} dropped by the checks, {res['errors']} error(s). Nothing is changed until you accept: "
+          "`cadence assist list`, then `cadence assist accept ID`")
+    return 1 if res["errors"] and not (res["suggested"] or res["none"]) else 0
+
+
+def cmd_assist_list(args, conn) -> int:
+    from cadence.assist import links
+    rows = links.pending(conn)
+    for r in rows:
+        conf = f"{r['confidence']:.0%}" if r["confidence"] is not None else "?"
+        target = f"recording {r['recording_id']} '{r['rec_title']}'" if r["recording_id"] else "none of the candidates"
+        print(f"{r['id']:>5}  {r['path']}\n       -> {target} ({conf}, {r['model']}): {r['reason']}")
+    print(f"assist: {len(rows)} pending suggestion(s)")
+    return 0
+
+
+def cmd_assist_decide(args, conn) -> int:
+    from cadence.assist import links
+    try:
+        if args.decision == "accept":
+            print(f"assist: linked {links.accept(conn, args.id)}")
+        else:
+            links.dismiss(conn, args.id)
+            print(f"assist: suggestion {args.id} dismissed")
+    except links.NotApplicable as exc:
+        print(f"assist: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def cmd_audit_tags(args, conn) -> int:
     print(format_audit(audit_albumartist(conn)))  # read-only: nothing is written to files or the ledger
     return 0
@@ -629,6 +675,18 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("name")
     s.add_argument("tidal_id", type=int)
     s.set_defaults(fn=cmd_set_tidal)
+
+    asg = sub.add_parser("assist", help="suggestions from a local language model (suggest-only; you accept)"
+                         ).add_subparsers(dest="assist_cmd", required=True)
+    s = asg.add_parser("links", help="ask the model about files `link --review` lists (network: the model only)")
+    s.add_argument("--artist", metavar="NAME")
+    s.add_argument("--limit", type=_at_least_one, metavar="N")
+    s.set_defaults(fn=cmd_assist_links)
+    asg.add_parser("list", help="pending suggestions").set_defaults(fn=cmd_assist_list)
+    for verb, text in (("accept", "apply a suggestion: link the file (ledger only)"), ("dismiss", "drop a suggestion")):
+        s = asg.add_parser(verb, help=text)
+        s.add_argument("id", type=int)
+        s.set_defaults(fn=cmd_assist_decide, decision=verb)
 
     al = sub.add_parser("alias", help="treat a tag name as another name for an artist").add_subparsers(
         dest="sub", required=True)

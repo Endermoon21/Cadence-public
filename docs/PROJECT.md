@@ -314,6 +314,7 @@ A 401 on one track's playback logs `fetch.blocked` and continues unless the body
 | `cache-clear [--artist NAME]` | forget cached Tidal responses | no |
 | `quality` | lossless/lossy file counts | no |
 | `dr [--artist NAME] [--limit N] [--remeasure] [--report]` | measure dynamic range of lossless library files (read-only, migration 009) and list the most compressed albums and owned editions side by side | no |
+| `assist links\|list\|accept ID\|dismiss ID` | local-model suggestions for `link --review` files, suggest-only (`docs/LOCAL_MODEL.md`, migration 010) | the local model only |
 | `audit-tags` | album-artist tags a primary-artist rule would change (read-only) | no |
 | `gate-status` | is the Tidal gate paused | no |
 | `request TEXT [--no-notify]` | plan a request ("get the new Will Paquin album") as a dry run, store it pending, send ntfy Approve/Reject | ntfy only |
@@ -338,6 +339,7 @@ A 401 on one track's playback logs `fetch.blocked` and continues unless the body
 | `CADENCE_API_KEY` | `serve`: Bearer key for `/api/requests` (24+ characters) |
 | `CADENCE_NTFY_URL`, `CADENCE_NTFY_TOPIC`, `CADENCE_NTFY_TOKEN` | request notifications (token optional) |
 | `CADENCE_PUBLIC_URL` | where the phone reaches `serve`; the Approve/Reject buttons POST there |
+| `CADENCE_LLM_URL`, `CADENCE_LLM_MODEL`, `CADENCE_LLM_KEY` | local OpenAI-compatible model for `assist` (key optional) |
 
 A bad or missing variable gives exit 2 naming the variable (never its value).
 
