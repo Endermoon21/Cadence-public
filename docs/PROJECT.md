@@ -250,6 +250,8 @@ Tried, in the order given, **only** when a LOSSLESS/HI_RES request is still loss
 - it is copied (`shutil.copy2`) to `staging/<stem> [name].flac.part`, then renamed, tagged, and placed with the shared `_place` helper with `file.source` = `orpheus` or `soulseek`. The `fetch.placed` event gains `source`, `fallback_ref` and `planned_tidal_track_id`. A held `.m4a` is removed after the commit.
 - a taken target path is a conflict, and the source is not even contacted.
 
+**Fake-FLAC check (`fetch/spectral.py`, Soulseek by default).** Peers' FLACs are often lossy files re-encoded. Before a Soulseek file is accepted, ffmpeg measures the level above 15, 16, ... 21 kHz (a steep high-pass cascade + astats, on 60 s from the middle of the track; no extra dependency). A fall of 25 dB or more within 2 kHz, with sound below it, is a lossy encoder's cutoff and makes the file a miss (`looks transcoded from a lossy file: ...`), so the next candidate is tried. Measured on pink noise: real FLAC falls < 6 dB across any 2 kHz window; MP3 128k-320k and Opus 160k transcodes fall 27-51 dB. Not caught: ffmpeg-AAC 256k transcodes (full band). A real recording mastered with a steep low-pass can be rejected, which only costs a candidate. `CADENCE_SPECTRAL_CHECK=soulseek` (default) / `all` (OrpheusDL too) / `off`.
+
 **OrpheusDL (`OrpheusFallback`)** runs the owner's own OrpheusDL checkout as a subprocess (list args, no shell, stdin DEVNULL, timeout). Cadence never reads OrpheusDL's `config/settings.json` (credentials stay there; its `download_quality` must be `hifi` or `lossless`).
 - module `tidal`: `orpheus.py -o <workdir> download tidal track <tidal_track_id>`, executed **through the Tidal gate**; a rate-limit pattern in the output (only when no FLAC was produced) raises a 429-shaped error so the gate pauses.
 - any other module (e.g. `qobuz`, `deezer`): `orpheus.py -o <workdir> luckysearch <module> track "<artist> <title>"`. Because luckysearch is fuzzy, the downloaded FLAC's **tags** must match: title (with version) equals the plan's, artist/albumartist names the planned artist (credits split on `&`, `,`, `;`, `/`, `and`, `feat`, `with`, `x`, `vs`), and no variant word appears in the title/album unless the planned title has it. A missing title tag is a miss.
@@ -325,6 +327,7 @@ A 401 on one track's playback logs `fetch.blocked` and continues unless the body
 | `CADENCE_SLSKD_TIMEOUT`, `CADENCE_SLSKD_MAX_CANDIDATES` | default 900 s per file, 3 |
 | `CADENCE_GLUETUN_URL`, `CADENCE_GLUETUN_API_KEY` | required for soulseek (VPN gate) |
 | `CADENCE_SLSKD_VPN` | only `off` is valid: explicit opt-out of the VPN gate |
+| `CADENCE_SPECTRAL_CHECK` | fake-FLAC check: `soulseek` (default), `all`, `off` |
 
 A bad or missing variable gives exit 2 naming the variable (never its value).
 

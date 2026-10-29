@@ -24,6 +24,7 @@ import requests
 from cadence.catalog.sync import _is_dead_connection, _named, _safe_message, _statuses
 from cadence.fetch.fallback import Acquired, FallbackMiss, VpnDown
 from cadence.fetch.plan import FetchItem, Plan
+from cadence.fetch import spectral
 from cadence.fetch.stream import StreamInfo, StreamRefused, ext_for_quality, resolve_stream
 from cadence.gate.bucket import Gate, GatePaused
 from cadence.identity.normalize import norm_title
@@ -471,10 +472,23 @@ def _isrc(code: str) -> str:
     return re.sub(r"[\s-]", "", code).upper()
 
 
-def _accept(item: FetchItem, name: str, acq: Acquired, staging: Path, frel: str, ffmpeg: str | None) -> tuple[Path, dict]:
+def _spectral_miss(path: Path, item: FetchItem, ffmpeg: str) -> None:
+    """FallbackMiss when the FLAC's spectrum has a lossy encoder's cutoff (spectral.py): a transcode, not lossless."""
+    try:
+        rate = getattr(mutagen.flac.FLAC(path).info, "sample_rate", None)
+        found = spectral.analyse(path, ffmpeg, item.duration_s, rate)
+    except Exception as exc:
+        raise FallbackMiss(f"spectral check failed ({_safe_message(exc)})") from None
+    if found.lossy:
+        raise FallbackMiss(f"looks transcoded from a lossy file: {found.summary()}")
+
+
+def _accept(item: FetchItem, name: str, acq: Acquired, staging: Path, frel: str, ffmpeg: str | None,
+            spectral_check: bool = False) -> tuple[Path, dict]:
     """Vet what a fallback produced: a FLAC mutagen can open, whose ISRC tag (if it has one and the plan has one)
-    agrees, that decodes and has the planned length. Verification is mandatory here, whatever `verify` says. The file is
-    copied to staging (never moved) before it is tagged. Returns (staged path, file facts) or raises FallbackMiss/FetchError."""
+    agrees, that decodes and has the planned length, and (`spectral_check`, on for Soulseek) whose spectrum has no lossy
+    cutoff. Verification is mandatory here, whatever `verify` says. The file is copied to staging (never moved) before
+    it is tagged. Returns (staged path, file facts) or raises FallbackMiss/FetchError."""
     if acq.path.suffix.lower() != ".flac":
         raise FallbackMiss("not FLAC")
     try:
@@ -492,6 +506,8 @@ def _accept(item: FetchItem, name: str, acq: Acquired, staging: Path, frel: str,
     try:
         shutil.copy2(acq.path, part)
         _verify(part, ffmpeg, item.duration_s)
+        if spectral_check:
+            _spectral_miss(part, item, ffmpeg)
     except BaseException:
         part.unlink(missing_ok=True)  # only our own .part, never the source
         raise
@@ -515,7 +531,7 @@ def _try_one(conn, gate: Gate, item: FetchItem, fb, staging: Path, library: Path
     workdir = Path(tempfile.mkdtemp(dir=root, prefix=f"{fb.name}-{item.tidal_track_id}-"))
     try:
         acq = fb.acquire(item, workdir, gate)
-        staged, facts = _accept(item, fb.name, acq, staging, frel, ffmpeg)
+        staged, facts = _accept(item, fb.name, acq, staging, frel, ffmpeg, getattr(fb, "spectral_check", False))
     except (GatePaused, AuthStop):
         raise
     except VpnDown as exc:  # this source is off for the rest of the run (_try_fallbacks skips it from now on)

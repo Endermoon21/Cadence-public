@@ -140,6 +140,7 @@ class OrpheusFallback:
     own tags must then agree with the plan before it is accepted (`read_tags` is injectable)."""
     name = "orpheus"
     owns_workdir = True  # Cadence made the workdir, so Cadence removes it
+    spectral_check = False  # official lossless (Qobuz, Deezer, Tidal) unless CADENCE_SPECTRAL_CHECK=all
 
     def __init__(self, directory: str, module: str, python: str = "python3", timeout: int = 900, run=subprocess.run,
                  read_tags=_flac_tags):
@@ -264,6 +265,7 @@ class SoulseekFallback:
     before every acquire(); a tunnel that is not running raises VpnDown and Soulseek stays off for the run.
     `gluetun_url=None` is the explicit opt-out (CADENCE_SLSKD_VPN=off)."""
     name = "soulseek"
+    spectral_check = True  # peers' FLACs are often lossy files re-encoded; off only with CADENCE_SPECTRAL_CHECK=off
     owns_workdir = False
 
     def __init__(self, url: str, api_key: str, downloads, timeout: int = 900, max_candidates: int = 3, *, http=None,
@@ -457,6 +459,9 @@ def fallbacks_from_env(names: list[str], env=os.environ) -> tuple[list[Fallback]
     an error naming the variable, never its value. Soulseek also needs CADENCE_GLUETUN_URL and CADENCE_GLUETUN_API_KEY
     (slskd runs behind a VPN); the only way around that is CADENCE_SLSKD_VPN=off, and any other value of it is an error."""
     out: list[Fallback] = []
+    spectral = env.get("CADENCE_SPECTRAL_CHECK")
+    if spectral not in (None, "", "off", "all", "soulseek"):
+        return [], "CADENCE_SPECTRAL_CHECK must be 'soulseek' (the default), 'all' or 'off'"
     for name in names:
         if name not in NAMES:
             return [], f"unknown fallback '{name}' (known: {', '.join(NAMES)})"
@@ -488,6 +493,8 @@ def fallbacks_from_env(names: list[str], env=os.environ) -> tuple[list[Fallback]
                                             gluetun_key=env["CADENCE_GLUETUN_API_KEY"] if vpn else None))
         except ValueError as exc:
             return [], str(exc)
+        if spectral in ("off", "all"):
+            out[-1].spectral_check = spectral == "all"
     return out, None
 
 
