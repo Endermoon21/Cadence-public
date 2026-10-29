@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_pond.html" import pond, empty, badge with context %}
+{% from "_pond.html" import pond, empty, badge, dots with context %}
 {% block title %}{{ a.artist }} &middot; Cadence{% endblock %}
 {% block body %}
 {% set missing_text %}{{ a.artist }}: missing recordings{% for m in a.missing_recordings %}
@@ -17,7 +17,8 @@
   <div class="chips" aria-label="Actions">
     <button class="chip notch" type="button" data-copy="cadence fetch --artist &quot;{{ a.artist }}&quot;">Copy dry-run command</button>
     <button class="chip notch" type="button" data-shelf="cadence fetch --artist &quot;{{ a.artist }}&quot;">Add to shelf</button>
-    {% if a.missing_recordings %}<button class="chip notch" type="button" data-copy="{{ missing_text|trim }}">Copy missing list</button>{% endif %}
+    {% if a.missing_recordings %}<button class="chip notch" type="button" data-copy="{{ missing_text|trim }}">Copy missing list</button>
+    <a class="chip notch" href="/missing.csv?artist={{ a.artist_id }}" download>Missing (CSV)</a>{% endif %}
     <a class="chip notch" href="/surprise" data-net>Cast a net</a>
   </div>
 
@@ -52,7 +53,7 @@
     {% for r in a.releases %}
     {% if r.year != yr.y %}{% set yr.y = r.year %}<h3 class="yearhead" style="grid-column:1/-1" data-year="{{ r.year }}">{{ r.year }}</h3>{% endif %}
     <article class="release notch bevel" data-state="{{ r.state }}" data-year="{{ r.year }}">
-      <div class="cover notch" aria-hidden="true">{{ r.title|cover(r.owned, r.total) }}</div>
+      <div class="cover notch">{{ r.title|cover(r.owned, r.total) }}{{ dots(r) }}{% if r.new %}<span class="newmark">NEW</span>{% endif %}</div>
       <h3>{{ r.title }}</h3>
       <span class="sub">{{ r.type|capitalize }}{% if r.date %} &middot; {{ r.date[:4] }}{% endif %}{% if r.editions > 1 %} &middot; {{ r.editions }} editions{% endif %}</span>
       {{ badge(r.state, r.owned, r.total) }}
@@ -64,7 +65,7 @@
     </article>
     {% endfor %}
   </section>
-  <p class="label" aria-hidden="true" style="text-transform:none;letter-spacing:.3px;font-size:13px">The pixel covers fill from the bottom as you own more of a release.</p>
+  <p class="label" style="text-transform:none;letter-spacing:.3px;font-size:13px">The pixel covers fill from the bottom as you own more of a release. Corner dots: left is the best quality you own (teal bright hi-res, teal lossless, gold lossy), right is how much you own (filled all, half some, hollow none).</p>
   {% else %}
     {% call empty("No releases yet", "reeds") %}<p>The catalogue has not been synced for this artist. <code>cadence sync-catalog --artist "{{ a.artist }}"</code></p>{% endcall %}
   {% endif %}

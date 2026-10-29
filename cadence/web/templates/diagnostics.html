@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% from "_pond.html" import empty with context %}
+{% block title %}Diagnostics &middot; Cadence{% endblock %}
+{% block body %}
+<div class="content">
+  <div class="row-between"><h1 style="font-size:36px;text-shadow:4px 4px 0 var(--pond-deep)">Diagnostics</h1>
+    <div class="chips"><button class="chip notch" type="button" data-copy="{{ report }}">Copy report</button><a class="chip notch" href="/diagnostics.txt" download>Download .txt</a></div></div>
+  <p class="lede">Safe to share: the report removes your folders, tokens, email addresses and long secrets before it leaves this page. Nothing here is written anywhere.</p>
+
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">
+    <section class="card notch bevel"><span class="tag">THIS INSTALL</span>
+      <dl class="kv">{% for k, v in d.env %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl></section>
+    <section class="card notch bevel"><span class="tag">LEDGER</span>
+      <dl class="kv">{% for k, v in d.ledger %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl></section>
+    <section class="card notch bevel"><span class="tag">FOLDERS</span>
+      <dl class="kv">{% for f in d.folders %}<dt>{{ f.label }}</dt><dd><span class="badge notch {{ 'b-owned' if f.state == 'ok' else 'b-unknown' if f.state == 'unset' else 'b-lossy' }}">{{ f.state }}</span>{% if f.free_gb is not none %} <span class="label">{{ f.free_gb }} GB free{{ ' &middot; writable'|safe if f.writable }}</span>{% endif %}</dd>{% endfor %}</dl>
+      <p class="label" style="text-transform:none;letter-spacing:.3px;font-size:13px">Set with <code>CADENCE_LIBRARY</code> and <code>CADENCE_STAGING</code>. A share that stops answering shows as a banner on every page.</p></section>
+  </div>
+
+  <h2 style="font-size:22px">Recent problems</h2>
+  {% if d.problems %}
+  <div class="tblwrap notch"><ul class="tracks log">
+    {% for p in d.problems %}<li><time datetime="{{ p.at }}" title="{{ p.at }} UTC">{{ p.at[5:16] }}</time><span style="flex:1">{{ p.text }} <span class="label">{{ p.kind }}</span></span><button class="chip notch" type="button" data-copy="{{ p.at }} {{ p.kind }} {{ p.text }}">Copy</button></li>{% endfor %}
+  </ul></div>
+  {% else %}
+    {% call empty("No problems logged", "sleepy") %}<p>Failed jobs, rate limits and missing-file warnings would be listed here, with the text already cleaned for sharing.</p>{% endcall %}
+  {% endif %}
+
+  <h2 style="font-size:22px">Checks you can run</h2>
+  <p class="lede">All of these only read. Copy one, or put it on the shelf.</p>
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">
+    {% for cmd, what in [('cadence flac-check', 'Look for FLAC files with no audio signature or a damaged header'), ('cadence flac-check --deep', 'The same, and decode every file with flac -t (slow)'), ('cadence quality', 'Count lossless and lossy files'), ('cadence audit-tags', 'Album-artist tags a primary-artist rule would change')] %}
+    <article class="card notch bevel"><h3 style="font-size:16px"><code>{{ cmd }}</code></h3><p>{{ what }}.</p>
+      <div class="chips"><button class="chip notch" type="button" data-copy="{{ cmd }}">Copy</button><button class="chip notch" type="button" data-shelf="{{ cmd }}">Add to shelf</button></div></article>{% endfor %}
+  </div>
+</div>
+{% endblock %}

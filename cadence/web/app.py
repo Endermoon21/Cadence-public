@@ -13,7 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from cadence.web import data
+from cadence.web import data, diagnostics
 from cadence.web.covers import cover
 
 HERE = Path(__file__).parent
@@ -53,7 +53,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
 
     def render(request: Request, name: str, conn, active: str, status_code: int = 200, **ctx) -> HTMLResponse:
         return templates.TemplateResponse(request, name, {"nav": NAV, "active": active, "status": data.status(conn),
-                                                          "ledger": conn is not None, "pondstate": data.pond_state(conn), **ctx},
+                                                          "ledger": conn is not None, "pondstate": data.pond_state(conn), "alerts": diagnostics.alerts(), **ctx},
                                           status_code=status_code)
 
     def with_conn(fn):
@@ -67,7 +67,14 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse)
     def inbox(request: Request):
-        return with_conn(lambda c: render(request, "inbox.html", c, "inbox", inbox=data.inbox(c)))
+        return with_conn(lambda c: render(request, "inbox.html", c, "inbox", inbox=data.inbox(c),
+                                          fresh=data.new_releases(c, days=30, limit=6)))
+
+    @app.get("/new", response_class=HTMLResponse)
+    def new(request: Request, show: str = "all", scope: str = "followed"):
+        show = show if show in ("all", "missing", "upcoming") else "all"
+        return with_conn(lambda c: render(request, "new.html", c, "inbox", show=show,
+                                          feed=data.new_releases(c, scope=scope, show=show)))
 
     @app.get("/library", response_class=HTMLResponse)
     def library(request: Request, q: str = "", filter: str = "", sort: str = "name", view: str = "table"):
@@ -101,6 +108,38 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                             headers={"Content-Disposition": 'attachment; filename="cadence-library.csv"'})
         return with_conn(go)
 
+    @app.get("/missing.csv")
+    def missing_csv(artist: int = 0):
+        """Missing recordings as CSV: one artist (?artist=ID) or everyone with something missing."""
+        import csv
+        import io
+
+        def go(c):
+            buf = io.StringIO()
+            w = csv.writer(buf)
+            w.writerow(["artist", "recording", "variant", "releases", "isrc", "duration_s"])
+            w.writerows(data.missing_rows(c, artist or None))
+            return Response(buf.getvalue(), media_type="text/csv",
+                            headers={"Content-Disposition": 'attachment; filename="cadence-missing.csv"'})
+        return with_conn(go)
+
+    @app.get("/activity.csv")
+    def activity_csv():
+        """Recent finished jobs, failures first, as CSV."""
+        import csv
+        import io
+
+        def go(c):
+            act = data.activity(c, limit=200)
+            buf = io.StringIO()
+            w = csv.writer(buf)
+            w.writerow(["state", "kind", "target", "stage", "attempts", "error", "asked", "received", "updated_at"])
+            for j in sorted(act["recent"], key=lambda j: j["state"] != "failed"):
+                w.writerow([j["state"], j["kind"], j["target"], j["stage"], j["attempts"], j["error"] or "", j["asked"] or "", j["got"] or "", j["updated_at"]])
+            return Response(buf.getvalue(), media_type="text/csv",
+                            headers={"Content-Disposition": 'attachment; filename="cadence-activity.csv"'})
+        return with_conn(go)
+
     @app.get("/api/missing")
     def api_missing(ids: str = ""):
         wanted = [int(i) for i in ids.split(",") if i.strip().isdigit()]
@@ -113,6 +152,28 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     @app.get("/lossy", response_class=HTMLResponse)
     def lossy(request: Request):
         return with_conn(lambda c: render(request, "lossy.html", c, "inbox", held=data.held(c)))
+
+    @app.get("/diagnostics", response_class=HTMLResponse)
+    def diag(request: Request):
+        def go(c):
+            d = diagnostics.collect(c, str(db_path))
+            return render(request, "diagnostics.html", c, "inbox", d=d, report=diagnostics.report_text(d))
+        return with_conn(go)
+
+    @app.get("/diagnostics.txt")
+    def diag_txt():
+        return with_conn(lambda c: Response(diagnostics.report_text(diagnostics.collect(c, str(db_path))), media_type="text/plain",
+                                            headers={"Content-Disposition": 'attachment; filename="cadence-diagnostics.txt"'}))
+
+    @app.exception_handler(Exception)
+    async def crash(request: Request, exc: Exception):
+        """A friendly page instead of a bare 500. The message is not shown (it can name paths); a short reference is
+        logged with the full traceback so the two can be matched."""
+        import logging
+        import uuid
+        ref = uuid.uuid4().hex[:8]
+        logging.getLogger("cadence.web").error("unhandled error %s on %s", ref, request.url.path, exc_info=exc)
+        return render(request, "error.html", None, "inbox", status_code=500, ref=ref, kind=type(exc).__name__)
 
     @app.get("/offline", response_class=HTMLResponse)
     def offline(request: Request):

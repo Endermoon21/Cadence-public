@@ -55,11 +55,13 @@
       <span>TIDAL {{ 'OK' if status.tidal == 'ok' else 'COOLING' if status.tidal == 'cooling' else '—' }}</span>
       <span>VPN —</span><span>CARD {{ 'AWAY' if status.card else '—' }}</span>
     </div>
+    {% for a in alerts %}<div class="banner notch" role="alert"><span>{{ a.text }}</span><span class="chips"><button class="chip notch" type="button" onclick="location.reload()">Try again</button><a class="chip notch" href="/diagnostics">Details</a></span></div>{% endfor %}
     {% block body %}{% endblock %}
     <footer class="pondfoot" aria-label="Pond settings">
       <button class="chip notch" type="button" data-pref="sound" aria-pressed="false">Sound: off</button>
       <button class="chip notch" type="button" data-pref="quiet" aria-pressed="false">Quiet pond: off</button>
       <button class="chip notch" type="button" data-cycle="light">Light: auto</button>
+      <a class="chip notch" href="/diagnostics">Diagnostics</a>
       <button class="chip notch" type="button" data-cycle="text">Text: normal</button>
       <button class="chip notch" type="button" data-open="shelf">Shelf <b data-shelf-count>0</b></button>
       <button class="chip notch" type="button" data-open="palette">Jump to&hellip; <kbd>Ctrl K</kbd></button>
@@ -95,8 +97,11 @@
       <dt><kbd>g</kbd> then <kbd>t</kbd></dt><dd>Activity</dd>
       <dt><kbd>g</kbd> then <kbd>f</kbd></dt><dd>FiiO card</dd>
       <dt><kbd>g</kbd> then <kbd>h</kbd></dt><dd>Held as lossy</dd>
+      <dt><kbd>g</kbd> then <kbd>n</kbd></dt><dd>New releases</dd>
+      <dt><kbd>g</kbd> then <kbd>d</kbd></dt><dd>Diagnostics</dd>
       <dt><kbd>j</kbd> / <kbd>k</kbd></dt><dd>Next or previous item in a list; <kbd>Enter</kbd> opens it</dd>
       <dt><kbd>x</kbd></dt><dd>Select the focused library row</dd>
+      <dt><kbd>f</kbd></dt><dd>Filter everything on the page by typing; <kbd>Esc</kbd> clears</dd>
       <dt><kbd>s</kbd></dt><dd>Open the command shelf</dd>
       <dt><kbd>n</kbd></dt><dd>Cast a net: a random artist with something missing</dd>
       <dt><kbd>?</kbd></dt><dd>This list</dd>

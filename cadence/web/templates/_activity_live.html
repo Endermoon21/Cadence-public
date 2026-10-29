@@ -13,6 +13,8 @@
       <div class="row-between"><span class="tag">{{ j.kind|upper }} &middot; {{ j.state|upper }}</span><span class="label">{{ 'running for ' ~ (j.age|ago) if j.state == 'running' else 'waiting ' ~ (j.age|ago) }}</span></div>
       <h3>{{ j.target }}</h3>
       {{ steps(j) }}
+      {% set pct = ((j.step + 1) * 100 // act.stages|length) if (j.step is not none and j.state == 'running') else 0 %}
+      <div class="meter{{ ' run' if j.state == 'running' and not j.stalled }}" role="meter" aria-label="Fetch progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ pct }}"><i style="width:{{ pct }}%"></i></div>
       {% if j.state == 'running' %}<div style="display:flex;align-items:center;gap:12px"><span aria-hidden="true">{{ vinyl(1, playing=True) }}</span><span class="badge notch bevel glint b-unknown" style="color:var(--teal-light)">Fetching</span>{% if j.attempts > 1 %}<span class="label">attempt {{ j.attempts }}</span>{% endif %}</div>{% endif %}
       {% if j.stalled %}<p><strong>No update for {{ j.idle|ago }}.</strong> It may be waiting on Tidal, or stuck; the log below says why when it knows.</p>{{ retry(j) }}{% endif %}
       {% if j.error %}<p>{{ j.error }}</p>{% endif %}
@@ -23,9 +25,13 @@
     {% call empty("Quiet water", "record") %}<p>No fetches running and none queued. The record is parked until you start one.</p>{% endcall %}
   {% endif %}
   {% if act.recent %}
-  <h2 style="font-size:22px">Recently finished</h2>
+  <div class="row-between"><h2 style="font-size:22px">Recently finished</h2>
+    <div class="chips">
+      {% if act.retry_all %}<button class="chip notch" type="button" data-copy="{{ act.retry_all|join('\n') }}">Copy retry for all failed</button><button class="chip notch" type="button" data-shelf-many="{{ act.retry_all|join('\n') }}">Shelve all retries</button>{% endif %}
+      <a class="chip notch" href="/activity.csv" download>Report (CSV)</a>
+    </div></div>
   <div class="tblwrap notch"><ul class="tracks log">
-    {% for j in act.recent %}<li><span class="badge notch {{ 'b-owned' if j.state == 'done' else 'b-lossy' if j.state == 'failed' else 'b-unknown' }}">{{ j.state }}</span><span style="flex:1">{{ j.target }}{% if j.error %} <span class="label">{{ j.error }}</span>{% endif %}</span><span class="label">{{ j.idle|ago }} ago</span>{% if j.state == 'failed' and j.artist %}<button class="chip notch" type="button" data-copy="cadence fetch --artist &quot;{{ j.artist }}&quot;">Copy retry</button>{% endif %}</li>{% endfor %}
+    {% for j in act.recent %}<li><span class="badge notch {{ 'b-owned' if j.state == 'done' else 'b-lossy' if j.state == 'failed' else 'b-unknown' }}">{{ j.state }}</span><span style="flex:1">{{ j.target }}{% if j.error %} <span class="label">{{ j.error }}</span>{% endif %}{% if j.asked or j.got %} <span class="label">asked {{ j.asked or 'lossless' }} &rarr; got {{ j.got or '?' }}</span>{% endif %}</span><span class="label">{{ j.idle|ago }} ago</span>{% if j.state == 'failed' and j.artist %}<button class="chip notch" type="button" data-copy="cadence fetch --artist &quot;{{ j.artist }}&quot;">Copy retry</button>{% endif %}</li>{% endfor %}
   </ul></div>
   {% endif %}
 </div>

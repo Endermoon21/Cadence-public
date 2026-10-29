@@ -199,3 +199,58 @@ def test_activity_stages_held_page_and_helpers(tmp_path):
     # read-only: nothing here accepts writes
     for url in ("/lossy", "/api/status", "/library.csv", "/api/missing", "/offline"):
         assert cl.post(url).status_code == 405, url
+
+
+def test_new_feed_dots_and_missing_reports(tmp_path):
+    import sqlite3
+    path = _pond_ledger(tmp_path / "n.db", [("tidal", 1, "-2 days")])
+    c = sqlite3.connect(path)
+    c.execute("UPDATE artist SET followed = 1")
+    c.execute("UPDATE release SET release_date = date('now', '-3 days')")
+    c.execute("INSERT INTO job(kind,target,stage,state,attempts,error) VALUES ('fetch','Bo - Tune','download','failed',2,'timeout')")
+    c.commit()
+    c.close()
+    cl = TestClient(create_app(path))
+    new = cl.get("/new")
+    assert new.status_code == 200 and "NEW" in new.text and "--execute" not in new.text
+    assert cl.get("/new?scope=all&show=missing").status_code == 200
+    assert cl.get("/artist/1").status_code == 200 and "dots" in cl.get("/artist/1").text
+    m = cl.get("/missing.csv")
+    assert m.headers["content-type"].startswith("text/csv") and m.text.splitlines()[0].startswith("artist")
+    assert cl.get("/activity.csv").text.splitlines()[0]
+    act = cl.get("/activity").text
+    assert "Copy retry for all failed" in act and "meter" in act and "--execute" not in act
+    for url in ("/new", "/missing.csv", "/activity.csv", "/diagnostics", "/diagnostics.txt"):
+        assert cl.post(url).status_code == 405, url
+
+
+def test_diagnostics_scrubs_and_flags_an_unreachable_folder(tmp_path, monkeypatch):
+    from cadence.web import diagnostics
+    path = _pond_ledger(tmp_path / "d.db", [("tidal", 1, "-2 days")])
+    secret = "Bearer abcdefghijklmnopqrstuvwxyz0123456789ABCD"
+    out = diagnostics.scrub(f"{tmp_path}/d.db failed for me@example.com {secret} https://x.test/a?token=zzz", path)
+    assert str(tmp_path) not in out and "me@example.com" not in out and "abcdefghij" not in out
+    assert "token=zzz" not in out and "<ledger" in out
+    gone = tmp_path / "gone"
+    monkeypatch.setenv("CADENCE_LIBRARY", str(gone))
+    diagnostics._CACHE.clear()
+    assert diagnostics.check_folder(str(gone), ttl=0)["state"] == "unreachable"
+    cl = TestClient(create_app(path))
+    home = cl.get("/")
+    assert 'role="alert"' in home.text and "library folder" in home.text
+    txt = cl.get("/diagnostics.txt")
+    assert txt.status_code == 200 and str(tmp_path) not in txt.text
+    assert cl.get("/diagnostics").status_code == 200
+    monkeypatch.delenv("CADENCE_LIBRARY")
+    diagnostics._CACHE.clear()
+    assert diagnostics.check_folder(None)["state"] == "unset"
+
+
+def test_server_errors_show_a_friendly_page_without_details(seeded, monkeypatch):
+    from cadence.web import data
+    def boom(*a, **k):
+        raise RuntimeError("secret detail /home/me/token")
+    monkeypatch.setattr(data, "library", boom)
+    r = TestClient(create_app(seeded), raise_server_exceptions=False).get("/library")
+    assert r.status_code == 500 and "secret detail" not in r.text and "/home/me" not in r.text
+    assert "RuntimeError" in r.text

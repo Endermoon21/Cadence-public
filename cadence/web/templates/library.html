@@ -24,6 +24,7 @@
     <a class="chip notch" href="/library?filter={{ filter }}&sort={{ sort }}&q={{ q|urlencode }}"{% if view == 'table' %} aria-current="true"{% endif %}>Table</a>
     <a class="chip notch" href="/library?filter={{ filter }}&sort={{ sort }}&view=grid&q={{ q|urlencode }}"{% if view == 'grid' %} aria-current="true"{% endif %}>Covers</a>
     <a class="chip notch" href="/library.csv?filter={{ filter }}&sort={{ sort }}&q={{ q|urlencode }}" download>Export CSV</a>
+    <a class="chip notch" href="/missing.csv" download>Missing report (CSV)</a>
     <button class="chip notch js-only" type="button" data-saveview hidden>Save this view</button>
     <span id="views" class="chips" aria-label="Saved views"></span>
     <span class="label" id="count" aria-live="polite">{{ rows|length }} artist{{ '' if rows|length == 1 else 's' }}</span>

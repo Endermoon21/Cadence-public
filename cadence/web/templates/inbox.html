@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_pond.html" import pond, empty with context %}
+{% from "_pond.html" import pond, empty, relcard with context %}
 {% from "_sprites.html" import koi with context %}
 {% block title %}Inbox · Cadence{% endblock %}
 {% block body %}
@@ -25,6 +25,13 @@
       <a class="tile notch bevel {{ 'hot' if t.lossy }}" href="/library?filter=lossy"><span class="n">{{ '{:,}'.format(t.lossy) }}</span><span class="label">Lossy</span></a>
       <a class="tile notch bevel {{ 'good' if t.running }}" href="/activity"><span class="n">{{ t.running }}</span><span class="label">Fetching now</span></a>
     </div>
+
+    {% if fresh.count %}
+    <section class="stack" aria-labelledby="freshh">
+      <div class="row-between"><h2 id="freshh" style="font-size:22px">New in the pond</h2><a class="chip notch" href="/new">See all</a></div>
+      <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr))">{% for g in fresh.groups %}{% for r in g['items'] %}{{ relcard(r) }}{% endfor %}{% endfor %}</div>
+    </section>
+    {% endif %}
 
     {% if inbox.cards %}
     <div id="tucked" class="tucked" hidden><span></span> <button class="chip notch" type="button" data-untuck>Bring them back</button></div>

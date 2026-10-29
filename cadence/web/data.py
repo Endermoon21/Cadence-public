@@ -79,6 +79,120 @@ def pond_state(conn: sqlite3.Connection | None) -> dict:
     return out
 
 
+# ---- releases: the New feed, and the quality and ownership dots on covers -------------------------------------------
+# Best owned quality per release, as a score: 1 lossy, 2 lossless, 3 hi-res (more than 16 bit or 48 kHz).
+QUALITY = {1: ("lossy", "Lossy"), 2: ("lossless", "Lossless"), 3: ("hires", "Hi-res")}
+_QSCORE = ("CASE WHEN f.lossy = 1 OR lower(COALESCE(f.codec, '')) IN ('aac', 'mp3', 'm4a', 'ogg', 'opus') THEN 1 "
+           "WHEN COALESCE(f.bit_depth, 16) > 16 OR COALESCE(f.sample_rate, 44100) > 48000 THEN 3 ELSE 2 END")
+_CID = "COALESCE({0}.canon_id, {0}.id)"
+NEW_DAYS = 14
+
+
+def _release_facts(conn: sqlite3.Connection, ids: list[int]) -> dict[int, dict]:
+    """{release_id: {total, owned, q}} where owned counts recording clusters that have a file, and q is the best score."""
+    if not ids:
+        return {}
+    marks = ",".join("?" * len(ids))
+    out = {i: {"total": 0, "owned": 0, "q": None} for i in ids}
+    for r in conn.execute(
+            f"SELECT t.release_id AS rid, COUNT(DISTINCT {_CID.format('rec')}) AS total FROM track t "
+            f"JOIN recording rec ON rec.id = t.recording_id WHERE t.release_id IN ({marks}) GROUP BY t.release_id", ids):
+        out[r["rid"]]["total"] = r["total"]
+    for r in conn.execute(
+            f"SELECT t.release_id AS rid, COUNT(DISTINCT {_CID.format('rec')}) AS owned, MAX({_QSCORE}) AS q FROM track t "
+            f"JOIN recording rec ON rec.id = t.recording_id JOIN recording r2 ON {_CID.format('r2')} = {_CID.format('rec')} "
+            f"JOIN file f ON f.recording_id = r2.id WHERE t.release_id IN ({marks}) GROUP BY t.release_id", ids):
+        out[r["rid"]].update(owned=r["owned"], q=r["q"])
+    return out
+
+
+def _dot(facts: dict) -> dict:
+    total, owned, q = facts["total"], facts["owned"], facts["q"]
+    state = "none" if not owned else "all" if total and owned >= total else "some"
+    qk, ql = QUALITY.get(q, (None, "Nothing owned"))
+    return {"q": qk, "q_label": ql, "own": state, "owned": owned, "total": total}
+
+
+def _bucket(date: str, today) -> tuple[int, str]:
+    """(sort key, label) for the feed: Upcoming, Today, This week, This month, then each earlier month."""
+    import datetime as dt
+    d = dt.date.fromisoformat(date[:10])
+    age = (today - d).days
+    if age < 0:
+        return 0, "Upcoming"
+    if age == 0:
+        return 1, "Today"
+    if age <= 7:
+        return 2, "This week"
+    if age <= 31:
+        return 3, "This month"
+    return 4 + (today.year * 12 + today.month - d.year * 12 - d.month), d.strftime("%B %Y")
+
+
+def new_releases(conn: sqlite3.Connection | None, days: int = 90, scope: str = "followed", show: str = "all",
+                 limit: int = 120) -> dict:
+    """Releases from the last `days` (and up to 60 days ahead), newest first and grouped for the feed. Followed artists
+    only, unless nobody is followed or scope is 'all'. Editions of one release are folded into the fullest."""
+    import datetime as dt
+    out = {"ledger": False, "groups": [], "count": 0, "scope": scope, "fell_back": False, "followed": 0}
+    if conn is None:
+        return out
+    today = dt.datetime.now(dt.timezone.utc).date()
+    try:
+        followed = _count(conn, "SELECT COUNT(*) FROM artist WHERE followed = 1")
+        use_all = scope == "all" or followed == 0
+        rows = [dict(r) for r in conn.execute(
+            "SELECT r.id, r.title, r.type, r.release_date AS date, r.num_tracks, a.id AS artist_id, a.name AS artist, r.norm_title "
+            "FROM release r JOIN artist a ON a.id = r.artist_id "
+            "WHERE r.role = 'own' AND r.hidden_reason IS NULL AND length(r.release_date) >= 10 "
+            "AND r.release_date >= ? AND r.release_date <= ? " + ("" if use_all else "AND a.followed = 1 ") +
+            "ORDER BY r.release_date DESC, a.name COLLATE NOCASE",
+            ((today - dt.timedelta(days=days)).isoformat(), (today + dt.timedelta(days=60)).isoformat()))]
+    except sqlite3.Error:
+        return out
+    seen: dict[tuple, dict] = {}
+    for r in rows:                                   # one row per release, keeping the edition with most tracks
+        k = (r["artist_id"], r["norm_title"], r["date"])
+        if k not in seen or (r["num_tracks"] or 0) > (seen[k]["num_tracks"] or 0):
+            seen[k] = r
+    rows = list(seen.values())[:limit]
+    facts = _release_facts(conn, [r["id"] for r in rows])
+    groups: dict[tuple, dict] = {}
+    for r in rows:
+        r.update(_dot(facts[r["id"]]))
+        r["upcoming"] = r["date"][:10] > today.isoformat()
+        r["new"] = 0 <= (today - dt.date.fromisoformat(r["date"][:10])).days <= NEW_DAYS
+        if show == "missing" and r["own"] == "all":
+            continue
+        if show == "upcoming" and not r["upcoming"]:
+            continue
+        key = _bucket(r["date"], today)
+        groups.setdefault(key, {"label": key[1], "items": []})["items"].append(r)
+    out.update(ledger=True, groups=[groups[k] for k in sorted(groups)], count=sum(len(g["items"]) for g in groups.values()),
+               fell_back=(followed == 0 and scope != "all"), followed=followed, scope="all" if use_all else "followed")
+    return out
+
+
+def artist_release_dots(conn: sqlite3.Connection, artist_id: int, releases: list[dict]) -> None:
+    """Add q / state dots and a NEW flag to the report's release rows, matched by title and date."""
+    import datetime as dt
+    ids = {}
+    for r in conn.execute("SELECT id, title, release_date AS date FROM release WHERE artist_id = ? AND role = 'own' "
+                          "AND hidden_reason IS NULL", (artist_id,)):
+        ids.setdefault((r["title"], r["date"]), []).append(r["id"])
+    facts = _release_facts(conn, [i for v in ids.values() for i in v])
+    today = dt.datetime.now(dt.timezone.utc).date()
+    for rel in releases:
+        group = [facts[i] for i in ids.get((rel["title"], rel["date"]), [])]
+        best = max(group, key=lambda f: (f["owned"], f["q"] or 0), default={"total": 0, "owned": 0, "q": None})
+        rel.update(_dot({"total": rel["total"] or best["total"], "owned": rel["owned"], "q": best["q"] if rel["owned"] else None}))
+        d = (rel.get("date") or "")[:10]
+        try:
+            rel["new"] = len(d) == 10 and 0 <= (today - dt.date.fromisoformat(d)).days <= NEW_DAYS
+        except ValueError:
+            rel["new"] = False
+
+
 def inbox(conn: sqlite3.Connection | None) -> dict:
     """Cards that need the owner. Counts only; each links to the page that explains it."""
     if conn is None:
@@ -168,6 +282,7 @@ def artist(conn: sqlite3.Connection | None, artist_id: int) -> dict | None:
     d["releases"] = sorted(d.get("releases", []), key=lambda r: (r.get("date") or ""), reverse=True)
     for r in d["releases"]:
         r["year"] = (r.get("date") or "")[:4] or "Undated"
+    artist_release_dots(conn, artist_id, d["releases"])
     return d
 
 
@@ -187,16 +302,26 @@ def _job_extras(j: dict) -> dict:
 def activity(conn: sqlite3.Connection | None, limit: int = 40) -> dict:
     """Running and queued jobs with their stage and how long they have run, recent finished jobs, and the event log."""
     if conn is None:
-        return {"jobs": [], "recent": [], "events": [], "stages": STAGES}
+        return {"jobs": [], "recent": [], "events": [], "stages": STAGES, "retry_all": []}
     cols = f"id, kind, target, stage, state, attempts, error, created_at, updated_at, {_AGE.format(c='created_at')} AS age, {_AGE.format(c='updated_at')} AS idle"
     jobs = [_job_extras(dict(r)) for r in conn.execute(
         f"SELECT {cols} FROM job WHERE state IN ('running', 'queued') ORDER BY CASE state WHEN 'running' THEN 0 ELSE 1 END, id LIMIT ?",
         (limit,))]
     recent = [_job_extras(dict(r)) for r in conn.execute(
         f"SELECT {cols} FROM job WHERE state IN ('done', 'failed', 'cancelled') ORDER BY updated_at DESC, id DESC LIMIT 12")]
+    for j in recent:                                     # what was asked for next to what the ledger says arrived
+        j["asked"] = j["got"] = None
+        if " - " in j["target"]:
+            artist_name, title = (x.strip() for x in j["target"].split(" - ", 1))
+            row = conn.execute(
+                "SELECT quality_requested AS asked, quality_received AS got FROM file WHERE lower(tag_title) = lower(?) "
+                "AND lower(COALESCE(tag_artist, tag_albumartist, '')) LIKE lower(?) || '%' ORDER BY id DESC LIMIT 1",
+                (title, artist_name)).fetchone()
+            if row:
+                j["asked"], j["got"] = row["asked"], row["got"]
     events = [dict(r) for r in conn.execute(
         "SELECT id, at, kind, subject, message FROM event_log ORDER BY id DESC LIMIT ?", (limit,))]
-    return {"jobs": jobs, "recent": recent, "events": events, "stages": STAGES}
+    return {"jobs": jobs, "recent": recent, "events": events, "stages": STAGES, "retry_all": retry_commands(recent)}
 
 
 def held(conn: sqlite3.Connection | None) -> dict:
@@ -227,6 +352,30 @@ def held(conn: sqlite3.Connection | None) -> dict:
         g["files"].append(r)
     out.update(ledger=True, artists=list(groups.values()), files=len(rows), jobs=jobs[:12], events=events[:12])
     return out
+
+
+def retry_commands(recent: list[dict]) -> list[str]:
+    """One dry-run command per artist that has a failed job, in the order they failed."""
+    out: list[str] = []
+    for j in recent:
+        if j["state"] == "failed" and j["artist"]:
+            cmd = f'cadence fetch --artist "{j["artist"]}"'
+            if cmd not in out:
+                out.append(cmd)
+    return out
+
+
+def missing_rows(conn: sqlite3.Connection | None, artist_id: int | None = None, limit: int = 300) -> list[list]:
+    """Rows for the missing-recordings CSV: one artist, or every artist that has something missing (capped)."""
+    if conn is None:
+        return []
+    ids = [artist_id] if artist_id else [r["artist_id"] for r in report.library_summary(conn) if r["missing"]][:limit]
+    rows = []
+    for i in ids:
+        d = artist(conn, i)
+        for m in (d or {}).get("missing_recordings", []):
+            rows.append([d["artist"], m["title"], m["variant"] or "", "; ".join(m["releases"]), m["isrc"] or "", m["duration_s"] or ""])
+    return rows
 
 
 def live_status(conn: sqlite3.Connection | None) -> dict:

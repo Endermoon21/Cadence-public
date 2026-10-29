@@ -11,6 +11,8 @@ from pathlib import Path
 from cadence import report
 from cadence.catalog.alias import add_alias, list_aliases, remove_alias
 from cadence.catalog.candidates import format_result, pending_artists, run_candidates
+from cadence.audit import flac_sig
+from cadence.catalog import mb_gaps
 from cadence.catalog.groups import regroup_all, regroup_artist
 from cadence.catalog.link import link_files
 from cadence.catalog.sync import clear_cache, pending_work, sync_all
@@ -245,6 +247,41 @@ def cmd_quality(args, conn) -> int:
     return 0
 
 
+def cmd_flac_check(args, conn) -> int:
+    library = args.library or os.environ.get("CADENCE_LIBRARY")
+    if not library or not Path(library).is_dir():
+        print("flac-check: set CADENCE_LIBRARY or pass --library DIR", file=sys.stderr)
+        return 2
+    root = Path(library)
+    rows = flac_sig.scan(root, deep=args.deep)  # read-only: no file is written, renamed or repaired
+    bad = [r for r in rows if r.status != "ok"]
+    for r in bad:
+        print(f"{r.status:13} {os.path.relpath(r.path, root)}  {r.detail}")
+    print(flac_sig.summary(rows))
+    if args.csv:
+        try:
+            flac_sig.write_csv(rows, Path(args.csv), root)
+        except FileExistsError:
+            print(f"flac-check: {args.csv} already exists; not overwriting it", file=sys.stderr)
+            return 2
+        print(f"flac-check: report written to {args.csv}")
+    return 1 if bad else 0
+
+
+def cmd_mb_gaps(args, conn) -> int:
+    mb = MusicBrainz(conn)
+    results = [mb_gaps.gaps(conn, mb, a, args.mbid if len(args.artist) == 1 else None) for a in args.artist]
+    for r in results:
+        print(mb_gaps.format_gaps(r))
+    if args.csv:
+        try:
+            mb_gaps.write_csv(results, Path(args.csv))
+        except FileExistsError:
+            print(f"mb-gaps: {args.csv} already exists; not overwriting it", file=sys.stderr)
+            return 2
+    return 1 if any(r["error"] for r in results) else 0
+
+
 def cmd_audit_tags(args, conn) -> int:
     print(format_audit(audit_albumartist(conn)))  # read-only: nothing is written to files or the ledger
     return 0
@@ -477,6 +514,18 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("quality", help="lossless / lossy file counts").set_defaults(fn=cmd_quality)
     sub.add_parser("audit-tags", help="album-artist tags that a primary-artist rule would change (read-only)"
                    ).set_defaults(fn=cmd_audit_tags)
+
+    s = sub.add_parser("flac-check", help="report FLACs with no audio signature or a damaged header (read-only)")
+    s.add_argument("--library", metavar="DIR", help="default: $CADENCE_LIBRARY")
+    s.add_argument("--deep", action="store_true", help="also run `flac -t` on each file when flac is installed")
+    s.add_argument("--csv", metavar="FILE", help="write a report; refuses to replace an existing file")
+    s.set_defaults(fn=cmd_flac_check)
+
+    s = sub.add_parser("mb-gaps", help="releases MusicBrainz lists that the ledger lacks (network, read-only)")
+    s.add_argument("--artist", action="append", required=True, metavar="NAME")
+    s.add_argument("--mbid", help="MusicBrainz artist id (single --artist only)")
+    s.add_argument("--csv", metavar="FILE", help="write a report; refuses to replace an existing file")
+    s.set_defaults(fn=cmd_mb_gaps)
 
     sub.add_parser("gate-status", help="show whether the Tidal gate is paused").set_defaults(fn=cmd_gate_status)
     return p

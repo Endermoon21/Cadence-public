@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% from "_pond.html" import empty with context %}
+{% block title %}Something rippled &middot; Cadence{% endblock %}
+{% block body %}
+<div class="content">
+  <h1 style="font-size:36px;text-shadow:4px 4px 0 var(--pond-deep)">Something rippled</h1>
+  {% call empty("That did not go to plan", "sleepy") %}<p>The page hit an unexpected error ({{ kind }}). Nothing was changed: this app only reads your ledger. Try again, or share the reference <code>{{ ref }}</code> with the report from <a href="/diagnostics">Diagnostics</a>.</p>{% endcall %}
+</div>
+{% endblock %}

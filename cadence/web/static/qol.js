@@ -56,6 +56,8 @@
       var a = items(), i = a.indexOf(c); if (i > -1) a.splice(i, 1); else a.push(c);
       save(a); toast(i > -1 ? 'Taken off the shelf.' : 'On the shelf.'); return;
     }
+    var many = e.target.closest('[data-shelf-many]');
+    if (many) { var l = many.dataset.shelfMany.split('\n').filter(Boolean), cur = items(), added = 0; l.forEach(function (c) { if (!/--execute/.test(c) && cur.indexOf(c) < 0) { cur.push(c); added++; } }); save(cur); toast(added ? 'Put ' + added + ' on the shelf.' : 'Already on the shelf.'); return; }
     var o = e.target.closest('[data-open="shelf"], #pal-list a[href="#shelf"]');
     if (o) { e.preventDefault(); var p = $('#palette'); if (p && p.open) p.close(); drawShelf(); shelf && shelf.showModal && shelf.showModal(); return; }
     var u = e.target.closest('[data-unshelf]'); if (u) { e.preventDefault(); var a2 = items(); a2.splice(+u.dataset.unshelf, 1); save(a2); return; }
@@ -191,4 +193,39 @@
     var f = e.target.closest('[data-forgetview]'); if (f) { var v2 = json(VIEWS, []); v2.splice(+f.dataset.forgetview, 1); store(VIEWS, JSON.stringify(v2)); drawViews(); }
   });
   drawViews();
+  // ---- back to top: a pill that appears once you have scrolled a screen or so --------------------------------------
+  var topBtn = document.createElement('button'), reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  topBtn.type = 'button'; topBtn.className = 'totop notch'; topBtn.hidden = true; topBtn.setAttribute('aria-label', 'Back to top'); topBtn.textContent = '\u2191 Top';
+  document.body.appendChild(topBtn);
+  var tick = false;
+  window.addEventListener('scroll', function () {
+    if (tick) return; tick = true;
+    requestAnimationFrame(function () { tick = false; topBtn.hidden = window.scrollY < Math.max(500, window.innerHeight * 0.8); });
+  }, { passive: true });
+  topBtn.addEventListener('click', function () { window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' }); var m = $('#main'); if (m) m.focus({ preventScroll: true }); });
+
+  // ---- f: filter whatever is on the page (rows, cards, tracks) by typing; Esc puts everything back --------------------
+  var FIND = '.content .tracks li:not(.dayhead):not(.note), .content tbody tr, .content .release, .content article.card, .content .shelf-list li';
+  var bar2 = null;
+  function applyFind() {
+    if (!bar2) return; var term = $('input', bar2).value.trim().toLowerCase(), all = $$(FIND), shown = 0;
+    all.forEach(function (el) { var hit = !term || el.textContent.toLowerCase().indexOf(term) > -1; el.classList.toggle('nofind', !hit); if (hit) shown++; });
+    $$('.content .yearhead').forEach(function (h) { var sec = h.closest('section'); if (sec) h.hidden = !!term && !$$(FIND, sec).some(function (e) { return !e.classList.contains('nofind'); }); });
+    $('.label', bar2).textContent = term ? shown + ' of ' + all.length : all.length + ' on this page';
+  }
+  function closeFind() { if (!bar2) return; $('input', bar2).value = ''; applyFind(); bar2.remove(); bar2 = null; $$('.nofind').forEach(function (e) { e.classList.remove('nofind'); }); $$('.content .yearhead[hidden]').forEach(function (h) { h.hidden = false; }); }
+  function openFind() {
+    if (bar2) { $('input', bar2).focus(); return; }
+    bar2 = document.createElement('div'); bar2.id = 'findbar'; bar2.className = 'findbar notch'; bar2.setAttribute('role', 'search');
+    bar2.innerHTML = '<label class="sr-only" for="find-q">Filter this page</label><input id="find-q" type="search" placeholder="Filter this page" autocomplete="off"><span class="label" aria-live="polite"></span><button class="chip notch" type="button">Close</button>';
+    document.body.appendChild(bar2); var i = $('input', bar2);
+    i.addEventListener('input', applyFind); i.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); closeFind(); } });
+    $('button', bar2).addEventListener('click', closeFind); applyFind(); i.focus();
+  }
+  document.addEventListener('keydown', function (e) {
+    var typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || '') || e.target.isContentEditable;
+    if (typing || e.ctrlKey || e.metaKey || e.altKey || $('dialog[open]') || e.key !== 'f') return;
+    e.preventDefault(); openFind();
+  });
+  document.body.addEventListener('htmx:afterSwap', applyFind);
 })();
