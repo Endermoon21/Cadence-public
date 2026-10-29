@@ -283,6 +283,9 @@ A 401 on one track's playback logs `fetch.blocked` and continues unless the body
 
 ---
 
+## 8.7 Requests (`inbox/`, migration 008, `docs/HOME_ASSISTANT.md`)
+`inbox/parse.py` turns text into a scope deterministically (artist must be a Tidal-matched ledger artist or alias; "new/latest" = newest dated release in the ledger; a named release must exist; otherwise an error with the reason, never a guess). `flow.submit` plans it from the ledger only (no Tidal call, nothing written), stores a `request` row (state pending, the planned Tidal track ids, SHA-256 of two single-use tokens, 24 h expiry) and sends an ntfy notification whose Approve/Reject buttons POST the token in the body to `serve`. `store.decide` accepts a token once, for its own pending unexpired request. An approved request is fetched on `serve`'s single worker thread (or by `requests --approve` at the CLI), re-planned and **limited to the approved track ids**; a result notification follows. States: pending, approved, rejected, expired, running, done, failed. Events: `request.created`, `request.not_understood`, `request.done`, `request.failed`.
+
 ## 9. Quality and the Tidal account
 
 - Default quality `HI_RES_LOSSLESS`; lossy results are held for LOSSLESS/HI_RES_LOSSLESS.
@@ -312,6 +315,9 @@ A 401 on one track's playback logs `fetch.blocked` and continues unless the body
 | `quality` | lossless/lossy file counts | no |
 | `audit-tags` | album-artist tags a primary-artist rule would change (read-only) | no |
 | `gate-status` | is the Tidal gate paused | no |
+| `request TEXT [--no-notify]` | plan a request ("get the new Will Paquin album") as a dry run, store it pending, send ntfy Approve/Reject | ntfy only |
+| `requests [--approve ID \| --reject ID]` | list requests; approving fetches that request's tracks (the owner's go-ahead) | only with `--approve` |
+| `serve [--bind ADDR] [--port N]` | HTTP endpoint for Home Assistant and the ntfy buttons (`docs/HOME_ASSISTANT.md`) | yes |
 
 **Environment variables** (no paths are built in):
 
@@ -328,6 +334,9 @@ A 401 on one track's playback logs `fetch.blocked` and continues unless the body
 | `CADENCE_GLUETUN_URL`, `CADENCE_GLUETUN_API_KEY` | required for soulseek (VPN gate) |
 | `CADENCE_SLSKD_VPN` | only `off` is valid: explicit opt-out of the VPN gate |
 | `CADENCE_SPECTRAL_CHECK` | fake-FLAC check: `soulseek` (default), `all`, `off` |
+| `CADENCE_API_KEY` | `serve`: Bearer key for `/api/requests` (24+ characters) |
+| `CADENCE_NTFY_URL`, `CADENCE_NTFY_TOPIC`, `CADENCE_NTFY_TOKEN` | request notifications (token optional) |
+| `CADENCE_PUBLIC_URL` | where the phone reaches `serve`; the Approve/Reject buttons POST there |
 
 A bad or missing variable gives exit 2 naming the variable (never its value).
 

@@ -394,6 +394,121 @@ def cmd_gate_status(args, conn) -> int:
     return 0
 
 
+# ---- requests (voice / Home Assistant / CLI) ----
+
+def _notifier():
+    """(Ntfy or None, error). CADENCE_NTFY_URL + CADENCE_NTFY_TOPIC turn notifications on; buttons then need
+    CADENCE_PUBLIC_URL (how the phone reaches `cadence serve`). CADENCE_NTFY_TOKEN is optional."""
+    from cadence.inbox.ntfy import Ntfy
+    url, topic = os.environ.get("CADENCE_NTFY_URL"), os.environ.get("CADENCE_NTFY_TOPIC")
+    if not url and not topic:
+        return None, None
+    if not (url and topic):
+        return None, "set both CADENCE_NTFY_URL and CADENCE_NTFY_TOPIC (or neither)"
+    if not os.environ.get("CADENCE_PUBLIC_URL"):
+        return None, "CADENCE_PUBLIC_URL is needed for the Approve / Reject buttons (the address of `cadence serve`)"
+    return Ntfy(url, topic, os.environ.get("CADENCE_NTFY_TOKEN") or None), None
+
+
+def _request_runner(quality: str):
+    """(run_fetch(conn, items) -> fetch_items result, error): the real run behind an approval. Paths and fallbacks
+    come from the environment, checked now so a mistake shows before anything is approved."""
+    library, staging = os.environ.get("CADENCE_LIBRARY"), os.environ.get("CADENCE_STAGING")
+    if not library or not staging:
+        return None, "set CADENCE_LIBRARY and CADENCE_STAGING (approved requests are fetched there)"
+    names = [n.strip() for n in os.environ.get("CADENCE_FALLBACKS", "").split(",") if n.strip()]
+    fallbacks, err = fallbacks_from_env(names)
+    if err:
+        return None, err
+
+    def run_fetch(conn, items):
+        gate = _gate(conn)
+        if until := gate.paused_until():
+            raise RuntimeError(f"Tidal gate paused until {until.isoformat()}")
+        token = os.path.expanduser(os.environ.get("CADENCE_TIDAL_TOKEN", "~/.config/tidal_dl_ng/token.json"))
+        session = _login(gate, token)
+        fresh, _ = fallbacks_from_env(names)  # per run: a VPN marked down in one run is asked again in the next
+        return fetch_items(conn, session, gate, items, staging, library, dry_run=False, quality=quality,
+                           fallbacks=fresh)
+    return run_fetch, None
+
+
+def cmd_request(args, conn) -> int:
+    from cadence.inbox import flow
+    notifier, err = (None, None) if args.no_notify else _notifier()
+    if err:
+        print(f"request: {err}", file=sys.stderr)
+        return 2
+    res = flow.submit(conn, args.text, source="cli", notifier=notifier, public_url=os.environ.get("CADENCE_PUBLIC_URL"),
+                      quality=args.quality, include_variants=args.include_variants)
+    if res["status"] == "not_understood":
+        print(f"request: not understood: {res['reason']}", file=sys.stderr)
+        return 1
+    if res["status"] == "nothing_to_fetch":
+        print(f"request: {res['summary']}")
+        return 0
+    print(f"request {res['id']} (pending): {res['summary']}")
+    if notifier:
+        print("request: notification " + ("sent" if res["notified"] is None else f"not sent: {res['notified']}"))
+    print(f"approve with the notification's button, or: cadence requests --approve {res['id']}")
+    return 0
+
+
+def cmd_requests(args, conn) -> int:
+    from cadence.inbox import flow, store
+    if args.reject is not None or args.approve is not None:
+        rid = args.approve if args.approve is not None else args.reject
+        try:
+            store.decide_locally(conn, rid, "approved" if args.approve is not None else "rejected")
+        except store.Refused as exc:
+            print(f"requests: {exc}", file=sys.stderr)
+            return 1
+        if args.reject is not None:
+            print(f"request {rid}: rejected")
+            return 0
+        run_fetch, err = _request_runner(args.quality)
+        if err:
+            store.set_state(conn, rid, "pending")  # nothing ran: the request can still be approved once fixed
+            print(f"requests: {err}", file=sys.stderr)
+            return 2
+        notifier, _ = _notifier()
+        res = flow.execute(conn, rid, run_fetch, notifier=notifier, quality=args.quality)
+        print(f"request {rid}: {res}")
+        return 0 if "error" not in res and not res.get("failed") and not res.get("stopped") else 1
+    for r in store.recent(conn, args.limit):
+        print(f"{r['id']:>5}  {r['state']:<9} {r['created_at']}  {r['text']}\n       {r['summary']}")
+    return 0
+
+
+def cmd_serve(args, conn) -> int:
+    from cadence.inbox.server import Inbox, serve
+    key = os.environ.get("CADENCE_API_KEY")
+    if not key or len(key) < 24:
+        print("serve: set CADENCE_API_KEY (at least 24 characters; Home Assistant sends it as a Bearer token)",
+              file=sys.stderr)
+        return 2
+    notifier, err = _notifier()
+    run_fetch, err2 = _request_runner(args.quality)
+    if err or err2:
+        print(f"serve: {err or err2}", file=sys.stderr)
+        return 2
+    path = _db_path()
+    inbox = Inbox(lambda: db.connect(path), key, run_fetch=run_fetch, notifier=notifier,
+                  public_url=os.environ.get("CADENCE_PUBLIC_URL"), quality=args.quality,
+                  include_variants=args.include_variants, log=lambda m: print(m, file=sys.stderr, flush=True))
+    httpd = serve(inbox, args.bind, args.port)
+    print(f"serve: listening on http://{args.bind}:{httpd.server_address[1]}"
+          + ("" if notifier else " (no ntfy configured: approve with `cadence requests --approve ID`)"), flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        inbox.stop()
+        httpd.server_close()
+    return 0
+
+
 def _positive_float(v: str) -> float:
     f = float(v)
     if f <= 0:
@@ -501,6 +616,30 @@ def build_parser() -> argparse.ArgumentParser:
                    ).set_defaults(fn=cmd_audit_tags)
 
     sub.add_parser("gate-status", help="show whether the Tidal gate is paused").set_defaults(fn=cmd_gate_status)
+
+    s = sub.add_parser("request", help="plan a request like \"get the new Will Paquin album\" (dry run) and ask for "
+                                       "approval")
+    s.add_argument("text")
+    s.add_argument("--quality", choices=QUALITIES, default=DEFAULT_QUALITY)
+    s.add_argument("--include-variants", action="store_true")
+    s.add_argument("--no-notify", action="store_true", help="do not send the ntfy notification")
+    s.set_defaults(fn=cmd_request)
+
+    s = sub.add_parser("requests", help="list requests, or approve / reject one (approving fetches it)")
+    act = s.add_mutually_exclusive_group()
+    act.add_argument("--approve", type=int, metavar="ID", help="approve and fetch now (network, writes)")
+    act.add_argument("--reject", type=int, metavar="ID")
+    s.add_argument("--limit", type=_at_least_one, default=20)
+    s.add_argument("--quality", choices=QUALITIES, default=DEFAULT_QUALITY)
+    s.set_defaults(fn=cmd_requests)
+
+    s = sub.add_parser("serve", help="HTTP endpoint for Home Assistant requests and the ntfy Approve / Reject buttons")
+    s.add_argument("--bind", default="127.0.0.1", help="address to listen on (default 127.0.0.1; use the LAN or "
+                                                        "Tailscale address)")
+    s.add_argument("--port", type=int, default=8765)
+    s.add_argument("--quality", choices=QUALITIES, default=DEFAULT_QUALITY)
+    s.add_argument("--include-variants", action="store_true")
+    s.set_defaults(fn=cmd_serve)
     return p
 
 
