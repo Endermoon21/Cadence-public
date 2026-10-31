@@ -31,6 +31,7 @@ class Intent:
     scope: str  # 'release' (one release), 'partial' (fill in releases already owned), 'all'
     release_id: int | None = None
     release: str | None = None
+    via: str | None = None  # set when the local model read the request (shown to the owner before approval)
 
     def label(self) -> str:
         if self.scope == "release":

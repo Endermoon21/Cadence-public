@@ -314,7 +314,8 @@ A 401 on one track's playback logs `fetch.blocked` and continues unless the body
 | `cache-clear [--artist NAME]` | forget cached Tidal responses | no |
 | `quality` | lossless/lossy file counts | no |
 | `dr [--artist NAME] [--limit N] [--remeasure] [--report]` | measure dynamic range of lossless library files (read-only, migration 009) and list the most compressed albums and owned editions side by side | no |
-| `assist links\|list\|accept ID\|dismiss ID` | local-model suggestions for `link --review` files, suggest-only (`docs/LOCAL_MODEL.md`, migration 010) | the local model only |
+| `assist links\|aliases\|variants\|list\|accept ID\|dismiss ID\|unhide RELEASE_ID` | local-model suggestions (link review, artist aliases, variant releases), suggest-only (`docs/LOCAL_MODEL.md`, migration 010) | the local model only |
+| `digest [--send] [--hours N]` | what happened since the last digest; `--send` posts it to ntfy | ntfy, the local model |
 | `audit-tags` | album-artist tags a primary-artist rule would change (read-only) | no |
 | `gate-status` | is the Tidal gate paused | no |
 | `request TEXT [--no-notify]` | plan a request ("get the new Will Paquin album") as a dry run, store it pending, send ntfy Approve/Reject | ntfy only |

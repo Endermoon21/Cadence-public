@@ -26,6 +26,10 @@ def _plan(conn, intent: Intent, quality: str, include_variants: bool) -> Plan:
 
 
 def _summary(intent: Intent, plan: Plan) -> str:
+    return (f"Understood as {intent.label()} ({intent.via}). " if intent.via else "") + _plan_summary(intent, plan)
+
+
+def _plan_summary(intent: Intent, plan: Plan) -> str:
     albums = Counter(i.album_dir.split("/", 1)[-1] for i in plan.items)
     listed = [f"{name} ({n})" for name, n in albums.most_common(MAX_LISTED)]
     more = len(albums) - len(listed)
@@ -37,12 +41,19 @@ def _summary(intent: Intent, plan: Plan) -> str:
 
 
 def submit(conn: sqlite3.Connection, text: str, *, source: str = "cli", notifier=None, public_url: str | None = None,
-           quality: str, include_variants: bool = False) -> dict:
+           quality: str, include_variants: bool = False, llm=None) -> dict:
     """Plan the request and, when there is something to fetch, store it as pending and send the Approve / Reject
     notification. Returns {status: 'pending' | 'nothing_to_fetch' | 'not_understood', ...}. No Tidal call, no file
-    written: the plan comes from the ledger."""
+    written: the plan comes from the ledger. When the rules cannot read the request and `llm` (a local model) is given,
+    it gets a try (assist/requests.py), choosing only among ledger artists and releases."""
     try:
-        intent = parse_request(conn, text)
+        try:
+            intent = parse_request(conn, text)
+        except RequestError:
+            if llm is None:
+                raise
+            from cadence.assist.requests import interpret
+            intent = interpret(conn, llm, text)
     except RequestError as exc:
         log_event(conn, "request.not_understood", None, f"Could not act on '{text}': {exc}", {"text": text, "source": source})
         conn.commit()

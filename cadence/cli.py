@@ -313,28 +313,97 @@ def cmd_assist_links(args, conn) -> int:
     return 1 if res["errors"] and not (res["suggested"] or res["none"]) else 0
 
 
+def _llm_optional():
+    """(model or None, error): None without an error when no model is configured; an error when it is half set."""
+    from cadence.assist.llm import from_env
+    if not os.environ.get("CADENCE_LLM_URL") and not os.environ.get("CADENCE_LLM_MODEL"):
+        return None, None
+    return from_env()
+
+
+def _assist_run(args, conn, what: str) -> int:
+    from cadence.assist import library
+    from cadence.assist.llm import from_env
+    llm, err = from_env()
+    if err:
+        print(f"assist: {err}", file=sys.stderr)
+        return 2
+    show = lambda subject, msg: print(f"  {subject}  {msg}", flush=True)  # noqa: E731
+    if what == "aliases":
+        res = library.suggest_aliases(conn, llm, args.limit, progress=show)
+    else:
+        artist_id = None
+        if args.artist:
+            row = _artist_by_name(conn, args.artist)
+            if row is None:
+                print(f"assist: no artist '{args.artist}'", file=sys.stderr)
+                return 1
+            artist_id = row["id"]
+        res = library.suggest_variants(conn, llm, artist_id, args.limit, progress=show)
+    print(f"assist {what}: " + ", ".join(f"{v} {k}" for k, v in res.items())
+          + ". Nothing changes until you accept: `cadence assist list`, then `cadence assist accept ID`")
+    return 1 if res["errors"] and not res["suggested"] else 0
+
+
+def cmd_assist_aliases(args, conn) -> int:
+    return _assist_run(args, conn, "aliases")
+
+
+def cmd_assist_variants(args, conn) -> int:
+    return _assist_run(args, conn, "variants")
+
+
 def cmd_assist_list(args, conn) -> int:
-    from cadence.assist import links
-    rows = links.pending(conn)
+    from cadence.assist import library
+    rows = library.pending(conn)
     for r in rows:
         conf = f"{r['confidence']:.0%}" if r["confidence"] is not None else "?"
-        target = f"recording {r['recording_id']} '{r['rec_title']}'" if r["recording_id"] else "none of the candidates"
-        print(f"{r['id']:>5}  {r['path']}\n       -> {target} ({conf}, {r['model']}): {r['reason']}")
+        print(f"{r['id']:>5}  [{r['kind']}] {r['subject']}\n       -> {r['proposal']} ({conf}, {r['model']}): "
+              f"{r['reason']}")
     print(f"assist: {len(rows)} pending suggestion(s)")
     return 0
 
 
 def cmd_assist_decide(args, conn) -> int:
-    from cadence.assist import links
+    from cadence.assist import library
     try:
         if args.decision == "accept":
-            print(f"assist: linked {links.accept(conn, args.id)}")
+            print(f"assist: {library.accept(conn, args.id)}")
+        elif args.decision == "unhide":
+            print(f"assist: {library.unhide(conn, args.id)}")
         else:
-            links.dismiss(conn, args.id)
+            library.dismiss(conn, args.id)
             print(f"assist: suggestion {args.id} dismissed")
-    except links.NotApplicable as exc:
+    except library.NotApplicable as exc:
         print(f"assist: {exc}", file=sys.stderr)
         return 1
+    return 0
+
+
+def cmd_digest(args, conn) -> int:
+    from datetime import datetime, timedelta, timezone
+    from cadence.assist import digest
+    llm, err = _llm_optional()
+    if err:
+        print(f"digest: {err}", file=sys.stderr)
+        return 2
+    notifier = None
+    if args.send:
+        notifier, err = _notifier(buttons=False)
+        if err or notifier is None:
+            print(f"digest: {err or 'set CADENCE_NTFY_URL and CADENCE_NTFY_TOPIC to send it'}", file=sys.stderr)
+            return 2
+    since = datetime.now(timezone.utc) - timedelta(hours=args.hours) if args.hours else None
+    title, message = digest.build(conn, llm, since)
+    print(f"{title}\n{message}")
+    if notifier:
+        try:
+            notifier.send(title, message, [], ["fish"])
+        except Exception as exc:
+            print(f"digest: not sent: {exc}", file=sys.stderr)
+            return 1
+        digest.mark_sent(conn)
+        print("digest: sent")
     return 0
 
 
@@ -473,7 +542,7 @@ def cmd_gate_status(args, conn) -> int:
 
 # ---- requests (voice / Home Assistant / CLI) ----
 
-def _notifier():
+def _notifier(buttons: bool = True):
     """(Ntfy or None, error). CADENCE_NTFY_URL + CADENCE_NTFY_TOPIC turn notifications on; buttons then need
     CADENCE_PUBLIC_URL (how the phone reaches `cadence serve`). CADENCE_NTFY_TOKEN is optional."""
     from cadence.inbox.ntfy import Ntfy
@@ -482,7 +551,7 @@ def _notifier():
         return None, None
     if not (url and topic):
         return None, "set both CADENCE_NTFY_URL and CADENCE_NTFY_TOPIC (or neither)"
-    if not os.environ.get("CADENCE_PUBLIC_URL"):
+    if buttons and not os.environ.get("CADENCE_PUBLIC_URL"):
         return None, "CADENCE_PUBLIC_URL is needed for the Approve / Reject buttons (the address of `cadence serve`)"
     return Ntfy(url, topic, os.environ.get("CADENCE_NTFY_TOKEN") or None), None
 
@@ -513,11 +582,12 @@ def _request_runner(quality: str):
 def cmd_request(args, conn) -> int:
     from cadence.inbox import flow
     notifier, err = (None, None) if args.no_notify else _notifier()
-    if err:
-        print(f"request: {err}", file=sys.stderr)
+    llm, err2 = _llm_optional()
+    if err or err2:
+        print(f"request: {err or err2}", file=sys.stderr)
         return 2
     res = flow.submit(conn, args.text, source="cli", notifier=notifier, public_url=os.environ.get("CADENCE_PUBLIC_URL"),
-                      quality=args.quality, include_variants=args.include_variants)
+                      quality=args.quality, include_variants=args.include_variants, llm=llm)
     if res["status"] == "not_understood":
         print(f"request: not understood: {res['reason']}", file=sys.stderr)
         return 1
@@ -566,13 +636,14 @@ def cmd_serve(args, conn) -> int:
         return 2
     notifier, err = _notifier()
     run_fetch, err2 = _request_runner(args.quality)
-    if err or err2:
-        print(f"serve: {err or err2}", file=sys.stderr)
+    llm, err3 = _llm_optional()
+    if err or err2 or err3:
+        print(f"serve: {err or err2 or err3}", file=sys.stderr)
         return 2
     path = _db_path()
     inbox = Inbox(lambda: db.connect(path), key, run_fetch=run_fetch, notifier=notifier,
                   public_url=os.environ.get("CADENCE_PUBLIC_URL"), quality=args.quality,
-                  include_variants=args.include_variants, log=lambda m: print(m, file=sys.stderr, flush=True))
+                  include_variants=args.include_variants, log=lambda m: print(m, file=sys.stderr, flush=True), llm=llm)
     httpd = serve(inbox, args.bind, args.port)
     print(f"serve: listening on http://{args.bind}:{httpd.server_address[1]}"
           + ("" if notifier else " (no ntfy configured: approve with `cadence requests --approve ID`)"), flush=True)
@@ -682,11 +753,24 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--artist", metavar="NAME")
     s.add_argument("--limit", type=_at_least_one, metavar="N")
     s.set_defaults(fn=cmd_assist_links)
-    asg.add_parser("list", help="pending suggestions").set_defaults(fn=cmd_assist_list)
-    for verb, text in (("accept", "apply a suggestion: link the file (ledger only)"), ("dismiss", "drop a suggestion")):
+    s = asg.add_parser("aliases", help="tag-name artists not matched to Tidal that are probably another artist")
+    s.add_argument("--limit", type=_at_least_one, metavar="N")
+    s.set_defaults(fn=cmd_assist_aliases)
+    s = asg.add_parser("variants", help="unowned releases that are variant editions (sped up, karaoke ...)")
+    s.add_argument("--artist", metavar="NAME")
+    s.add_argument("--limit", type=_at_least_one, metavar="N", help="model calls (25 titles each)")
+    s.set_defaults(fn=cmd_assist_variants)
+    asg.add_parser("list", help="pending suggestions of every kind").set_defaults(fn=cmd_assist_list)
+    for verb, text, arg in (("accept", "apply a suggestion (ledger only)", "id"), ("dismiss", "drop a suggestion", "id"),
+                            ("unhide", "show a release the assistant hid as missing again", "release_id")):
         s = asg.add_parser(verb, help=text)
-        s.add_argument("id", type=int)
+        s.add_argument("id", type=int, metavar=arg.upper())
         s.set_defaults(fn=cmd_assist_decide, decision=verb)
+
+    s = sub.add_parser("digest", help="what happened since the last digest; --send posts it to ntfy")
+    s.add_argument("--send", action="store_true", help="send it (and remember when, for the next one)")
+    s.add_argument("--hours", type=_at_least_one, metavar="N", help="cover the last N hours instead")
+    s.set_defaults(fn=cmd_digest)
 
     al = sub.add_parser("alias", help="treat a tag name as another name for an artist").add_subparsers(
         dest="sub", required=True)

@@ -31,8 +31,8 @@ class Inbox:
     """The server's state: how to open the ledger, the API key, the notifier, and the worker for approved requests."""
 
     def __init__(self, connect: Callable[[], sqlite3.Connection], api_key: str, *, run_fetch, notifier=None,
-                 public_url: str | None = None, quality: str, include_variants: bool = False, log=print):
-        self.connect, self._key, self.run_fetch, self.notifier = connect, api_key, run_fetch, notifier
+                 public_url: str | None = None, quality: str, include_variants: bool = False, log=print, llm=None):
+        self.connect, self._key, self.run_fetch, self.notifier, self.llm = connect, api_key, run_fetch, notifier, llm
         self.public_url, self.quality, self.include_variants, self.log = public_url, quality, include_variants, log
         self.jobs: queue.Queue[int | None] = queue.Queue()
         self.worker = threading.Thread(target=self._work, name="cadence-requests", daemon=True)
@@ -119,7 +119,7 @@ def make_handler(inbox: Inbox):
                 try:
                     res = flow.submit(conn, text.strip(), source=source[:40], notifier=inbox.notifier,
                                       public_url=inbox.public_url, quality=inbox.quality,
-                                      include_variants=inbox.include_variants)
+                                      include_variants=inbox.include_variants, llm=inbox.llm)
                 finally:
                     conn.close()
                 return self._send(201 if res["status"] == "pending" else 200, res)

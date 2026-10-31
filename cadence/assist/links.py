@@ -109,7 +109,8 @@ def suggest(conn: sqlite3.Connection, llm, artist_id: int | None = None, limit: 
 
 def pending(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute("SELECT s.*, f.path, r.title AS rec_title FROM assist_suggestion s JOIN file f ON f.id = s.file_id "
-                        "LEFT JOIN recording r ON r.id = s.recording_id WHERE s.state = 'pending' ORDER BY f.path"
+                        "LEFT JOIN recording r ON r.id = s.recording_id WHERE s.state = 'pending' AND s.kind = 'link' "
+                        "ORDER BY f.path"
                         ).fetchall()
 
 
