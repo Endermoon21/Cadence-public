@@ -5,12 +5,18 @@
   POST /requests/<id>/approve   {"token": "..."} (the ntfy button) -> approved, queued for the worker
   POST /requests/<id>/reject    {"token": "..."}
   GET  /healthz
+  GET  /card                    the FiiO card checkboxes (open /card?key=CADENCE_API_KEY once per browser: a cookie)
+  POST /card/pick               cookie or Bearer, {"scope": "artist"|"album", "key": "...", "mode": ...} -> the state
+  GET  /api/card/manifest       Bearer -> the files of every chosen album that fits the budget (for a card agent)
 
 Approve / reject need no API key: the single-use token in the body is the authority, and it only ever decides its own
 pending request. Approved requests run one at a time on a single worker thread, each with its own ledger connection.
-Bind it to the LAN / Tailscale address (the default is 127.0.0.1); there are no other routes."""
+The card page's cookie is derived from the API key (not the key itself), HttpOnly and SameSite=Strict, so another site
+cannot tick boxes through the owner's browser. Bind it to the LAN / Tailscale address (the default is 127.0.0.1);
+there are no other routes."""
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import queue
@@ -18,13 +24,18 @@ import re
 import sqlite3
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.cookies import SimpleCookie
 from typing import Callable
+from urllib.parse import parse_qs, urlsplit
 
+from cadence.card import page, picks
 from cadence.inbox import flow, store
 
 MAX_BODY = 4096
 _DECIDE = re.compile(r"^/requests/(\d+)/(approve|reject)$")
 _STATUS = re.compile(r"^/api/requests/(\d+)$")
+COOKIE = "cadence_ui"
+_KEY_IN_URL = re.compile(r"key=[^&\s\"]*")
 
 
 class Inbox:
@@ -41,6 +52,18 @@ class Inbox:
     def authorized(self, header: str | None) -> bool:
         given = (header or "").removeprefix("Bearer ").strip()
         return bool(given) and hmac.compare_digest(given.encode(), self._key.encode())
+
+    def ui_token(self) -> str:
+        return hmac.new(self._key.encode(), b"cadence card page", hashlib.sha256).hexdigest()
+
+    def ui_authorized(self, cookie_header: str | None, auth_header: str | None) -> bool:
+        if self.authorized(auth_header):
+            return True
+        try:
+            morsel = SimpleCookie(cookie_header or "").get(COOKIE)
+        except Exception:
+            return False
+        return morsel is not None and hmac.compare_digest(morsel.value.encode(), self.ui_token().encode())
 
     def _work(self) -> None:
         while (rid := self.jobs.get()) is not None:
@@ -64,7 +87,7 @@ def make_handler(inbox: Inbox):
         server_version = "cadence"
 
         def log_message(self, fmt, *args):  # method, path and status only: no bodies, so no tokens
-            inbox.log(f"{self.address_string()} {fmt % args}")
+            inbox.log(f"{self.address_string()} {_KEY_IN_URL.sub('key=***', fmt % args)}")
 
         def _send(self, code: int, payload: dict) -> None:
             body = json.dumps(payload).encode()
@@ -73,6 +96,35 @@ def make_handler(inbox: Inbox):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+
+        def _html(self, code: int, html: str, headers: dict | None = None) -> None:
+            body = html.encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            for k, v in (headers or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _ui_ok(self) -> bool:
+            return inbox.ui_authorized(self.headers.get("Cookie"), self.headers.get("Authorization"))
+
+        def _card(self, url) -> None:
+            key = (parse_qs(url.query).get("key") or [""])[0]
+            if key:  # trade the key for the cookie, then drop it from the address bar and history
+                if not inbox.authorized(key):
+                    return self._html(401, _LOCKED)
+                return self._html(303, "", {"Location": "/card", "Set-Cookie": f"{COOKIE}={inbox.ui_token()}; Path=/; "
+                                            "HttpOnly; SameSite=Strict; Max-Age=31536000"})
+            if not self._ui_ok():
+                return self._html(401, _LOCKED)
+            conn = inbox.connect()
+            try:
+                return self._html(200, page.render(conn))
+            finally:
+                conn.close()
 
         def _body(self) -> dict | None:
             try:
@@ -88,8 +140,19 @@ def make_handler(inbox: Inbox):
             return data if isinstance(data, dict) else None
 
         def do_GET(self):
+            url = urlsplit(self.path)
             if self.path == "/healthz":
                 return self._send(200, {"ok": True})
+            if url.path == "/card":
+                return self._card(url)
+            if self.path == "/api/card/manifest":
+                if not inbox.authorized(self.headers.get("Authorization")):
+                    return self._send(401, {"error": "unauthorized"})
+                conn = inbox.connect()
+                try:
+                    return self._send(200, picks.manifest(conn))
+                finally:
+                    conn.close()
             if m := _STATUS.match(self.path):
                 if not inbox.authorized(self.headers.get("Authorization")):
                     return self._send(401, {"error": "unauthorized"})
@@ -108,6 +171,19 @@ def make_handler(inbox: Inbox):
             body = self._body()
             if body is None:
                 return self._send(400, {"error": "a JSON object of at most 4 KB is expected"})
+            if self.path == "/card/pick":
+                if not self._ui_ok():
+                    return self._send(401, {"error": "open /card?key=... once in this browser"})
+                mode = body.get("mode")
+                conn = inbox.connect()
+                try:
+                    picks.pick(conn, str(body.get("scope") or ""), str(body.get("key") or ""),
+                               None if mode in (None, "none") else str(mode))
+                    return self._send(200, page.state(conn))
+                except picks.PickError as exc:
+                    return self._send(400, {"error": str(exc)})
+                finally:
+                    conn.close()
             if self.path == "/api/requests":
                 if not inbox.authorized(self.headers.get("Authorization")):
                     return self._send(401, {"error": "unauthorized"})
@@ -142,6 +218,11 @@ def make_handler(inbox: Inbox):
             self._send(404, {"error": "not found"})
 
     return Handler
+
+
+_LOCKED = ("<!doctype html><meta name=viewport content='width=device-width'><title>FiiO card</title>"
+           "<body style='background:#0F2B33;color:#DDF3EC;font:16px system-ui;padding:16px'>"
+           "<p>Open <code>/card?key=</code> followed by CADENCE_API_KEY once in this browser.</p>")
 
 
 def serve(inbox: Inbox, bind: str, port: int) -> ThreadingHTTPServer:

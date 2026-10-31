@@ -657,6 +657,50 @@ def cmd_serve(args, conn) -> int:
     return 0
 
 
+def _card_target(args) -> tuple[str, str]:
+    return ("album", f"{args.artist}/{args.album}") if args.album else ("artist", args.artist)
+
+
+def cmd_card(args, conn) -> int:
+    from cadence.card import picks
+    try:
+        if args.sub in ("pick", "drop", "clear"):
+            scope, key = _card_target(args)
+            print("card: " + picks.pick(conn, scope, key, {"pick": "include", "drop": "exclude"}.get(args.sub)))
+        elif args.sub == "budget":
+            picks.set_budget(conn, None if args.size.lower() == "none" else picks.parse_size(args.size))
+            print(f"card: budget {picks.human(picks.budget(conn))}")
+            return 0
+        elif args.sub == "default":
+            picks.set_default(conn, args.mode)
+            print(f"card: albums without a rule are {'on' if args.mode == 'include' else 'off'} the card")
+            return 0
+    except picks.PickError as exc:
+        print(f"card: {exc}", file=sys.stderr)
+        return 1
+    p = picks.plan(conn)
+    if args.sub == "list":
+        want = (args.artist or "").casefold()
+        for a in p["albums"]:
+            if want and want not in a.artist.casefold():
+                continue
+            mark = "x" if a.chosen else " "
+            flag = "  won't fit" if a.chosen and a.fits is False else ""
+            print(f"[{mark}] {a.key}  ({a.files} files, {picks.human(a.bytes)}, by {a.why}){flag}")
+    elif args.sub == "plan" and args.files:
+        for f in picks.manifest(conn)["files"]:
+            print(f["path"])
+        return 0
+    elif args.sub == "plan":
+        for a in p["chosen"]:
+            print(f"{'fits     ' if a.fits else 'won\'t fit'}  {a.key}  ({picks.human(a.bytes)}, by {a.why})")
+    print(f"card: {len(p['fits'])} album(s), {picks.human(p['bytes'])} of {picks.human(p['budget'])}"
+          + (f"; {len(p['wont_fit'])} chosen album(s) won't fit: " + ", ".join(a.key for a in p["wont_fit"][:10])
+             + (" ..." if len(p["wont_fit"]) > 10 else "") if p["wont_fit"] else "")
+          + f"; albums without a rule are {'on' if p['default'] == 'include' else 'off'} the card")
+    return 0
+
+
 def _positive_float(v: str) -> float:
     f = float(v)
     if f <= 0:
@@ -783,6 +827,28 @@ def build_parser() -> argparse.ArgumentParser:
     s = al.add_parser("remove", help="forget an alias")
     s.add_argument("alias")
     s.set_defaults(fn=cmd_alias_remove)
+
+    card = sub.add_parser("card", help="choose what goes on the FiiO card (ledger only; nothing is copied or deleted)"
+                          ).add_subparsers(dest="sub", required=True)
+    s = card.add_parser("list", help="every album folder, ticked or not, with sizes")
+    s.add_argument("--artist", help="only artists whose folder name contains this")
+    s.set_defaults(fn=cmd_card)
+    for verb, text in (("pick", "put an artist (all albums) or one album on the card"),
+                       ("drop", "keep an artist or one album off the card"),
+                       ("clear", "forget the rule, so it follows its artist / the default again")):
+        s = card.add_parser(verb, help=text)
+        s.add_argument("artist", help="artist folder name, as in the library")
+        s.add_argument("album", nargs="?", help="album folder name under it")
+        s.set_defaults(fn=cmd_card)
+    s = card.add_parser("budget", help="how much of the card to fill, e.g. 110G (or none)")
+    s.add_argument("size")
+    s.set_defaults(fn=cmd_card)
+    s = card.add_parser("default", help="whether albums without any rule go on the card")
+    s.add_argument("mode", choices=("include", "exclude"))
+    s.set_defaults(fn=cmd_card)
+    s = card.add_parser("plan", help="what fits the budget, in fill order; --files lists the files to copy")
+    s.add_argument("--files", action="store_true")
+    s.set_defaults(fn=cmd_card)
 
     sub.add_parser("quality", help="lossless / lossy file counts").set_defaults(fn=cmd_quality)
 

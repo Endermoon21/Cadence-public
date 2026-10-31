@@ -16,7 +16,8 @@ Cadence is a **private music ledger and fetcher for one person** (the owner, "th
 | Fetch executor (`--execute`), lossless gate, held AAC, edition fallback | Built, deployed to Unraid at `6968b87` |
 | **OrpheusDL + Soulseek fallbacks, Mullvad VPN gate** | **Built and committed (`ab49bb5`), 767 tests pass, NOT deployed, never run against a real slskd/OrpheusDL** |
 | Koi-pond web UI | Designed only (canvas + handoff doc); no web code exists |
-| FiiO card sync, scheduler, notifications, post-placement hooks | Not built |
+| FiiO card: what goes on it (artist/album checkboxes, budget, manifest) | Built (`cadence card`, `/card` page of `serve`, migration 012); nothing copies to a card yet |
+| FiiO card copy agent, scheduler, post-placement hooks | Not built |
 | M2 exit test (a fetched release visible in Music Assistant, Jellyfin and Navidrome) | Not met |
 | Full fetch run on Unraid | Stopped early: 7 placed, 89 held as AAC, 1 failed. Not restarted. |
 
@@ -171,6 +172,10 @@ Plain SQLite in WAL mode. Migrations are numbered `.sql` files applied in order 
 | 005_num_volumes | `release.num_volumes` (Tidal `numberOfVolumes`) |
 | 006_link_review | `link_review` (reason `ambiguous` / `no_longer_matches`; candidates as JSON; `ON DELETE CASCADE` from `file`) |
 | **007_fallback_sources** | widens `file.source` CHECK to `('legacy','tidal','ytm','soulseek','orpheus')`. SQLite cannot alter a CHECK, so it rebuilds `file` (same columns/order/defaults, three indexes recreated) and backs up/restores `link_review`, which `DROP TABLE file` would otherwise cascade-delete. |
+| 008_request | `request` (voice / CLI requests, token hashes, approved track ids) |
+| 009_dynamic_range | `file.dr`, `file.dr_measured_at` |
+| 010_assist_suggestion / 011_assist_kinds | `assist_suggestion` (kinds link, alias, variant) |
+| 012_card_pick | `card_pick` (FiiO card include/exclude per artist or album folder) |
 
 Key rules:
 - **Cluster** = `COALESCE(recording.canon_id, recording.id)`. Ownership and planning are per cluster.
@@ -286,6 +291,9 @@ A 401 on one track's playback logs `fetch.blocked` and continues unless the body
 ## 8.7 Requests (`inbox/`, migration 008, `docs/HOME_ASSISTANT.md`)
 `inbox/parse.py` turns text into a scope deterministically (artist must be a Tidal-matched ledger artist or alias; "new/latest" = newest dated release in the ledger; a named release must exist; otherwise an error with the reason, never a guess). `flow.submit` plans it from the ledger only (no Tidal call, nothing written), stores a `request` row (state pending, the planned Tidal track ids, SHA-256 of two single-use tokens, 24 h expiry) and sends an ntfy notification whose Approve/Reject buttons POST the token in the body to `serve`. `store.decide` accepts a token once, for its own pending unexpired request. An approved request is fetched on `serve`'s single worker thread (or by `requests --approve` at the CLI), re-planned and **limited to the approved track ids**; a result notification follows. States: pending, approved, rejected, expired, running, done, failed. Events: `request.created`, `request.not_understood`, `request.done`, `request.failed`.
 
+## 8.8 FiiO card picks (`card/`, migration 012)
+What should be on the card, chosen by checkbox. The unit is the library's folder layout: an artist is a file path's first folder, an album its parent folder, so unlinked files count too. `card_pick` holds include/exclude rules per artist and per album (profile `fiio`); an album rule beats its artist's, and anything without a rule follows setting `card.default` (exclude unless set). Ticking an artist clears the album rules under it; an album rule that only repeats its artist's is not stored. `card.budget` (bytes; `card budget 110G`, binary units) is filled in order: albums ticked on their own, then albums ticked through their artist, then default-included ones, alphabetical within each; an album that does not fit is listed "won't fit" and smaller ones after it still get a turn. `manifest()` lists the files of every album that fits (`GET /api/card/manifest`, Bearer) for the future Mac agent. Nothing here copies to or deletes from a card. The `/card` page of `serve` is self-contained (no external assets): open `/card?key=$CADENCE_API_KEY` once per browser; it trades the key for an HttpOnly, SameSite=Strict cookie derived from the key and redirects, and the key is redacted from the request log. Events: `card.pick`, `card.budget`, `card.default`.
+
 ## 9. Quality and the Tidal account
 
 - Default quality `HI_RES_LOSSLESS`; lossy results are held for LOSSLESS/HI_RES_LOSSLESS.
@@ -316,6 +324,7 @@ A 401 on one track's playback logs `fetch.blocked` and continues unless the body
 | `dr [--artist NAME] [--limit N] [--remeasure] [--report]` | measure dynamic range of lossless library files (read-only, migration 009) and list the most compressed albums and owned editions side by side | no |
 | `assist links\|aliases\|variants\|list\|accept ID\|dismiss ID\|unhide RELEASE_ID` | local-model suggestions (link review, artist aliases, variant releases), suggest-only (`docs/LOCAL_MODEL.md`, migration 010) | the local model only |
 | `digest [--send] [--hours N]` | what happened since the last digest; `--send` posts it to ntfy | ntfy, the local model |
+| `card list [--artist S]` / `card pick\|drop\|clear ARTIST [ALBUM]` / `card budget SIZE\|none` / `card default include\|exclude` / `card plan [--files]` | choose what goes on the FiiO card and see what fits the budget (ledger only, migration 012) | no |
 | `audit-tags` | album-artist tags a primary-artist rule would change (read-only) | no |
 | `gate-status` | is the Tidal gate paused | no |
 | `request TEXT [--no-notify]` | plan a request ("get the new Will Paquin album") as a dry run, store it pending, send ntfy Approve/Reject | ntfy only |
@@ -396,7 +405,7 @@ Settled direction: a quiet koi pond at night, heavy teal/green highlights, laid-
 | 1 | Ledger, legacy import, catalogue sync, matching | Built (Will Paquin report was the exit test) |
 | 1b | Gap sweep (YouTube Music vs ledger) | Spike only (`spikes/s4_*.py`) |
 | 2 | Fetch pipeline: plan, gate, verify, tag, place, dry run | Built; **hooks (Music Assistant sync, Jellyfin path scan, Navidrome rescan, ntfy, HA webhook) not built**; exit test not met |
-| 2b | FiiO card profile + Mac `cadence-card` agent (launchd `StartOnMount`, volume-UUID, manifest, never deletes) | Not built |
+| 2b | FiiO card profile + Mac `cadence-card` agent (launchd `StartOnMount`, volume-UUID, manifest, never deletes) | Profile built (checkbox picks, budget, manifest endpoint); agent not built |
 | 3 | Web UI skeleton + PWA | Designed |
 | 4 | Auto-grab, upgrades, follows, digest notifications | Not built |
 | 5 | Fallback worker (YT Music), FiiO and Library screens | Partly superseded by the Soulseek/OrpheusDL fallbacks |
