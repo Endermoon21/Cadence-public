@@ -60,6 +60,15 @@ def submit(conn: sqlite3.Connection, text: str, *, source: str = "cli", notifier
         if notifier:
             _notify(notifier, "Cadence didn't catch that", f"'{text}': {exc}", tags=["question"])
         return {"status": "not_understood", "reason": str(exc)}
+    return propose(conn, intent, text, source=source, notifier=notifier, public_url=public_url, quality=quality,
+                   include_variants=include_variants)
+
+
+def propose(conn: sqlite3.Connection, intent: Intent, text: str, *, source: str, notifier=None,
+            public_url: str | None = None, quality: str, include_variants: bool = False, title: str | None = None
+            ) -> dict:
+    """Plan an already understood request and, when something is missing, store it pending and send Approve / Reject
+    (the part of `submit` after parsing; the release watcher starts here). `title` overrides the notification title."""
     plan = _plan(conn, intent, quality, include_variants)
     if not plan.items:
         msg = f"{intent.label()}: nothing missing ({plan.owned} owned, {len(plan.skipped)} skipped)."
@@ -77,7 +86,8 @@ def submit(conn: sqlite3.Connection, text: str, *, source: str = "cli", notifier
         base = (public_url or "").rstrip("/")
         actions = [post_action("Approve", f"{base}/requests/{rid}/approve", approve),
                    post_action("Reject", f"{base}/requests/{rid}/reject", reject)]
-        notified = _notify(notifier, f"Fetch {intent.release or intent.artist}?", summary, actions, tags=["fish"])
+        notified = _notify(notifier, title or f"Fetch {intent.release or intent.artist}?", summary, actions,
+                           tags=["fish"])
     return {"status": "pending", "id": rid, "summary": summary, "items": len(plan.items), "notified": notified}
 
 

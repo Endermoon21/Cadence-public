@@ -24,7 +24,7 @@ import requests
 from cadence.catalog.sync import _is_dead_connection, _named, _safe_message, _statuses
 from cadence.fetch.fallback import Acquired, FallbackMiss, VpnDown
 from cadence.fetch.plan import FetchItem, Plan
-from cadence.fetch import spectral
+from cadence.fetch import spectral, wait
 from cadence.fetch.stream import StreamInfo, StreamRefused, ext_for_quality, resolve_stream
 from cadence.gate.bucket import Gate, GatePaused
 from cadence.identity.normalize import norm_title
@@ -430,6 +430,8 @@ def _place(conn, library: Path, staging: Path, item: FetchItem, rel: str, staged
                   {"tidal_track_id": tidal_id, "recording_id": item.recording_id, "path": rel,
                    "quality_requested": quality, "quality_received": received, "audio_quality": audio_quality,
                    **extra, "source": source})
+        if not quality_facts.is_lossy(facts["codec"]):
+            wait.clear(conn, item.recording_id)
         conn.commit()
     except sqlite3.Error as exc:  # the file is in the library: say so, not "failed"
         conn.rollback()
@@ -638,6 +640,7 @@ def _fetch_one(conn, session, gate: Gate, http, item: FetchItem, staging: Path, 
                               "tidal_track_id": item.tidal_track_id, "recording_id": item.recording_id, "path": rel,
                               "quality_requested": quality, "audio_quality": stream.audio_quality,
                               "alternates_tried": tried, "fallbacks_tried": ftried})
+                wait.record(conn, item)  # the next plain fetch leaves it out until lossless.retry_days have passed
                 conn.commit()
                 return "no_lossless", f"Tidal {stream.audio_quality} only, {', '.join(ftried)} missed; nothing saved"
     if stream.ext != Path(rel).suffix:

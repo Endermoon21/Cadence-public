@@ -15,6 +15,7 @@ from cadence.catalog.groups import regroup_all, regroup_artist
 from cadence.catalog.link import link_files
 from cadence.catalog.sync import clear_cache, pending_work, sync_all
 from cadence.fetch.fallback import NAMES as FALLBACK_NAMES, fallbacks_from_env
+from cadence.fetch import wait
 from cadence.fetch.plan import plan_missing
 from cadence.fetch.run import DEFAULT_QUALITY, LOSSLESS, _report_plan, fetch_items, held_items
 from cadence.fetch.stream import QUALITIES, ext_for_quality
@@ -197,12 +198,22 @@ def cmd_fetch(args, conn) -> int:
     if err:
         print(f"fetch: {err}", file=sys.stderr)
         return 1
-    plan = plan_missing(conn, artist_id, release_id, args.include_variants, ext_for_quality(args.quality), args.scope)
+    plan = plan_missing(conn, artist_id, release_id, args.include_variants, ext_for_quality(args.quality), args.scope,
+                        upgrade_lossy=getattr(args, "upgrade", False))
     planned = plan.items
+    if getattr(args, "upgrade", False):
+        print(f"upgrade: {len(planned)} track(s) owned only as lossy files; a lossless copy goes beside each one found "
+              "(the lossy file is never removed: `cadence dupes` lists it afterwards)")
     if args.retry_held:
         planned = held_items(plan.items, staging)
         print(f"fetch: --retry-held: {len(planned)} of {len(plan.items)} planned item(s) have a lossy copy held in "
               f"staging; only those are tried, and Tidal is asked again for each")
+    elif not getattr(args, "ignore_wait", False) and args.quality in LOSSLESS:
+        planned, waits = wait.split_due(conn, planned)
+        if waits:
+            nxt = min(d for _, d in waits)
+            print(f"{getattr(args, 'cmd', 'fetch')}: {len(waits)} track(s) had no lossless copy anywhere within the last "
+                  f"{wait.retry_days(conn)} days and wait (next try {nxt}; --ignore-wait tries them now)")
     items = planned[:args.limit] if args.limit else planned
     if len(items) < len(planned):
         print(f"fetch: --limit {args.limit}: {len(planned) - len(items)} planned item(s) not attempted")
@@ -657,6 +668,105 @@ def cmd_serve(args, conn) -> int:
     return 0
 
 
+def cmd_follow(args, conn) -> int:
+    from cadence.inbox import watch
+    if args.cmd == "follows":
+        rows = watch.followed(conn)
+        for r in rows:
+            print(f"{r['name']}" + ("" if r["tidal_match"] in ("auto", "manual") else "  (not matched to Tidal: "
+                                     "not watched until `cadence artist set-tidal`)"))
+        print(f"follows: {len(rows)} artist(s)")
+        return 0
+    code = 0
+    for name in args.names:
+        row = _artist_by_name(conn, name)
+        if row is None:
+            print(f"{args.cmd}: no artist '{name}'", file=sys.stderr)
+            code = 1
+            continue
+        watch.follow(conn, row["id"], args.cmd == "follow")
+        print(f"{args.cmd}: {row['name']}")
+    return code
+
+
+def cmd_watch(args, conn) -> int:
+    from cadence.inbox import watch
+    rows = watch.followed(conn)
+    if not rows:
+        print("watch: no followed artists (cadence follow NAME)")
+        return 0
+    notifier, err = (None, None) if args.no_notify else _notifier()
+    if err:
+        print(f"watch: {err}", file=sys.stderr)
+        return 2
+    code = 0
+    if not args.no_sync:
+        catalog, code = _tidal_catalog(conn, args, "watch")
+        if catalog is None:
+            return code
+        res = sync_all(conn, catalog, [r["name"] for r in rows], args.max_calls, force=True,
+                       progress=lambda e: print(_line(e), flush=True))
+        if res["stopped"]:
+            print(f"watch: catalogue sync stopped ({res['stopped']}); offering what the ledger already has")
+            code = EXIT_PAUSED if res["stopped"] == "paused" else 1
+    res = watch.check(conn, quality=args.quality, notifier=notifier, public_url=os.environ.get("CADENCE_PUBLIC_URL"),
+                      include_variants=args.include_variants, recent_days=args.recent_days)
+    if res["first_run"]:
+        print("watch: first run: starting point set; releases that appear from now on are offered")
+        return code
+    for e in res["offered"]:
+        print(f"request {e['id']} (pending): {e['summary']}")
+    for e in res["owned"]:
+        print(f"watch: {e['title']} by {e['artist']}: {e['summary']}")
+    print(f"watch: {len(res['offered'])} new release(s) offered since {res['since']}"
+          + (" (approve with the notification, or cadence requests --approve ID)" if res["offered"] else ""))
+    return code
+
+
+def cmd_dupes(args, conn) -> int:
+    from cadence.card.picks import human
+    from cadence.ledger import dupes
+    artist_id = None
+    if args.artist:
+        row = _artist_by_name(conn, args.artist)
+        if row is None:
+            print(f"dupes: no artist '{args.artist}'", file=sys.stderr)
+            return 1
+        artist_id = row["id"]
+    groups = dupes.find(conn, artist_id, args.all)
+    label = {"lossy_twin": "lossy copy beside a lossless one", "same_album": "twice in one album folder",
+             "editions": "on several releases"}
+    for g in groups:
+        if args.paths:
+            for f in g.extra:
+                print(f["path"])
+            continue
+        print(f"{g.artist} / {g.title}: {label[g.kind]}")
+        print(f"  keep       {g.keep['path']}  ({dupes.describe(g.keep)})")
+        for f in g.extra:
+            print(f"  could go   {f['path']}  ({dupes.describe(f)}, {human(f['size'] or 0)})")
+    if not args.paths:
+        print(f"dupes: {len(groups)} recording(s) held more than once, {human(sum(g.reclaim for g in groups))} could "
+              "be freed; nothing was changed (only linked files are compared; --all adds the same song on several "
+              "releases)")
+    return 0
+
+
+def cmd_waiting(args, conn) -> int:
+    if args.days is not None:
+        db.set_setting(conn, wait.DAYS_KEY, str(args.days))
+        conn.commit()
+    days = wait.retry_days(conn)
+    due = wait.waiting(conn)
+    rows = conn.execute("SELECT * FROM lossless_wait ORDER BY last_at").fetchall()
+    for r in rows:
+        when = f"next try {due[r['tidal_track_id']]}" if r["tidal_track_id"] in due else "due now"
+        print(f"{r['kind']:<8} {r['path']}  ({r['tries']} tr{'y' if r['tries'] == 1 else 'ies'}, last {r['last_at']}, "
+              f"{when})")
+    print(f"waiting: {len(rows)} track(s) with no lossless copy found yet, {len(due)} inside the {days}-day wait")
+    return 0
+
+
 def _card_target(args) -> tuple[str, str]:
     return ("album", f"{args.artist}/{args.album}") if args.album else ("artist", args.artist)
 
@@ -764,7 +874,24 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--retry-held", action="store_true",
                    help="only the tracks whose lossy copy is held in staging: ask Tidal again, then other editions, "
                         "then the fallbacks; a lossy answer keeps the held copy as it is")
-    s.set_defaults(fn=cmd_fetch)
+    s.add_argument("--ignore-wait", action="store_true",
+                   help="also try tracks that had no lossless copy less than lossless.retry_days (14) ago")
+    s.set_defaults(fn=cmd_fetch, upgrade=False)
+
+    s = sub.add_parser("upgrade", help="look for lossless copies of lossy library files (dry run unless --execute); "
+                                       "the FLAC goes beside the lossy file, which is never removed")
+    s.add_argument("--artist", metavar="NAME")
+    s.add_argument("--quality", choices=("LOSSLESS", "HI_RES_LOSSLESS"), default="LOSSLESS")
+    s.add_argument("--staging", metavar="DIR", help="default: $CADENCE_STAGING")
+    s.add_argument("--library", metavar="DIR", help="default: $CADENCE_LIBRARY")
+    s.add_argument("--execute", action="store_true", help="really download and place files (network, writes)")
+    s.add_argument("--limit", type=_at_least_one, metavar="N")
+    s.add_argument("--fallback", choices=FALLBACK_NAMES, action="append", metavar="{" + ",".join(FALLBACK_NAMES) + "}",
+                   help="as for fetch (default: $CADENCE_FALLBACKS)")
+    s.add_argument("--ignore-wait", action="store_true",
+                   help="also try files whose last try found no lossless copy less than lossless.retry_days ago")
+    s.set_defaults(fn=cmd_fetch, upgrade=True, release=None, scope="all", include_variants=True, hold_lossy=False,
+                   retry_held=False)
 
     s = sub.add_parser("cache-clear", help="forget cached Tidal responses")
     s.add_argument("--artist", metavar="NAME")
@@ -827,6 +954,35 @@ def build_parser() -> argparse.ArgumentParser:
     s = al.add_parser("remove", help="forget an alias")
     s.add_argument("alias")
     s.set_defaults(fn=cmd_alias_remove)
+
+    for verb, text in (("follow", "watch artists for new releases (cadence watch)"),
+                       ("unfollow", "stop watching artists")):
+        s = sub.add_parser(verb, help=text)
+        s.add_argument("names", nargs="+", metavar="NAME")
+        s.set_defaults(fn=cmd_follow)
+    sub.add_parser("follows", help="list followed artists").set_defaults(fn=cmd_follow)
+    s = sub.add_parser("watch", help="sync followed artists' catalogues and offer each new release as a request to "
+                                     "approve (network: Tidal metadata; nothing is downloaded)")
+    s.add_argument("--no-sync", action="store_true", help="only look at what the ledger already has")
+    s.add_argument("--no-notify", action="store_true")
+    s.add_argument("--recent-days", type=_at_least_one, default=60,
+                   help="only releases dated within this many days count as new (default 60)")
+    s.add_argument("--quality", choices=QUALITIES, default=DEFAULT_QUALITY)
+    s.add_argument("--include-variants", action="store_true")
+    s.add_argument("--max-calls", type=int, default=400)
+    s.add_argument("--interval", type=_positive_float, default=2.0)
+    s.add_argument("--burst", type=_at_least_one, default=3)
+    s.set_defaults(fn=cmd_watch)
+
+    s = sub.add_parser("dupes", help="recordings held more than once and which copy to keep (read-only)")
+    s.add_argument("--artist", metavar="NAME")
+    s.add_argument("--all", action="store_true", help="also the same song on several releases (single and album)")
+    s.add_argument("--paths", action="store_true", help="print only the paths that could go, one per line")
+    s.set_defaults(fn=cmd_dupes)
+
+    s = sub.add_parser("waiting", help="tracks with no lossless copy found yet, and when they are tried again")
+    s.add_argument("--days", type=int, metavar="N", help="set the wait between tries (default 14)")
+    s.set_defaults(fn=cmd_waiting)
 
     card = sub.add_parser("card", help="choose what goes on the FiiO card (ledger only; nothing is copied or deleted)"
                           ).add_subparsers(dest="sub", required=True)

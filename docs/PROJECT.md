@@ -17,6 +17,7 @@ Cadence is a **private music ledger and fetcher for one person** (the owner, "th
 | **OrpheusDL + Soulseek fallbacks, Mullvad VPN gate** | **Built and committed (`ab49bb5`), 767 tests pass, NOT deployed, never run against a real slskd/OrpheusDL** |
 | Koi-pond web UI | Designed only (canvas + handoff doc); no web code exists |
 | FiiO card: what goes on it (artist/album checkboxes, budget, manifest) | Built (`cadence card`, `/card` page of `serve`, migration 012); nothing copies to a card yet |
+| Release watcher (`follow`, `watch`), lossless waits and `upgrade`, `dupes` | Built (migration 013); not scheduled anywhere yet |
 | FiiO card copy agent, scheduler, post-placement hooks | Not built |
 | M2 exit test (a fetched release visible in Music Assistant, Jellyfin and Navidrome) | Not met |
 | Full fetch run on Unraid | Stopped early: 7 placed, 89 held as AAC, 1 failed. Not restarted. |
@@ -176,6 +177,7 @@ Plain SQLite in WAL mode. Migrations are numbered `.sql` files applied in order 
 | 009_dynamic_range | `file.dr`, `file.dr_measured_at` |
 | 010_assist_suggestion / 011_assist_kinds | `assist_suggestion` (kinds link, alias, variant) |
 | 012_card_pick | `card_pick` (FiiO card include/exclude per artist or album folder) |
+| 013_lossless_wait | `lossless_wait` (tracks with no lossless copy anywhere: tries, last try, kind missing / upgrade) |
 
 Key rules:
 - **Cluster** = `COALESCE(recording.canon_id, recording.id)`. Ownership and planning are per cluster.
@@ -294,6 +296,12 @@ A 401 on one track's playback logs `fetch.blocked` and continues unless the body
 ## 8.8 FiiO card picks (`card/`, migration 012)
 What should be on the card, chosen by checkbox. The unit is the library's folder layout: an artist is a file path's first folder, an album its parent folder, so unlinked files count too. `card_pick` holds include/exclude rules per artist and per album (profile `fiio`); an album rule beats its artist's, and anything without a rule follows setting `card.default` (exclude unless set). Ticking an artist clears the album rules under it; an album rule that only repeats its artist's is not stored. `card.budget` (bytes; `card budget 110G`, binary units) is filled in order: albums ticked on their own, then albums ticked through their artist, then default-included ones, alphabetical within each; an album that does not fit is listed "won't fit" and smaller ones after it still get a turn. `manifest()` lists the files of every album that fits (`GET /api/card/manifest`, Bearer) for the future Mac agent. Nothing here copies to or deletes from a card. The `/card` page of `serve` is self-contained (no external assets): open `/card?key=$CADENCE_API_KEY` once per browser; it trades the key for an HttpOnly, SameSite=Strict cookie derived from the key and redirects, and the key is redacted from the request log. Events: `card.pick`, `card.budget`, `card.default`.
 
+## 8.9 New releases, lossless waits, upgrades, duplicates (migration 013)
+- **Release watch** (`inbox/watch.py`): `follow NAME` sets `artist.followed`. `watch` re-syncs the followed artists' Tidal catalogues (metadata only, cache bypassed, `--max-calls`), then offers each own, visible, non-variant release of a followed artist whose ledger row appeared after the last watch (setting `watch.last_at`) and that is dated within `--recent-days` (60) as one pending request, through the same `flow.propose` as voice requests: dry-run plan, ntfy Approve / Reject, nothing fetched until approved. A release that ever had a request is never offered again. The first watch only sets the starting point. `--no-sync` uses the ledger as it is. Events `watch.start`, `watch.checked`, `watch.follow`.
+- **Lossless waits** (`fetch/wait.py`): every `no_lossless` result upserts `lossless_wait` (planned Tidal id, recording, tries, last try; kind `upgrade` when a file of the cluster is already owned). A plain `fetch` / `upgrade` at a lossless quality leaves out tracks tried within `lossless.retry_days` (default 14; `waiting --days N`) and says when the next try is; `--ignore-wait` tries them anyway; `--retry-held` and approved requests are not filtered. Placing a lossless file of the cluster deletes its rows. `waiting` lists them.
+- **Upgrade** (`upgrade`, `plan_missing(upgrade_lossy=True)`): plans the clusters whose only linked files are known lossy (`file.lossy = 1`), variants included, as ordinary fetch items. The target is the normal `.flac` path, so the FLAC lands beside the lossy file; the lossy file is never removed or overwritten (a taken target is a conflict as always). Dry run unless `--execute`; fallbacks as for fetch.
+- **Duplicates** (`ledger/dupes.py`, `dupes`): linked files of one cluster. `lossy_twin` (a lossless copy beside a lossy one), `same_album` (twice in one album folder), `editions` (several releases, only with `--all`). Keeper: lossless, then bit depth, sample rate, source, size. Read-only; `--paths` prints what could go, for the owner to review and remove by hand.
+
 ## 9. Quality and the Tidal account
 
 - Default quality `HI_RES_LOSSLESS`; lossy results are held for LOSSLESS/HI_RES_LOSSLESS.
@@ -318,13 +326,18 @@ What should be on the card, chosen by checkbox. The unit is the library's folder
 | `report [--artist NAME] [--json]` | owned / missing | no |
 | `artist set-tidal NAME TIDAL_ID` | pin an artist to a Tidal id | no |
 | `alias add ALIAS TARGET [--note]` / `alias list` / `alias remove ALIAS` | map a tag name to an artist | no |
-| `fetch [--artist NAME \| --release ID] [--scope partial\|all] [--quality Q] [--staging DIR] [--library DIR] [--execute] [--limit N] [--include-variants] [--fallback orpheus\|soulseek]... [--retry-held] [--hold-lossy]` | plan (dry run) or execute; `--retry-held` keeps only tracks with a held AAC in staging and asks Tidal again for each | only with `--execute` |
+| `fetch [--artist NAME \| --release ID] [--scope partial\|all] [--quality Q] [--staging DIR] [--library DIR] [--execute] [--limit N] [--include-variants] [--fallback orpheus\|soulseek]... [--retry-held] [--hold-lossy] [--ignore-wait]` | plan (dry run) or execute; tracks that had no lossless copy within 14 days wait (`--ignore-wait`); `--retry-held` keeps only tracks with a held AAC in staging and asks Tidal again for each | only with `--execute` |
 | `cache-clear [--artist NAME]` | forget cached Tidal responses | no |
 | `quality` | lossless/lossy file counts | no |
 | `dr [--artist NAME] [--limit N] [--remeasure] [--report]` | measure dynamic range of lossless library files (read-only, migration 009) and list the most compressed albums and owned editions side by side | no |
 | `assist links\|aliases\|variants\|list\|accept ID\|dismiss ID\|unhide RELEASE_ID` | local-model suggestions (link review, artist aliases, variant releases), suggest-only (`docs/LOCAL_MODEL.md`, migration 010) | the local model only |
 | `digest [--send] [--hours N]` | what happened since the last digest; `--send` posts it to ntfy | ntfy, the local model |
 | `card list [--artist S]` / `card pick\|drop\|clear ARTIST [ALBUM]` / `card budget SIZE\|none` / `card default include\|exclude` / `card plan [--files]` | choose what goes on the FiiO card and see what fits the budget (ledger only, migration 012) | no |
+| `follow NAME...` / `unfollow NAME...` / `follows` | artists the release watch checks | no |
+| `watch [--no-sync] [--recent-days N] [--no-notify]` | sync followed artists, offer each new release as a request to approve | Tidal metadata, ntfy |
+| `upgrade [--artist NAME] [--execute] [--limit N] [--fallback ...] [--ignore-wait]` | look for lossless copies of lossy library files; FLAC goes beside the lossy file | only with `--execute` |
+| `waiting [--days N]` | tracks with no lossless copy yet and their next try; set the wait | no |
+| `dupes [--artist NAME] [--all] [--paths]` | recordings held more than once and which copy to keep (read-only) | no |
 | `audit-tags` | album-artist tags a primary-artist rule would change (read-only) | no |
 | `gate-status` | is the Tidal gate paused | no |
 | `request TEXT [--no-notify]` | plan a request ("get the new Will Paquin album") as a dry run, store it pending, send ntfy Approve/Reject | ntfy only |
@@ -377,6 +390,9 @@ Limits: Mullvad has no port forwarding, so slskd cannot accept incoming peer con
 4. Set the `CADENCE_*` variables from section 10; do a dry run; then `--fallback orpheus --fallback soulseek` with an explicit go-ahead.
 
 ---
+
+### 11.5 Suggested schedules (not set up anywhere)
+Unraid User Scripts, inside the cadence container, with `cadence serve` running for the ntfy buttons: `cadence watch` daily (offers new releases; downloads nothing), `cadence digest --send` daily. `fetch --execute` and `upgrade --execute` stay manual: the owner's go-ahead is per run. The 14-day lossless wait means a scheduled fetch would not hammer Tidal or the fallbacks for the same tracks.
 
 ## 12. Tests
 
