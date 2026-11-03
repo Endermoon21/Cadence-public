@@ -108,15 +108,18 @@ def dest_rel(path: str, act: str) -> str:
     return f"{stem}.{act}" if act in ("flac", "mp3") else path.replace("\\", "/")
 
 
+COVER_BYTES = 48 * 1024  # the embedded 600 px cover each card file carries (measured: 35-45 KiB)
+
+
 def estimate(size: int | None, codec, lossy, rate, bits, duration_s, p: Profile) -> int:
-    """Bytes on the card: FLAC scales with bits x rate; MP3 V0 averages about 245 kbit/s."""
+    """Bytes on the card: FLAC scales with bits x rate; MP3 V0 averages about 245 kbit/s; plus the embedded cover."""
     size = size or 0
     act = action(codec, lossy, rate, bits, p)
     if act == "mp3":
-        return int((duration_s or 0) * 245_000 / 8) or size // 4
+        return (int((duration_s or 0) * 245_000 / 8) or size // 4) + COVER_BYTES
     if act == "flac" and rate and bits:
-        return int(size * min(1.0, (p.bits * target_rate(rate, p.max_rate)) / (bits * rate)))
-    return size
+        return int(size * min(1.0, (p.bits * target_rate(rate, p.max_rate)) / (bits * rate))) + COVER_BYTES
+    return size + COVER_BYTES
 
 
 # ---- art ----

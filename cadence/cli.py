@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import sqlite3
 import sys
 from pathlib import Path
@@ -38,7 +39,15 @@ def _db_path() -> str:
 
 
 def _open() -> sqlite3.Connection:
+    """The ledger, migrated to the current schema. An existing ledger is backed up beside itself first
+    (`<db>.bak-v<old>-<UTC time>`), so a new version's first command never migrates without a copy to go back to."""
     conn = db.connect(_db_path())
+    current, todo = db.pending(conn)
+    if todo and current > 0:
+        from datetime import datetime, timezone
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        saved = db.backup(conn, f"{_db_path()}.bak-v{current}-{stamp}")
+        print(f"ledger: schema v{current} -> v{todo[-1]}; backed up first to {saved}", file=sys.stderr)
     db.migrate(conn)
     return conn
 
@@ -675,6 +684,11 @@ def cmd_serve(args, conn) -> int:
     httpd = serve(inbox, args.bind, args.port)
     print(f"serve: listening on http://{args.bind}:{httpd.server_address[1]}"
           + ("" if notifier else " (no ntfy configured: approve with `cadence requests --approve ID`)"), flush=True)
+    inbox.resume()
+
+    def stop(signum, frame):  # docker stop sends SIGTERM: shut down like Ctrl-C, so the finally below runs
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, stop)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

@@ -37,7 +37,8 @@ Researched 2026-11-03 for the owner's player: an Echo Mini with a 128 GB microSD
   USLT) become a `.lrc`. Unsynced text is not written (the player shows timed lines).
 - **Names:** the library layout as is (`Artist/Album/NN - Title.ext`, `D2-01 - ...` for multi-disc), which is
   already exFAT-safe.
-- **Budget:** the plan counts the card copy's estimated size, not the library's, and stops at 8,192 tracks. The
+- **Budget:** the plan counts the card copy's estimated size (including each file's ~40 KiB embedded cover), not the
+  library's, and stops at 8,192 tracks. The
   default budget is 115 GiB (the card's ~119 GiB minus headroom); `card budget` changes it.
 
 ## Using it
@@ -52,7 +53,7 @@ CADENCE_CARD_DIR=/mnt/user/appdata/cadence/card cadence card build --execute  # 
 Then copy the card directory to the card, never deleting (on the Mac, with the card at `/Volumes/NO NAME`):
 
 ```sh
-rsync -rt --modify-window=2 --exclude .cadence-card.json --exclude '._*' "<card dir>/" "/Volumes/NO NAME/"
+rsync -rt --modify-window=2 --exclude .cadence-card.json --exclude '._*' --exclude '.*.part*' "<card dir>/" "/Volumes/NO NAME/"
 ```
 
 and run "update media library" on the player. The build never overwrites a file it did not make, and removes

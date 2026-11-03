@@ -38,9 +38,10 @@ def test_target_rate(rate, out):
 
 
 def test_estimates():
-    assert fiio.estimate(300, "flac", 0, 96000, 24, 10, P) == 100   # 16x48 / 24x96 = 1/3
-    assert fiio.estimate(300, "flac", 0, 44100, 16, 10, P) == 300
-    assert fiio.estimate(300, "flac", 0, 44100, 16, 8, fiio.Profile(format="mp3")) == 245_000
+    c = fiio.COVER_BYTES
+    assert fiio.estimate(300, "flac", 0, 96000, 24, 10, P) == 100 + c   # 16x48 / 24x96 = 1/3
+    assert fiio.estimate(300, "flac", 0, 44100, 16, 10, P) == 300 + c
+    assert fiio.estimate(300, "flac", 0, 44100, 16, 8, fiio.Profile(format="mp3")) == 245_000 + c
 
 
 @needs_ffmpeg
@@ -177,7 +178,7 @@ def test_track_limit_and_card_estimate_in_the_plan(tmp_path):
     db.set_setting(conn, "card.max_tracks", "2")
     p = picks.plan(conn)
     assert [a.key for a in p["fits"]] == ["A/Album 0", "A/Album 1"] and p["tracks"] == 2
-    assert p["fits"][0].bytes == 100 and p["fits"][0].source_bytes == 300
+    assert p["fits"][0].bytes == 100 + fiio.COVER_BYTES and p["fits"][0].source_bytes == 300
     assert picks.budget(conn) == picks.DEFAULT_BUDGET
     picks.set_budget(conn, None)
     assert picks.budget(conn) is None

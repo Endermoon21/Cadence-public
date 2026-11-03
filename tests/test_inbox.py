@@ -217,6 +217,22 @@ def test_server_rejects_bad_bodies_and_unknown_routes(server):
     assert requests.get(f"{base}/healthz").json() == {"ok": True}
 
 
+def test_a_restarted_server_runs_what_was_approved_or_running_before(tmp_path, conn):
+    ids = []
+    for state in ("approved", "running", "done", "pending"):
+        res = submit(conn)
+        store.set_state(conn, res["id"], state)
+        ids.append(res["id"])
+    run_fetch, seen = recorder()
+    inbox = Inbox(lambda: db.connect(tmp_path / "c.db"), KEY, run_fetch=run_fetch, quality="LOSSLESS",
+                  log=lambda m: None)
+    assert inbox.resume() == ids[:2]
+    inbox.jobs.join()
+    inbox.stop()
+    assert len(seen) == 2
+    assert [store.get(conn, i)["state"] for i in ids] == ["done", "done", "done", "pending"]
+
+
 # ---- CLI ----
 
 @pytest.fixture

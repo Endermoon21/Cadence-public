@@ -100,5 +100,14 @@ def set_state(conn: sqlite3.Connection, rid: int, state: str, result: dict | Non
     conn.commit()
 
 
+def unfinished(conn: sqlite3.Connection) -> list[int]:
+    """Approved requests that never ran, and ones a stopped server left running, set back to approved: the ids, oldest
+    first. Running one again is safe: what was placed counts as existing."""
+    ids = [r[0] for r in conn.execute("SELECT id FROM request WHERE state IN ('approved', 'running') ORDER BY id")]
+    conn.execute("UPDATE request SET state = 'approved' WHERE state = 'running'")
+    conn.commit()
+    return ids
+
+
 def recent(conn: sqlite3.Connection, limit: int = 20) -> list[sqlite3.Row]:
     return conn.execute("SELECT * FROM request ORDER BY id DESC LIMIT ?", (limit,)).fetchall()

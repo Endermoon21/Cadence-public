@@ -57,6 +57,18 @@ class Inbox:
         self.worker = threading.Thread(target=self._work, name="cadence-requests", daemon=True)
         self.worker.start()
 
+    def resume(self) -> list[int]:
+        """Queue the approved requests a previous server did not finish (a restart loses the in-memory queue)."""
+        conn = self.connect()
+        try:
+            ids = store.unfinished(conn)
+        finally:
+            conn.close()
+        for rid in ids:
+            self.log(f"request {rid}: approved before a restart; queued again")
+            self.jobs.put(rid)
+        return ids
+
     def authorized(self, header: str | None) -> bool:
         given = (header or "").removeprefix("Bearer ").strip()
         return bool(given) and hmac.compare_digest(given.encode(), self._key.encode())

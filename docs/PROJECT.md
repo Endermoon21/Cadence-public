@@ -58,11 +58,11 @@ git switch fetch-ledger-planner
 ```bash
 cd ~/music-manager
 python3.13 -m venv .venv && .venv/bin/pip install -e '.[dev]'   # deps: tidalapi==0.8.11, mutagen; dev: pytest
-.venv/bin/python -m pytest -q                                   # 767 tests, ~33 s, zero live network
+.venv/bin/python -m pytest -q                                   # 924 tests, ~75 s, zero live network
 .venv/bin/python -m cadence --help
 ```
 
-`pyproject.toml` requires Python >= 3.12 and exposes the console script `cadence = cadence.cli:main`. Pytest config: `testpaths = ["tests"]`, `pythonpath = ["."]`. External tools needed at runtime: **ffmpeg** (verify + DASH remux), and for fallbacks a separate OrpheusDL checkout and a slskd + gluetun stack.
+`pyproject.toml` requires Python >= 3.11 (the suite passes on 3.11 and 3.13) and exposes the console script `cadence = cadence.cli:main`. Pytest config: `testpaths = ["tests"]`, `pythonpath = ["."]`. External tools needed at runtime: **ffmpeg** (verify + DASH remux), and for fallbacks a separate OrpheusDL checkout and a slskd + gluetun stack.
 
 ### 1.4 Reaching Unraid (production)
 
@@ -385,6 +385,11 @@ A bad or missing variable gives exit 2 naming the variable (never its value).
 3. Deploy with a tar from the Mac.
 4. `cadence init` (migrations), then `cadence link --rematch` once if identity rules changed.
 
+Since 2026-11-03 any command that finds pending migrations first copies the ledger beside itself
+(`<db>.bak-v<old>-<UTC time>`, SQLite online backup, never overwriting), and `deploy/cadence/run-cadence-serve.sh`
+runs the checks (default) or migrates and starts the long-running `cadence-serve` container (`--apply`). The full
+go-live list is `docs/PRODUCTION.md`.
+
 ### 11.2 Running a fetch
 Dry run first (`--library`/`--staging`, no `--execute`) and check the collision/conflict counts. Execute **only with the owner's go-ahead**, detached, with output to a log under `data/` (the last run used `data/fetch-full2-2026-10-27.txt` and its container was SIGKILLed, exit 137, before finishing). Stopping is safe: placed files are committed and held copies stay in staging; check staging and the `fetch.*` events before restarting. Before any restart confirm the policy: lossless only, held AAC kept, edition fallback on, and (after deploy) which fallbacks are enabled.
 
@@ -401,11 +406,11 @@ Limits: Mullvad has no port forwarding, so slskd cannot accept incoming peer con
 ---
 
 ### 11.5 Suggested schedules (not set up anywhere)
-Unraid User Scripts, inside the cadence container, with `cadence serve` running for the ntfy buttons: `cadence watch` daily (offers new releases; downloads nothing), `cadence digest --send` daily. `fetch --execute` and `upgrade --execute` stay manual: the owner's go-ahead is per run. The 14-day lossless wait means a scheduled fetch would not hammer Tidal or the fallbacks for the same tracks.
+Unraid User Scripts, inside the cadence container (`docker exec cadence-serve python3 -m cadence watch`), with `cadence serve` running for the ntfy buttons: `cadence watch` daily (offers new releases; downloads nothing), `cadence digest --send` daily. `fetch --execute` and `upgrade --execute` stay manual: the owner's go-ahead is per run. The 14-day lossless wait means a scheduled fetch would not hammer Tidal or the fallbacks for the same tracks.
 
 ## 12. Tests
 
-767 tests, ~33 s, **no live Tidal, slskd or subprocess calls** (everything external is injectable). Fakes: `tests/fakes.py` (gate, sources, fake clock), `tests/fetch_fakes.py` (fake Tidal session/HTTP, in-memory slskd, fake OrpheusDL runner), `tests/ledger_gen.py` (seeded random ledgers). `tests/test_plan_invariants.py` checks planner invariants over them (every cluster in exactly one bucket, collisions listed, no silent skips). Key files: `test_fetch_run.py`, `test_fetch_fallback.py`, `test_soulseek.py`, `test_orpheus.py`, `test_migration_007.py`, `test_grouping.py`, `test_link_review.py`, `test_matcher.py`, `test_gate.py`, `test_tidal_source.py`, `test_will_paquin_e2e.py`. Real-library checks run read-only against `m1/data/library_scan.jsonl`. Several tests assert the exact migration list (`[1..7]`); adding migration 008 means updating `test_db.py`, `test_groups.py`, `test_link_review.py`.
+924 tests, ~75 s, **no live Tidal, slskd or subprocess calls** (everything external is injectable). Fakes: `tests/fakes.py` (gate, sources, fake clock), `tests/fetch_fakes.py` (fake Tidal session/HTTP, in-memory slskd, fake OrpheusDL runner), `tests/ledger_gen.py` (seeded random ledgers). `tests/test_plan_invariants.py` checks planner invariants over them (every cluster in exactly one bucket, collisions listed, no silent skips). Key files: `test_fetch_run.py`, `test_fetch_fallback.py`, `test_soulseek.py`, `test_orpheus.py`, `test_migration_007.py`, `test_grouping.py`, `test_link_review.py`, `test_matcher.py`, `test_gate.py`, `test_tidal_source.py`, `test_will_paquin_e2e.py`. Real-library checks run read-only against `m1/data/library_scan.jsonl`. Several tests assert the exact migration list (`[1..7]`); adding migration 008 means updating `test_db.py`, `test_groups.py`, `test_link_review.py`.
 
 Process used: tests first, then a reviewer pass after each non-trivial change. The fallback work had three review rounds (wrong-track bypasses, VPN ordering, key leakage, clock skew); each finding has a regression test.
 

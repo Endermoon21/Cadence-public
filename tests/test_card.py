@@ -7,12 +7,13 @@ import pytest
 import requests
 
 from cadence import cli
-from cadence.card import page, picks
+from cadence.card import fiio, page, picks
 from cadence.inbox.server import Inbox, serve
 from cadence.ledger import db
 
 KEY = "k" * 32
 G = 1024 ** 3
+COVER = fiio.COVER_BYTES
 
 
 def library(conn):
@@ -72,7 +73,7 @@ def test_unknown_folders_are_refused(conn):
 
 
 def test_the_budget_fills_ticked_albums_first_and_skips_what_does_not_fit(conn):
-    picks.set_budget(conn, picks.parse_size("4G"))
+    picks.set_budget(conn, picks.parse_size("4G") + 2 * COVER)  # room for the two files' card covers
     picks.pick(conn, "artist", "Will Paquin", "include")       # 4 GiB through the artist
     picks.pick(conn, "album", "Her's/Invitation to Her's", "include")  # 3 GiB ticked on its own: goes first
     p = picks.plan(conn)
@@ -82,7 +83,7 @@ def test_the_budget_fills_ticked_albums_first_and_skips_what_does_not_fit(conn):
     assert [a.key for a in picks.plan(conn)["fits"]] == ["Her's/Invitation to Her's", "Clairo"]
     m = picks.manifest(conn)
     assert [f["path"] for f in m["files"]] == ["Clairo/Pretty Girl.flac", "Her's/Invitation to Her's/01 - D.flac"]
-    assert m["bytes"] == 4 * G and len(m["wont_fit"]) == 2
+    assert m["bytes"] == 4 * G + 2 * COVER and len(m["wont_fit"]) == 2
 
 
 @pytest.mark.parametrize("text, n", [("110G", 110 * G), ("1.5 GiB", int(1.5 * G)), ("500M", 500 * 1024 ** 2),
