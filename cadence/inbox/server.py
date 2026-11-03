@@ -109,6 +109,45 @@ class Inbox:
 def make_handler(inbox: Inbox):
     class Handler(BaseHTTPRequestHandler):
         server_version = "cadence"
+        timeout = 30  # a client that stops sending mid-request does not hold a thread forever
+        _replied = False
+
+        def end_headers(self):
+            self._replied = True
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            super().end_headers()
+
+        def _guarded(self, fn) -> None:
+            """Run one route; an unexpected error is logged and answered with a 500, never a dropped connection."""
+            self._replied = False
+            try:
+                fn()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            except Exception as exc:
+                inbox.log(f"{self.command} {_KEY_IN_URL.sub('key=***', urlsplit(self.path).path)}: "
+                          f"{type(exc).__name__}: {exc}")
+                if not self._replied:
+                    try:
+                        self._send(500, {"error": "internal error (see the server log)"})
+                    except OSError:
+                        pass
+
+        def do_GET(self):
+            self._guarded(self._get)
+
+        def do_POST(self):
+            self._guarded(self._post)
+
+        def _same_site(self) -> bool:
+            """For the cookie-authenticated routes: a JSON body (a plain form cannot send one) and, when the browser
+            names an Origin, this server's own."""
+            if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
+                return False
+            origin = self.headers.get("Origin")
+            return origin is None or urlsplit(origin).netloc == (self.headers.get("Host") or "")
 
         def log_message(self, fmt, *args):  # method, path and status only: no bodies, so no tokens
             inbox.log(f"{self.address_string()} {_KEY_IN_URL.sub('key=***', fmt % args)}")
@@ -163,7 +202,7 @@ def make_handler(inbox: Inbox):
                 return None
             return data if isinstance(data, dict) else None
 
-        def do_GET(self):
+        def _get(self):
             url = urlsplit(self.path)
             if self.path == "/healthz":
                 return self._send(200, {"ok": True})
@@ -202,11 +241,13 @@ def make_handler(inbox: Inbox):
                                         "result": json.loads(row["result"]) if row["result"] else None})
             self._send(404, {"error": "not found"})
 
-        def do_POST(self):
+        def _post(self):
             body = self._body()
             if body is None:
                 return self._send(400, {"error": "a JSON object of at most 4 KB is expected"})
             if (m := _SEARCH_RUN.match(self.path)) or (g := _GRAB.match(self.path)):
+                if not self._same_site():
+                    return self._send(403, {"error": "cross-site request refused"})
                 if not self._ui_ok():
                     return self._send(401, {"error": "open /card?key=... once in this browser"})
                 if inbox.manual is None:
@@ -223,6 +264,8 @@ def make_handler(inbox: Inbox):
                 finally:
                     conn.close()
             if self.path == "/card/pick":
+                if not self._same_site():
+                    return self._send(403, {"error": "cross-site request refused"})
                 if not self._ui_ok():
                     return self._send(401, {"error": "open /card?key=... once in this browser"})
                 mode = body.get("mode")

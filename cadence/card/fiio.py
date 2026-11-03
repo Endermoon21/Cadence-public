@@ -42,6 +42,8 @@ import mutagen.mp4
 from cadence.ledger.db import get_setting, set_setting
 
 STATE = ".cadence-card.json"
+SAVE_EVERY = 25                   # state is written after this many new files, and always at the end
+FREE_MARGIN = 512 * 1024 ** 2     # the build stops before the card directory's disk has less than this free
 MAX_TRACKS = 8192
 LOSSLESS_CODECS = {"flac", "alac", "wav", "pcm", "aiff", "ape", "wavpack"}
 _COVER_NAMES = ("cover", "folder", "front", "album", "albumart")
@@ -264,7 +266,25 @@ def write_tags(path: Path, tags: dict[str, str], cover: bytes | None, px: int) -
         if cover:
             id3.add(mutagen.id3.APIC(encoding=0, mime="image/jpeg", type=3, desc="", data=cover))
         id3.save(path, v2_version=3)
-    # other formats (m4a, ogg, wma, ...) are copied with their own tags
+    elif path.suffix.lower() in (".m4a", ".mp4", ".aac"):
+        try:
+            f = mutagen.mp4.MP4(path)
+        except Exception:
+            return  # an ADTS .aac has no MP4 tags to rewrite
+        if f.tags is None:
+            f.add_tags()
+        f.tags.clear()
+        atoms = {"title": "\xa9nam", "artist": "\xa9ART", "album": "\xa9alb", "albumartist": "aART",
+                 "date": "\xa9day", "genre": "\xa9gen"}
+        for k, v in tags.items():
+            if k in atoms:
+                f.tags[atoms[k]] = [v]
+            elif k in ("tracknumber", "discnumber"):
+                f.tags["trkn" if k == "tracknumber" else "disk"] = [(int(v), 0)]
+        if cover:
+            f.tags["covr"] = [mutagen.mp4.MP4Cover(cover, imageformat=mutagen.mp4.MP4Cover.FORMAT_JPEG)]
+        f.save()
+    # other formats (ogg, opus, wma, ...) are copied with their own tags
 
 
 # ---- the build ----
@@ -280,6 +300,15 @@ def _save_state(out: Path, state: dict) -> None:
     tmp = out / (STATE + ".tmp")
     tmp.write_text(json.dumps(state, indent=1, sort_keys=True))
     os.replace(tmp, out / STATE)
+
+
+def _inside(root: Path, rel: str) -> Path | None:
+    """root/rel when rel is a plain relative path that stays inside root, else None (a '..' or absolute path in the
+    ledger never reaches outside the library or the card directory)."""
+    parts = Path(rel).parts
+    if not rel or Path(rel).is_absolute() or ".." in parts or (parts and ":" in parts[0]):
+        return None
+    return root / rel
 
 
 def _transcode(src: Path, dst: Path, act: str, rate: int | None, p: Profile, ffmpeg: str, run) -> None:
@@ -321,93 +350,125 @@ def build(conn, library, out_dir, *, execute: bool = False, prune: bool = False,
         "SELECT path, codec, lossy, sample_rate, bit_depth, duration_s, size FROM file")}
     state = _load_state(out) if out.is_dir() else {}
     res = dict(made=0, transcoded=0, up_to_date=0, foreign=0, failed=0, stale=0, pruned=0, lyrics=0, bytes=0,
-               would_make=0)
+               would_make=0, no_space=0)
     covers: dict[str, bytes | None] = {}  # album folder -> card cover
     wanted: set[str] = set()
-    for f in files:
-        r = rows[f["path"]]
-        act = action(r["codec"], r["lossy"], r["sample_rate"], r["bit_depth"], p)
-        rel = dest_rel(f["path"], act)
-        wanted.add(rel)
-        src, dst = library / f["path"], out / rel
-        try:
-            st = src.stat()
-        except OSError:
-            res["failed"] += 1
-            if progress:
-                progress("missing", f["path"])
-            continue
-        stamp = {"src": f["path"], "src_size": st.st_size, "src_mtime": int(st.st_mtime), "profile": p.key}
-        known = state.get(rel)
-        if known and {k: known.get(k) for k in stamp} == stamp and dst.is_file():
-            res["up_to_date"] += 1
-            res["bytes"] += known.get("size") or 0
-            continue
-        if dst.exists() and not known:
-            res["foreign"] += 1
-            if progress:
-                progress("foreign", rel)
-            continue
-        if not execute:
-            res["would_make"] += 1
-            res["bytes"] += estimate(r["size"], r["codec"], r["lossy"], r["sample_rate"], r["bit_depth"],
-                                     r["duration_s"], p)
+    unsaved = 0
+    try:
+        for f in files:
+            r = rows[f["path"]]
+            act = action(r["codec"], r["lossy"], r["sample_rate"], r["bit_depth"], p)
+            rel = dest_rel(f["path"], act)
+            src, dst = _inside(library, f["path"]), _inside(out, rel)
+            if src is None or dst is None:
+                res["failed"] += 1
+                if progress:
+                    progress("failed", f"{f['path']}: not a plain library-relative path")
+                continue
+            wanted.add(rel)
+            try:
+                st = src.stat()
+            except OSError:
+                res["failed"] += 1
+                if progress:
+                    progress("missing", f["path"])
+                continue
+            stamp = {"src": f["path"], "src_size": st.st_size, "src_mtime": int(st.st_mtime), "profile": p.key}
+            known = state.get(rel)
+            if known and {k: known.get(k) for k in stamp} == stamp and dst.is_file():
+                res["up_to_date"] += 1
+                res["bytes"] += known.get("size") or 0
+                continue
+            if dst.exists() and not known:
+                res["foreign"] += 1
+                if progress:
+                    progress("foreign", rel)
+                continue
+            need = estimate(r["size"], r["codec"], r["lossy"], r["sample_rate"], r["bit_depth"], r["duration_s"], p)
+            if not execute:
+                res["would_make"] += 1
+                res["bytes"] += need
+                if progress:
+                    progress(act, rel)
+                continue
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if shutil.disk_usage(dst.parent).free < need + FREE_MARGIN:
+                res["no_space"] = 1
+                if progress:
+                    progress("failed", f"{rel}: the card directory's disk is nearly full; stopped here")
+                break
+            tmp = dst.with_name(f".{dst.stem}.part{dst.suffix}")  # same suffix: the tag writer goes by it
+            try:
+                if act == "copy":
+                    shutil.copyfile(src, tmp)
+                else:
+                    _transcode(src, tmp, act, r["sample_rate"], p, ffmpeg, run)
+                    res["transcoded"] += 1
+                folder = os.path.dirname(rel)
+                if folder not in covers:
+                    data = None
+                    try:
+                        data = _embedded_art(mutagen.File(src)) or _folder_art(src.parent)
+                    except Exception:
+                        data = _folder_art(src.parent)
+                    try:
+                        covers[folder] = card_cover(data, p.cover_px, ffmpeg, run) if data else None
+                    except Exception:
+                        covers[folder] = None  # unreadable art: the track still goes on, without a cover
+                write_tags(tmp, clean_tags(src), covers[folder], p.cover_px)
+                _verify(tmp, r["duration_s"], ffmpeg, run)
+                os.replace(tmp, dst)
+            except Exception as exc:
+                res["failed"] += 1
+                if progress:
+                    progress("failed", f"{rel}: {exc}")
+                continue
+            finally:
+                tmp.unlink(missing_ok=True)  # also on Ctrl-C: no half-written file is left for rsync to copy
+            state[rel] = {**stamp, "size": dst.stat().st_size}
+            res["made"] += 1
+            res["bytes"] += state[rel]["size"]
+            folder = os.path.dirname(rel)
+            if covers.get(folder):
+                crel = folder + "/cover.jpg"
+                cov = out / crel
+                if not cov.exists() or crel in state:
+                    cov.write_bytes(covers[folder])
+                    state[crel] = {"src": "cover", "size": cov.stat().st_size}
+            if (lrc := lyrics_for(src)) is not None:
+                lrel = os.path.splitext(rel)[0] + ".lrc"
+                lp = out / lrel
+                if not lp.exists() or lrel in state:
+                    lp.write_text(lrc, encoding="utf-8")
+                    state[lrel] = {"src": f["path"], "size": lp.stat().st_size}
+                    res["lyrics"] += 1
+            unsaved += 1
+            if unsaved >= SAVE_EVERY:
+                _save_state(out, state)
+                unsaved = 0
             if progress:
                 progress(act, rel)
-            continue
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dst.with_name(f".{dst.stem}.part{dst.suffix}")  # same suffix: the tag writer goes by it
-        try:
-            if act == "copy":
-                shutil.copyfile(src, tmp)
-            else:
-                _transcode(src, tmp, act, r["sample_rate"], p, ffmpeg, run)
-                res["transcoded"] += 1
-            folder = os.path.dirname(rel)
-            if folder not in covers:
-                data = None
-                try:
-                    data = _embedded_art(mutagen.File(src)) or _folder_art(src.parent)
-                except Exception:
-                    data = _folder_art(src.parent)
-                covers[folder] = card_cover(data, p.cover_px, ffmpeg, run) if data else None
-            write_tags(tmp, clean_tags(src), covers[folder], p.cover_px)
-            _verify(tmp, r["duration_s"], ffmpeg, run)
-            os.replace(tmp, dst)
-        except Exception as exc:
-            tmp.unlink(missing_ok=True)
-            res["failed"] += 1
-            if progress:
-                progress("failed", f"{rel}: {exc}")
-            continue
-        state[rel] = {**stamp, "size": dst.stat().st_size}
-        res["made"] += 1
-        res["bytes"] += state[rel]["size"]
-        if covers.get(os.path.dirname(rel)):
-            cov = out / os.path.dirname(rel) / "cover.jpg"
-            if not cov.exists() or (os.path.dirname(rel) + "/cover.jpg") in state:
-                cov.write_bytes(covers[os.path.dirname(rel)])
-                state[os.path.dirname(rel) + "/cover.jpg"] = {"src": "cover", "size": cov.stat().st_size}
-        if (lrc := lyrics_for(src)) is not None:
-            lrel = os.path.splitext(rel)[0] + ".lrc"
-            lp = out / lrel
-            if not lp.exists() or lrel in state:
-                lp.write_text(lrc, encoding="utf-8")
-                state[lrel] = {"src": f["path"], "size": lp.stat().st_size}
-                res["lyrics"] += 1
-        _save_state(out, state)
-        if progress:
-            progress(act, rel)
+    finally:
+        if execute and unsaved:
+            _save_state(out, state)  # what was made survives an interruption
+    if res["no_space"]:
+        return res  # an unfinished pass says nothing about what is stale
     keep_dirs = {os.path.dirname(w) for w in wanted}
+    keep_stems = {os.path.splitext(w)[0] for w in wanted}
     for rel in sorted(state):
-        side = rel.endswith((".lrc", "/cover.jpg"))
-        gone = (os.path.dirname(rel) not in keep_dirs) if rel.endswith("/cover.jpg") else \
-            (os.path.splitext(rel)[0] not in {os.path.splitext(w)[0] for w in wanted}) if side else rel not in wanted
+        if rel.endswith("/cover.jpg"):
+            gone = os.path.dirname(rel) not in keep_dirs
+        elif rel.endswith(".lrc"):
+            gone = os.path.splitext(rel)[0] not in keep_stems
+        else:
+            gone = rel not in wanted
         if not gone:
             continue
         res["stale"] += 1
         if prune and execute:
-            (out / rel).unlink(missing_ok=True)
+            target = _inside(out, rel)
+            if target is not None:
+                target.unlink(missing_ok=True)
             del state[rel]
             res["pruned"] += 1
             if progress:

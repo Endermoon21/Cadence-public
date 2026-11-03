@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sqlite3
 import sys
 from pathlib import Path
@@ -28,6 +29,7 @@ from cadence.sources.musicbrainz import MusicBrainz
 from cadence.tags.albumartist import audit_albumartist, format_audit
 
 EXIT_PAUSED = 3
+EXIT_BUSY = 4  # another fetch, upgrade or grab holds the ledger's fetch lock
 DEFAULT_DB = Path(__file__).resolve().parents[1] / "data" / "cadence.db"  # project root, not the cwd
 
 
@@ -228,6 +230,17 @@ def cmd_fetch(args, conn) -> int:
                                "none (a track Tidal serves only lossy is held in staging)"))
         fetch_items(conn, None, None, items, staging, library, dry_run=True, quality=args.quality, plan=plan)
         return 0
+    from cadence.fetch import lock
+    try:
+        with lock.held(conn, wait=False):
+            return _fetch_execute(args, conn, plan, items, staging, library, fallbacks)
+    except lock.Busy as exc:
+        print(f"{getattr(args, 'cmd', 'fetch')}: {exc}; nothing done (try again when it has finished)",
+              file=sys.stderr)
+        return EXIT_BUSY
+
+
+def _fetch_execute(args, conn, plan, items, staging, library, fallbacks) -> int:
     gate = _gate(conn)
     until = gate.paused_until()
     if until:
@@ -579,14 +592,17 @@ def _request_runner(quality: str):
         return None, err
 
     def run_fetch(conn, items):
-        gate = _gate(conn)
-        if until := gate.paused_until():
-            raise RuntimeError(f"Tidal gate paused until {until.isoformat()}")
-        token = os.path.expanduser(os.environ.get("CADENCE_TIDAL_TOKEN", "~/.config/tidal_dl_ng/token.json"))
-        session = _login(gate, token)
-        fresh, _ = fallbacks_from_env(names)  # per run: a VPN marked down in one run is asked again in the next
-        return fetch_items(conn, session, gate, items, staging, library, dry_run=False, quality=quality,
-                           fallbacks=fresh)
+        from cadence.fetch import lock
+        with lock.held(conn, wait=True, on_wait=lambda: print("request: waiting for another fetch to finish",
+                                                             flush=True)):
+            gate = _gate(conn)
+            if until := gate.paused_until():
+                raise RuntimeError(f"Tidal gate paused until {until.isoformat()}")
+            token = os.path.expanduser(os.environ.get("CADENCE_TIDAL_TOKEN", "~/.config/tidal_dl_ng/token.json"))
+            session = _login(gate, token)
+            fresh, _ = fallbacks_from_env(names)  # per run: a VPN marked down in one run is asked again in the next
+            return fetch_items(conn, session, gate, items, staging, library, dry_run=False, quality=quality,
+                               fallbacks=fresh)
     return run_fetch, None
 
 
@@ -716,11 +732,13 @@ class ManualSources:
         library, staging = os.environ.get("CADENCE_LIBRARY"), os.environ.get("CADENCE_STAGING")
         if not library or not staging:
             raise manual.SearchError("set CADENCE_LIBRARY and CADENCE_STAGING")
+        from cadence.fetch import lock
         _, r = manual.get(conn, result_id)
         self.notes = []
-        return manual.grab(conn, result_id, quality=self.quality, staging=staging, library=library, gate=_gate(conn),
-                           session=self.session(conn, True) if r.source == "tidal" else None,
-                           soulseek=self.soulseek(True) if r.source == "soulseek" else None, out=out)
+        with lock.held(conn, wait=True, on_wait=lambda: out("grab: waiting for another fetch to finish")):
+            return manual.grab(conn, result_id, quality=self.quality, staging=staging, library=library,
+                               gate=_gate(conn), session=self.session(conn, True) if r.source == "tidal" else None,
+                               soulseek=self.soulseek(True) if r.source == "soulseek" else None, out=out)
 
 
 def _find_release(conn, args):
@@ -945,7 +963,8 @@ def cmd_card(args, conn) -> int:
         return 0
     elif args.sub == "plan":
         for a in p["chosen"]:
-            print(f"{'fits     ' if a.fits else 'won\'t fit'}  {a.key}  ({picks.human(a.bytes)}, by {a.why})")
+            mark = "fits     " if a.fits else "won't fit"
+            print(f"{mark}  {a.key}  ({picks.human(a.bytes)}, by {a.why})")
     print(f"card: {len(p['fits'])} album(s), {picks.human(p['bytes'])} of {picks.human(p['budget'])}, "
           f"{p['tracks']} of {p['max_tracks']} tracks"
           + (f"; {len(p['wont_fit'])} chosen album(s) won't fit: " + ", ".join(a.key for a in p["wont_fit"][:10])
@@ -960,9 +979,9 @@ def _card_build(args, conn) -> int:
     if not library or not out:
         print("card: set CADENCE_LIBRARY and CADENCE_CARD_DIR (or --out): the card copy is built there", file=sys.stderr)
         return 2
-    if os.path.realpath(out).startswith(os.path.realpath(library) + os.sep) or \
-            os.path.realpath(out) == os.path.realpath(library):
-        print("card: the card directory must be outside the library", file=sys.stderr)
+    lib_real, out_real = os.path.realpath(library), os.path.realpath(out)
+    if os.path.commonpath([lib_real, out_real]) in (lib_real, out_real):
+        print("card: the card directory must be outside the library (and not contain it)", file=sys.stderr)
         return 2
     shown = [0]
 
@@ -979,11 +998,22 @@ def _card_build(args, conn) -> int:
     print(f"card build ({p.format}, covers {p.cover_px}px): " + ", ".join(f"{v} {k.replace('_', ' ')}"
                                                                          for k, v in res.items() if k != "bytes" and v)
           + f"; card copy {picks_human(res['bytes'])}" + ("" if args.execute else " (estimated; dry run: add --execute)"))
+    if res["no_space"]:
+        print(f"card: stopped early, the disk holding {out} is nearly full; free space and run it again "
+              "(what was made is kept)", file=sys.stderr)
+    elif not args.execute and res["would_make"]:
+        probe = Path(out)
+        while not probe.exists() and probe != probe.parent:
+            probe = probe.parent
+        free = shutil.disk_usage(probe).free
+        if free < res["bytes"]:
+            print(f"card: the card copy needs about {picks_human(res['bytes'])} but {probe} has "
+                  f"{picks_human(free)} free", file=sys.stderr)
     if res["foreign"]:
         print(f"card: {res['foreign']} file(s) already in {out} were not made by Cadence and were left alone")
     if res["stale"] and not args.prune:
         print(f"card: {res['stale']} file(s) Cadence made earlier are no longer chosen (--prune --execute removes them)")
-    return 1 if res["failed"] else 0
+    return 1 if res["failed"] or res["no_space"] else 0
 
 
 def picks_human(n):

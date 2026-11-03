@@ -1,4 +1,6 @@
 """FiiO card checkboxes: artist and album rules, the budget fill, the manifest, the CLI and the /card page."""
+import json
+import sqlite3
 import threading
 
 import pytest
@@ -150,3 +152,22 @@ def test_card_page_needs_the_key_once_then_a_cookie(server):
     m = requests.get(f"{base}/api/card/manifest", headers={"Authorization": f"Bearer {KEY}"}).json()
     assert m["albums"] == ["Her's/Invitation to Her's"]
     assert requests.get(f"{base}/api/card/manifest").status_code == 401
+
+
+def test_cross_site_posts_are_refused_and_errors_answer_500(server, monkeypatch):
+    base, logs, path = server
+    s = requests.Session()
+    s.get(f"{base}/card?key={KEY}")
+    pick = {"scope": "artist", "key": "Her's", "mode": "include"}
+    assert s.post(f"{base}/card/pick", data=json.dumps(pick), headers={"Content-Type": "text/plain"}).status_code == 403
+    assert s.post(f"{base}/card/pick", json=pick, headers={"Origin": "http://evil.example"}).status_code == 403
+    r = s.post(f"{base}/card/pick", json=pick, headers={"Origin": base})
+    assert r.status_code == 200 and r.headers["X-Frame-Options"] == "DENY"
+    assert r.headers["X-Content-Type-Options"] == "nosniff" and r.headers["Referrer-Policy"] == "no-referrer"
+
+    def boom(conn):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(page, "render", boom)
+    r = s.get(f"{base}/card")
+    assert r.status_code == 500 and "locked" not in r.text
+    assert any("database is locked" in line for line in logs)

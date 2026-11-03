@@ -6,6 +6,7 @@ import subprocess
 import mutagen
 import mutagen.flac
 import mutagen.id3
+import mutagen.mp4
 import pytest
 
 from cadence import cli
@@ -189,3 +190,68 @@ def test_cli_build_refuses_a_card_dir_inside_the_library(tmp_path, monkeypatch, 
     assert cli.main(["card", "build", "--out", str(tmp_path / "lib" / "card")]) == 2
     assert "outside the library" in capsys.readouterr().err
     assert cli.main(["card", "format", "mp3"]) == 0 and "MP3 V0" in capsys.readouterr().out
+
+
+@needs_ffmpeg
+def test_a_dotdot_path_in_the_ledger_never_leaves_the_card_dir(tmp_path):
+    lib, files = library(tmp_path)
+    conn = ledger(tmp_path / "c.db", files)
+    conn.execute("INSERT INTO file(path, codec, lossy, sample_rate, bit_depth, duration_s, size) VALUES "
+                 "('Will Paquin/Hi/../../../escape.mp3', 'mp3', 1, 44100, NULL, 3, 10)")
+    conn.commit()
+    res = fiio.build(conn, lib, tmp_path / "card", execute=True)
+    assert res["failed"] == 1 and res["made"] == 3 and not (tmp_path / "escape.mp3").exists()
+
+
+@needs_ffmpeg
+def test_a_nearly_full_disk_stops_the_build_and_keeps_what_was_made(tmp_path, monkeypatch):
+    lib, files = library(tmp_path)
+    conn = ledger(tmp_path / "c.db", files)
+    real, calls = shutil.disk_usage, [0]
+
+    def usage(path):
+        calls[0] += 1
+        u = real(path)
+        return u._replace(free=u.free if calls[0] == 1 else 1000)
+    monkeypatch.setattr(fiio.shutil, "disk_usage", usage)
+    res = fiio.build(conn, lib, tmp_path / "card", execute=True, prune=True)
+    assert (res["made"], res["no_space"], res["pruned"]) == (1, 1, 0)
+    assert len([k for k in json.loads((tmp_path / "card" / fiio.STATE).read_text()) if not k.endswith(
+        (".jpg", ".lrc"))]) == 1
+
+
+@needs_ffmpeg
+def test_an_interrupted_build_leaves_no_part_file_and_saves_its_state(tmp_path):
+    lib, files = library(tmp_path)
+    conn = ledger(tmp_path / "c.db", files)
+    seen = []
+
+    def progress(what, rel):
+        seen.append(rel)
+        if len(seen) == 1:
+            raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        fiio.build(conn, lib, tmp_path / "card", execute=True, progress=progress)
+    assert not list((tmp_path / "card").rglob(".*.part*"))
+    assert seen[0] in json.loads((tmp_path / "card" / fiio.STATE).read_text())
+
+
+@needs_ffmpeg
+def test_m4a_gets_clean_tags_and_a_baseline_cover(tmp_path):
+    lib, _ = library(tmp_path)
+    m4a = lib / "Will Paquin/Low/03 - Aac.m4a"
+    sh("-f", "lavfi", "-i", "sine=frequency=600:duration=3", "-c:a", "aac", "-b:a", "96k", "-metadata", "title=Aac",
+       "-metadata", "comment=junk", str(m4a))
+    conn = ledger(tmp_path / "c.db", [("Will Paquin/Low/03 - Aac.m4a", "aac", 1, 44100, None, m4a)])
+    res = fiio.build(conn, lib, tmp_path / "card", execute=True)
+    assert res["made"] == 1 and res["failed"] == 0
+    tags = mutagen.mp4.MP4(tmp_path / "card/Will Paquin/Low/03 - Aac.m4a").tags
+    assert tags["\xa9nam"] == ["Aac"] and "\xa9cmt" not in tags and fiio.is_baseline_jpeg(bytes(tags["covr"][0]))
+
+
+def test_cli_build_refuses_a_card_dir_that_holds_the_library(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("CADENCE_DB", str(tmp_path / "c.db"))
+    monkeypatch.setenv("CADENCE_LIBRARY", str(tmp_path / "lib"))
+    (tmp_path / "lib").mkdir()
+    assert cli.main(["card", "build", "--out", str(tmp_path)]) == 2
+    assert "outside the library" in capsys.readouterr().err

@@ -288,6 +288,7 @@ Plans as usual, then keeps only the items whose lossy copy is held in staging (`
 | 1 | Execute finished with failures, conflicts, blocked (401) tracks or placed-but-unrecorded files; also an auth stop. |
 | 2 | Configuration error (including bad fallback config, in a dry run too). |
 | 3 | Paused: 429, or the gate is paused. |
+| 4 | Busy: another `fetch`, `upgrade` or grab holds the ledger's fetch lock (`<db>.fetch.lock`); nothing was done. Approved requests on `serve` and `grab` wait for the lock instead. |
 
 A 401 on one track's playback logs `fetch.blocked` and continues unless the body names the token/session (then the run stops, exit 1). Three dead connections in a row stop the run. `--limit N` cuts attempts after planning and says how many were not attempted. The summary line shows placed / exists / conflict / held / blocked / failed / fiio-skipped / not attempted, plus `via fallback` and `vpn down` when fallbacks are configured.
 

@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "cadence"
 version = "0.1.0"
 description = "Cadence: music library ledger and Tidal catalog gap finder"
-requires-python = ">=3.12"
+requires-python = ">=3.11"
 dependencies = [
     "tidalapi==0.8.11",
     "mutagen",
