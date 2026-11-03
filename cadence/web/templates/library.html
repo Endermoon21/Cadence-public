@@ -9,8 +9,8 @@
     <form class="searchbar" role="search" action="/library" method="get">
       <label class="sr-only" for="q">Search artists</label>
       <input id="q" name="q" type="search" value="{{ q }}" placeholder="Search artists" autocomplete="off"
-             hx-get="/library/rows" hx-trigger="input changed delay:200ms, search" hx-target="#rows" hx-include="[name=filter],[name=sort]" hx-indicator=".tblwrap">
-      <input type="hidden" name="filter" value="{{ filter }}"><input type="hidden" name="sort" value="{{ sort }}">
+             hx-get="/library/rows" hx-trigger="input changed delay:200ms, search" hx-target="#rows" hx-include="[name=filter],[name=sort],[name=view]" hx-indicator="#rows">
+      <input type="hidden" name="filter" value="{{ filter }}"><input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="view" value="{{ view }}">
       <button class="btn ghost notch bevel press" type="submit">Find</button>
     </form>
   </div>
@@ -26,6 +26,14 @@
     <a class="chip notch" href="/library.csv?filter={{ filter }}&sort={{ sort }}&q={{ q|urlencode }}" download>Export CSV</a>
     <a class="chip notch" href="/missing.csv" download>Missing report (CSV)</a>
     <button class="chip notch js-only" type="button" data-saveview hidden>Save this view</button>
+    <form class="sortpick{{ '' if view == 'grid' else ' phone-only' }}" action="/library" method="get">
+      <input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="filter" value="{{ filter }}"><input type="hidden" name="view" value="{{ view }}">
+      <label class="label" for="sort-pick">Sort</label>
+      <select id="sort-pick" name="sort" data-autosubmit>
+        {% for key, label in [('name', 'A to Z'), ('missing', 'Most missing'), ('owned', 'Most owned'), ('lossy', 'Most lossy'), ('unmatched', 'Most unlinked')] %}<option value="{{ key }}"{% if sort == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      <button class="chip notch nojs" type="submit">Sort</button>
+    </form>
     <span id="views" class="chips" aria-label="Saved views"></span>
     <span class="label" id="count" aria-live="polite">{{ rows|length }} artist{{ '' if rows|length == 1 else 's' }}</span>
   </div>
@@ -33,22 +41,15 @@
   {% if not ledger %}
     {% call empty("The pond is empty", "pond") %}<p>No ledger yet. Run <code>cadence init</code> first.</p>{% endcall %}
   {% elif view == 'grid' %}
-  <section class="grid covers" aria-label="Artists" style="grid-template-columns:repeat(auto-fill,minmax(150px,1fr))">
-    {% for r in rows %}{% set pct = ((100 * r.recordings_owned / r.recordings_total)|round|int) if r.recordings_total else 0 %}
-    <a class="release notch bevel" href="/artist/{{ r.artist_id }}" data-jk style="text-decoration:none;color:var(--foam)">
-      <div class="cover notch" aria-hidden="true">{{ r.artist|cover(r.recordings_owned, r.recordings_total) }}</div>
-      <h3>{{ r.artist }}</h3>
-      <span class="sub">{{ r.recordings_owned }}/{{ r.recordings_total }} &middot; {{ pct }}%</span>
-      {% if r.lossy %}<span class="badge notch b-lossy">{{ r.lossy }} lossy</span>{% endif %}
-    </a>
-    {% else %}<p class="label">Nobody matches.</p>{% endfor %}
+  <section class="grid covers" id="rows" aria-label="Artists" style="grid-template-columns:repeat(auto-fill,minmax(150px,1fr))">
+    {% include "_library_cards.html" %}
   </section>
   {% else %}
   <div class="tblwrap notch">
     <table class="tbl">
       <thead><tr>
         <th scope="col" class="sel"><span class="sr-only">Select</span></th>
-        {% macro th(key, label, num=False) %}<th scope="col"{% if num %} class="num"{% endif %}{% if sort == key %} aria-sort="descending" data-sorted{% endif %}><a href="/library?filter={{ filter }}&sort={{ key }}&view={{ view }}&q={{ q|urlencode }}">{{ label }}{% if sort == key and key != 'name' %} <span aria-hidden="true">&#9662;</span>{% endif %}</a></th>{% endmacro %}
+        {% macro th(key, label, num=False) %}<th scope="col"{% if num %} class="num"{% endif %}{% if sort == key %} aria-sort="{{ 'ascending' if key == 'name' else 'descending' }}" data-sorted{% endif %}><a href="/library?filter={{ filter }}&sort={{ key }}&view={{ view }}&q={{ q|urlencode }}">{{ label }}{% if sort == key and key != 'name' %} <span aria-hidden="true">&#9662;</span>{% endif %}</a></th>{% endmacro %}
         {{ th('name', 'Artist') }}{{ th('owned', 'Owned', True) }}{{ th('missing', 'Missing', True) }}
         <th scope="col">Progress</th>{{ th('lossy', 'Lossy', True) }}{{ th('unmatched', 'Unlinked', True) }}
       </tr></thead>

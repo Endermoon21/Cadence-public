@@ -14,7 +14,9 @@
     function fb() { var ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); ok(); } catch (x) { toast('Could not copy. Select the text instead.'); } ta.remove(); }
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, fb); else fb();
   }
-  function q(s) { return '"' + String(s).replace(/"/g, '\\"') + '"'; }
+  // One shell word, always in single quotes (a ' becomes '"'"'), the same as the server's shq filter, so a name
+  // like A$AP Rocky or Guns N' Roses is passed through literally and shelf entries from either side dedupe.
+  function q(s) { return "'" + String(s).replace(/'/g, "'\"'\"'") + "'"; }
 
   // ---- relative times: "3 min ago", with the exact time on hover. The ledger stores UTC. ------------------------
   function ago(ms) {
@@ -84,17 +86,28 @@
   var baseTitle = document.title, last = null;
   function notifyOn() { return store('cadence.notify') === '1' && window.Notification && Notification.permission === 'granted'; }
   function led(el, state, label) { if (!el) return; el.className = 'led ' + state; el.textContent = label; }
+  // Android only shows a notification through the service worker (new Notification throws there); desktop browsers
+  // take either, so try the worker first and fall back.
+  function notify(body, tag) {
+    var opts = { body: body, icon: '/static/icon.svg', tag: tag };
+    function direct() { try { new Notification('Cadence', opts); } catch (e) {} }
+    if (!navigator.serviceWorker || !navigator.serviceWorker.getRegistration) { direct(); return; }
+    navigator.serviceWorker.getRegistration().then(function (reg) {
+      if (reg && reg.showNotification) return reg.showNotification('Cadence', opts); direct();
+    }).catch(direct);
+  }
   function poll() {
-    if (document.hidden) return;
+    // a hidden tab only keeps checking when it has a notification to give (browsers slow this to about once a minute)
+    if (document.hidden && !notifyOn()) return;
     fetch('/api/status', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (s) {
       if (!s) return;
       document.title = (s.attention ? '(' + s.attention + ') ' : '') + baseTitle;
       var leds = $$('.statusbox .led');
       led(leds[0], s.tidal === 'ok' ? 'ok' : s.tidal === 'cooling' ? 'warn' : 'off', s.tidal === 'ok' ? 'OK' : s.tidal === 'cooling' ? 'COOLING' : '—');
-      var ps = $('.phone-status span'); if (ps) ps.textContent = 'TIDAL ' + (s.tidal === 'ok' ? 'OK' : s.tidal === 'cooling' ? 'COOLING' : '—');
+      var ps = $('.ps-st > span'); if (ps) ps.textContent = 'TIDAL ' + (s.tidal === 'ok' ? 'OK' : s.tidal === 'cooling' ? 'COOLING' : '—');
       if (last && notifyOn()) {
-        if (last.running > 0 && s.running === 0) new Notification('Cadence', { body: 'Fetches finished.', icon: '/static/icon.svg' });
-        if (last.tidal === 'cooling' && s.tidal === 'ok') new Notification('Cadence', { body: 'Tidal is accepting requests again.', icon: '/static/icon.svg' });
+        if (last.running > 0 && s.running === 0) notify('Fetches finished.', 'cadence-fetch');
+        if (last.tidal === 'cooling' && s.tidal === 'ok') notify('Tidal is accepting requests again.', 'cadence-tidal');
       }
       last = s;
     }).catch(function () {});
@@ -109,8 +122,9 @@
   document.addEventListener('click', function (e) {
     var b = e.target.closest('[data-notify]'); if (!b || !window.Notification) return;
     if (notifyOn()) { store('cadence.notify', '0'); syncNotify(); toast('Notifications off.'); return; }
+    if (window.isSecureContext === false) { toast('Notifications need the https address (Tailscale Serve), not plain http.'); return; }
     Notification.requestPermission().then(function (p) {
-      if (p === 'granted') { store('cadence.notify', '1'); toast('You will hear when fetches finish.'); } else toast('The browser blocked notifications.');
+      if (p === 'granted') { store('cadence.notify', '1'); toast('You will hear when fetches finish, even from another tab.'); } else toast('The browser blocked notifications.');
       syncNotify();
     });
   });
@@ -162,10 +176,32 @@
     th.innerHTML = '<input type="checkbox" data-sel-all aria-label="Select all shown artists">';
   }
   headerBox();
-  document.body.addEventListener('htmx:afterSwap', function () {
+  document.body.addEventListener('htmx:afterSwap', function (e) {
+    if (!e.detail || !e.detail.target || e.detail.target.id !== 'rows') return;
     var all = $('[data-sel-all]'); if (all) all.checked = false; bulk();
-    var n = $$('#rows tr').filter(function (r) { return $('[data-sel]', r); }).length, c = $('#count'); if (c) c.textContent = n + ' artist' + (n === 1 ? '' : 's');
+    var n = $$('#rows [data-sel], #rows [data-card]').length, c = $('#count'); if (c) c.textContent = n + ' artist' + (n === 1 ? '' : 's');
+    keepSearch();
   });
+  // The live search swaps only the list, so carry the search into the address bar (reload, back and saved views keep
+  // it) and into the page's other library links: filters, sort, Table/Covers and the CSV export.
+  function keepSearch() {
+    var form = $('form.searchbar[action="/library"]'); if (!form) return;
+    var qv = form.elements.q.value.trim(), p = new URLSearchParams();
+    ['q', 'filter', 'sort', 'view'].forEach(function (k) {
+      var v = k === 'q' ? qv : form.elements[k] && form.elements[k].value;
+      if (v && !(k === 'sort' && v === 'name') && !(k === 'view' && v === 'table')) p.set(k, v);
+    });
+    var s = p.toString(); try { history.replaceState(history.state, '', '/library' + (s ? '?' + s : '')); } catch (x) {}
+    $$('.content a[href^="/library"]').forEach(function (a) {
+      var u = new URL(a.getAttribute('href'), location.origin);
+      if (qv) u.searchParams.set('q', qv); else u.searchParams.delete('q');
+      a.setAttribute('href', u.pathname + u.search);
+    });
+    $$('form.sortpick [name=q]').forEach(function (i) { i.value = qv; });
+    drawViews();
+  }
+  // the library sort picker applies as soon as you choose (without scripts it has its own Sort button)
+  document.addEventListener('change', function (e) { if (e.target.matches('select[data-autosubmit]') && e.target.form) e.target.form.submit(); });
 
   // ---- saved library views: the current filter, sort and search, kept as a chip -----------------------------------
   var VIEWS = 'cadence.views', box = $('#views');

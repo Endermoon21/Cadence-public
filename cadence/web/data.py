@@ -36,8 +36,10 @@ def status(conn: sqlite3.Connection | None) -> dict:
                            ).fetchone()
         if row:
             out["tidal"] = "cooling" if row["kind"] == "gate.pause" else "ok"
-        card = conn.execute("SELECT label, last_seen FROM card ORDER BY last_seen DESC LIMIT 1").fetchone()
-        out["card"] = "known" if card else None
+        card = conn.execute("SELECT label, CAST((julianday('now') - julianday(last_seen)) * 86400 AS INTEGER) AS seen_s "
+                            "FROM card ORDER BY last_seen DESC LIMIT 1").fetchone()
+        # Cadence cannot tell whether a card is plugged in, only when it last saw one, so that is what the rail says
+        out["card"] = {"label": card["label"], "seen_s": card["seen_s"]} if card else None
     except sqlite3.Error:
         pass
     return out
@@ -89,20 +91,33 @@ NEW_DAYS = 14
 
 
 def _release_facts(conn: sqlite3.Connection, ids: list[int]) -> dict[int, dict]:
-    """{release_id: {total, owned, q}} where owned counts recording clusters that have a file, and q is the best score."""
-    if not ids:
-        return {}
-    marks = ",".join("?" * len(ids))
+    """{release_id: {total, owned, q}} where owned counts recording clusters that have a file, and q is the best score.
+
+    Looks up only the clusters on these releases, through the canon_id index: joining recordings on
+    COALESCE(canon_id, id) instead made SQLite scan every recording per track (16 s for New releases on a 1,500-artist
+    ledger)."""
     out = {i: {"total": 0, "owned": 0, "q": None} for i in ids}
-    for r in conn.execute(
-            f"SELECT t.release_id AS rid, COUNT(DISTINCT {_CID.format('rec')}) AS total FROM track t "
-            f"JOIN recording rec ON rec.id = t.recording_id WHERE t.release_id IN ({marks}) GROUP BY t.release_id", ids):
-        out[r["rid"]]["total"] = r["total"]
-    for r in conn.execute(
-            f"SELECT t.release_id AS rid, COUNT(DISTINCT {_CID.format('rec')}) AS owned, MAX({_QSCORE}) AS q FROM track t "
-            f"JOIN recording rec ON rec.id = t.recording_id JOIN recording r2 ON {_CID.format('r2')} = {_CID.format('rec')} "
-            f"JOIN file f ON f.recording_id = r2.id WHERE t.release_id IN ({marks}) GROUP BY t.release_id", ids):
-        out[r["rid"]].update(owned=r["owned"], q=r["q"])
+    if not ids:
+        return out
+    on = [(r["rid"], r["cid"]) for r in conn.execute(
+        f"SELECT DISTINCT t.release_id AS rid, {_CID.format('rec')} AS cid FROM track t "
+        f"JOIN recording rec ON rec.id = t.recording_id WHERE t.release_id IN ({','.join('?' * len(ids))})", ids)]
+    cids = sorted({c for _, c in on})
+    best: dict[int, int] = {}                        # cluster -> best quality score of any file in it
+    for i in range(0, len(cids), 500):
+        chunk = cids[i:i + 500]
+        marks = ",".join("?" * len(chunk))
+        # a cluster's members: recordings that point at it, and the canonical recording itself when it points nowhere
+        for r in conn.execute(
+                f"SELECT {_CID.format('r2')} AS cid, MAX({_QSCORE}) AS q FROM recording r2 JOIN file f ON f.recording_id = r2.id "
+                f"WHERE r2.canon_id IN ({marks}) OR (r2.id IN ({marks}) AND r2.canon_id IS NULL) GROUP BY 1", chunk + chunk):
+            best[r["cid"]] = r["q"]
+    for rid, cid in on:
+        o = out[rid]
+        o["total"] += 1
+        if cid in best:
+            o["owned"] += 1
+            o["q"] = best[cid] if o["q"] is None else max(o["q"], best[cid])
     return out
 
 
@@ -193,6 +208,42 @@ def artist_release_dots(conn: sqlite3.Connection, artist_id: int, releases: list
             rel["new"] = False
 
 
+# Where a lossy file row can come from, in words. Tidal's own lossy results never get a row (they are held in staging),
+# so a lossy Tidal row is one where a lossy quality was asked for.
+SOURCE_WORDS = {"legacy": "your old library", "tidal": "Tidal", "ytm": "YouTube Music", "orpheus": "Orpheus",
+                 "soulseek": "Soulseek"}
+
+
+def lossy_sources(conn: sqlite3.Connection) -> list[tuple[str, int]]:
+    """[(source, count)] of lossy files in the library, largest first."""
+    try:
+        return [(r["s"], r["n"]) for r in conn.execute(
+            "SELECT COALESCE(source, '') AS s, COUNT(*) AS n FROM file WHERE lossy = 1 GROUP BY 1 ORDER BY n DESC, s")]
+    except sqlite3.Error:
+        return []
+
+
+def lossy_origin(sources: list[tuple[str, int]]) -> str:
+    """'9 from your old library and 3 from Tidal'."""
+    parts = [f"{n:,} from {SOURCE_WORDS.get(src, src or 'an unknown source')}" for src, n in sources]
+    if len(parts) < 2:
+        return "".join(parts)
+    return ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
+def held_in_staging(conn: sqlite3.Connection) -> int:
+    """Tracks Tidal served lossy that wait in staging (a fetch.held_lossy event not followed by a placement or a
+    clean-up for the same path). They have no file row, so they never show up in the library counts."""
+    last: dict[str, str] = {}
+    try:
+        for r in conn.execute("SELECT kind, subject FROM event_log WHERE subject IS NOT NULL AND kind IN "
+                              "('fetch.held_lossy', 'fetch.placed', 'fetch.stale_held_removed') ORDER BY id"):
+            last[r["subject"]] = r["kind"]
+    except sqlite3.Error:
+        return 0
+    return sum(1 for k in last.values() if k == "fetch.held_lossy")
+
+
 def inbox(conn: sqlite3.Connection | None) -> dict:
     """Cards that need the owner. Counts only; each links to the page that explains it."""
     if conn is None:
@@ -212,8 +263,8 @@ def inbox(conn: sqlite3.Connection | None) -> dict:
     if t["lossy"]:
         cards.append({"tone": "gold", "koi": "showa", "tag": "NEEDS YOU", "href": "/lossy",
                       "title": f"{t['lossy']:,} lossy file{'s' if t['lossy'] != 1 else ''} in the library",
-                      "body": "Tidal served these as AAC. Cadence holds lossy results instead of placing them; "
-                              "the lossless fallbacks can look for better copies.",
+                      "body": f"Where they came from: {lossy_origin(lossy_sources(conn))}. Cadence only places a lossy fetch "
+                              "when a lossy quality was asked for; the lossless fallbacks can look for better copies.",
                       "cta": "See which"})
     if t["review"]:
         cards.append({"tone": "plain", "tag": "REVIEW", "href": "/library?filter=review",
@@ -327,7 +378,7 @@ def activity(conn: sqlite3.Connection | None, limit: int = 40) -> dict:
 def held(conn: sqlite3.Connection | None) -> dict:
     """Lossy files Cadence is holding, grouped by artist, with any fallback jobs and log lines that mention each track.
     Only what the ledger says: nothing here is guessed about where a lossless copy might be."""
-    out = {"ledger": False, "artists": [], "files": 0, "jobs": [], "events": []}
+    out = {"ledger": False, "artists": [], "files": 0, "jobs": [], "events": [], "origin": "", "staged": 0}
     if conn is None:
         return out
     try:
@@ -350,8 +401,21 @@ def held(conn: sqlite3.Connection | None) -> dict:
         r["notes"] = [e for e in events if needle and (needle in (e["subject"] or "").lower() or needle in e["message"].lower())][:3]
         g = groups.setdefault(r["artist"], {"artist": r["artist"], "artist_id": r["artist_id"], "files": []})
         g["files"].append(r)
-    out.update(ledger=True, artists=list(groups.values()), files=len(rows), jobs=jobs[:12], events=events[:12])
+    out.update(ledger=True, artists=list(groups.values()), files=len(rows), jobs=jobs[:12], events=events[:12],
+               origin=lossy_origin(lossy_sources(conn)), staged=held_in_staging(conn))
     return out
+
+
+def shq(value) -> str:
+    """Quote one shell word for a copied command: always single quotes, with any ' written as '"'"'. Unlike
+    shlex.quote it quotes plain names too, so the same artist always gives the same command text (the shelf dedupes on
+    it, and qol.js builds the same string). Safe for names like A$AP Rocky, Guns N' Roses or `rm`."""
+    return "'" + str(value).replace("'", "'\"'\"'") + "'"
+
+
+def fetch_command(artist_name: str, *extra: str) -> str:
+    """The dry-run fetch command for one artist, quoted for a POSIX shell."""
+    return " ".join(["cadence fetch --artist", shq(artist_name), *extra])
 
 
 def retry_commands(recent: list[dict]) -> list[str]:
@@ -359,22 +423,52 @@ def retry_commands(recent: list[dict]) -> list[str]:
     out: list[str] = []
     for j in recent:
         if j["state"] == "failed" and j["artist"]:
-            cmd = f'cadence fetch --artist "{j["artist"]}"'
+            cmd = fetch_command(j["artist"])
             if cmd not in out:
                 out.append(cmd)
     return out
 
 
-def missing_rows(conn: sqlite3.Connection | None, artist_id: int | None = None, limit: int = 300) -> list[list]:
-    """Rows for the missing-recordings CSV: one artist, or every artist that has something missing (capped)."""
+def _missing_by_artist(conn: sqlite3.Connection, artist_ids: list[int] | None = None) -> dict[int, list[dict]]:
+    """Missing recordings for several artists in a few set-based queries, in the same shape and order as
+    report.artist_report's `missing_recordings` (clusters by id; the releases each is on, in release-id order; the
+    variant of the first track seen). artist_report reads every file in the library once per artist, which made the
+    all-artists CSV take minutes on a real-sized ledger."""
+    owned = {r[0] for r in conn.execute("SELECT DISTINCT COALESCE(rec.canon_id, rec.id) FROM file f "
+                                        "JOIN recording rec ON rec.id = f.recording_id")}
+    where, args = "rel.role = 'own' AND rel.hidden_reason IS NULL", []
+    if artist_ids is not None:
+        args = [int(i) for i in artist_ids]
+        where += f" AND rel.artist_id IN ({','.join('?' * len(args)) or 'NULL'})"
+    found: dict[int, dict[int, list]] = {}               # artist -> cluster -> [variant, release titles]
+    for t in conn.execute("SELECT rel.artist_id AS aid, rel.title, COALESCE(rec.canon_id, rec.id) AS cid, rec.variant "
+                          "FROM track t JOIN release rel ON rel.id = t.release_id JOIN recording rec ON rec.id = t.recording_id "
+                          f"WHERE {where} ORDER BY t.release_id, t.id", args):
+        if t["cid"] in owned:
+            continue
+        slot = found.setdefault(t["aid"], {}).setdefault(t["cid"], [t["variant"], []])
+        if t["title"] not in slot[1]:
+            slot[1].append(t["title"])
+    cids = sorted({c for per in found.values() for c in per})
+    recs: dict[int, sqlite3.Row] = {}
+    for i in range(0, len(cids), 500):
+        chunk = cids[i:i + 500]
+        recs.update((r["id"], r) for r in conn.execute(
+            f"SELECT id, title, isrc, duration_s FROM recording WHERE id IN ({','.join('?' * len(chunk))})", chunk))
+    return {aid: [{"recording_id": c, "title": recs[c]["title"], "isrc": recs[c]["isrc"], "duration_s": recs[c]["duration_s"],
+                   "variant": per[c][0], "releases": per[c][1]} for c in sorted(per) if c in recs]
+            for aid, per in found.items()}
+
+
+def missing_rows(conn: sqlite3.Connection | None, artist_id: int | None = None) -> list[list]:
+    """Rows for the missing-recordings CSV: one artist, or every artist that has something missing (by name)."""
     if conn is None:
         return []
-    ids = [artist_id] if artist_id else [r["artist_id"] for r in report.library_summary(conn) if r["missing"]][:limit]
+    found = _missing_by_artist(conn, [artist_id] if artist_id else None)
     rows = []
-    for i in ids:
-        d = artist(conn, i)
-        for m in (d or {}).get("missing_recordings", []):
-            rows.append([d["artist"], m["title"], m["variant"] or "", "; ".join(m["releases"]), m["isrc"] or "", m["duration_s"] or ""])
+    for a in conn.execute("SELECT id, name FROM artist ORDER BY norm_name"):
+        for m in found.get(a["id"], ()):
+            rows.append([a["name"], m["title"], m["variant"] or "", "; ".join(m["releases"]), m["isrc"] or "", m["duration_s"] or ""])
     return rows
 
 
@@ -390,13 +484,16 @@ def missing_text(conn: sqlite3.Connection | None, ids: list[int]) -> str:
     """Plain-text missing lists for several artists, for the bulk 'copy missing' button."""
     if conn is None:
         return ""
+    ids = list(dict.fromkeys(ids))[:50]
+    found = _missing_by_artist(conn, ids)
+    names = {r["id"]: r["name"] for r in conn.execute(
+        f"SELECT id, name FROM artist WHERE id IN ({','.join('?' * len(ids)) or 'NULL'})", ids)}
     parts = []
-    for i in ids[:50]:
-        d = artist(conn, i)
-        if d and d["missing_recordings"]:
+    for i in ids:
+        if found.get(i) and i in names:
             lines = [f"- {m['title']}{' (' + m['variant'] + ')' if m['variant'] else ''} [{', '.join(m['releases'])}]"
-                     for m in d["missing_recordings"]]
-            parts.append(f"{d['artist']}: missing recordings\n" + "\n".join(lines))
+                     for m in found[i]]
+            parts.append(f"{names[i]}: missing recordings\n" + "\n".join(lines))
     return "\n\n".join(parts)
 
 

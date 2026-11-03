@@ -24,7 +24,7 @@
     {% endif %}
   {% else %}
     {% call empty("Cast a line", "reeds") %}
-      <p>Search the artists already in your ledger. Searching Tidal and pasting links will land here once requests are wired up; for now <code>cadence sync-catalog --artist "Name"</code> brings a new artist in.</p>
+      <p>Search the artists already in your ledger. Searching Tidal and pasting links will land here once requests are wired up; for now <code>cadence sync-catalog --artist 'Name'</code> brings a new artist in.</p>
     {% endcall %}
     {% if pond_artists %}
     <section aria-labelledby="inpond"><h2 id="inpond" style="font-size:20px;margin:6px 0 10px">Already swimming here</h2>

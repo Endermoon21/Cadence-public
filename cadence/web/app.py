@@ -9,9 +9,13 @@ import random
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from cadence.web import data, diagnostics
 from cadence.web.covers import cover
@@ -42,6 +46,20 @@ def ago(seconds) -> str:
     return f"{round(s / 86400)} d"
 
 
+def short_ago(seconds) -> str:
+    """'NOW', '12M AGO', '3H AGO', '2D AGO' for the status rail; '?' when unknown."""
+    if seconds is None:
+        return "?"
+    s = max(0, int(seconds))
+    if s < 60:
+        return "NOW"
+    if s < 3600:
+        return f"{s // 60}M AGO"
+    if s < 86400:
+        return f"{s // 3600}H AGO"
+    return f"{s // 86400}D AGO"
+
+
 def create_app(db_path: str | Path | None = None) -> FastAPI:
     db_path = db_path or os.environ.get("CADENCE_DB") or DEFAULT_DB
     app = FastAPI(title="Cadence", docs_url=None, redoc_url=None, openapi_url=None)
@@ -49,6 +67,9 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.filters["cover"] = cover
     templates.env.filters["ago"] = ago
+    templates.env.filters["shq"] = data.shq
+    templates.env.filters["short_ago"] = short_ago
+    templates.env.filters["source_words"] = lambda s: data.SOURCE_WORDS.get(s, s or "an unknown source")
     templates.env.globals["wisdom"] = lambda: random.choice(WISDOM)
 
     def render(request: Request, name: str, conn, active: str, status_code: int = 200, **ctx) -> HTMLResponse:
@@ -85,11 +106,13 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         return with_conn(go)
 
     @app.get("/library/rows", response_class=HTMLResponse)
-    def library_rows(request: Request, q: str = "", filter: str = "", sort: str = "name"):
-        """HTMX fragment: just the table body, so typing in the search box never reloads the page."""
+    def library_rows(request: Request, q: str = "", filter: str = "", sort: str = "name", view: str = "table"):
+        """HTMX fragment: just the table body (or the covers, view=grid), so typing in the search box never reloads
+        the page."""
         def go(c):
             rows = data.library(c, q, filter, sort)
-            return templates.TemplateResponse(request, "_library_rows.html", {"rows": rows, "q": q})
+            name = "_library_cards.html" if view == "grid" else "_library_rows.html"
+            return templates.TemplateResponse(request, name, {"rows": rows, "q": q})
         return with_conn(go)
 
     @app.get("/library.csv")
@@ -174,6 +197,33 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         ref = uuid.uuid4().hex[:8]
         logging.getLogger("cadence.web").error("unhandled error %s on %s", ref, request.url.path, exc_info=exc)
         return render(request, "error.html", None, "inbox", status_code=500, ref=ref, kind=type(exc).__name__)
+
+    def wants_page(request: Request) -> bool:
+        """A browser asking for a page (not a static file, the JSON API or a script)."""
+        path = request.url.path
+        return (request.method == "GET" and not path.startswith(("/static/", "/api/"))
+                and "text/html" in request.headers.get("accept", ""))
+
+    def not_found(request: Request) -> HTMLResponse:
+        try:
+            return with_conn(lambda c: render(request, "missing.html", c, "", status_code=404))
+        except Exception:                          # a broken ledger still gets the page, without the rail status
+            return render(request, "missing.html", None, "", status_code=404)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, exc: StarletteHTTPException):
+        """The pond's own 'not found' page for a mistyped address; everything else (405, static files, the API) keeps
+        FastAPI's short answer."""
+        if exc.status_code == 404 and wants_page(request):
+            return await run_in_threadpool(not_found, request)   # it reads the ledger, so keep it off the event loop
+        return await http_exception_handler(request, exc)
+
+    @app.exception_handler(RequestValidationError)
+    async def bad_params(request: Request, exc: RequestValidationError):
+        """/artist/abc and friends: for a page that is just an address that leads nowhere."""
+        if wants_page(request):
+            return await run_in_threadpool(not_found, request)
+        return await request_validation_exception_handler(request, exc)
 
     @app.get("/offline", response_class=HTMLResponse)
     def offline(request: Request):

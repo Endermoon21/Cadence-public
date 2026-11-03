@@ -7,9 +7,9 @@
   {% call pond(tall=True) %}<h1>Inbox</h1><span class="label" aria-live="polite"><span data-greet>Hello</span>.{% if inbox.ledger %} {{ inbox.cards|length }} thing{{ '' if inbox.cards|length == 1 else 's' }} need{{ 's' if inbox.cards|length == 1 else '' }} you.{% endif %}</span>{% endcall %}
 
   <form class="searchbar" action="/add" role="search">
-    <label class="sr-only" for="q">Search the ledger or paste a link</label>
-    <input id="q" name="q" type="search" placeholder="Search artists or paste a link" autocomplete="off">
-    <button class="btn notch bevel press" type="submit">Add</button>
+    <label class="sr-only" for="q">Search the artists in your ledger</label>
+    <input id="q" name="q" type="search" placeholder="Search your artists" autocomplete="off">
+    <button class="btn notch bevel press" type="submit">Search</button>
   </form>
 
   {% if not inbox.ledger %}

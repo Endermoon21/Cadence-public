@@ -11,6 +11,9 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/icon.svg">
+<link rel="preload" href="/static/fonts/pixelify-sans-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/silkscreen-latin-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/atkinson-hyperlegible-latin-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/tokens.css">
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/htmx.min.js" defer></script>
@@ -48,13 +51,14 @@
       {% set t = status.tidal %}
       <span class="row"><span>Tidal gate</span><span class="led {{ 'ok' if t == 'ok' else 'warn' if t == 'cooling' else 'off' }}">{{ 'OK' if t == 'ok' else 'COOLING' if t == 'cooling' else '—' }}</span></span>
       <span class="row"><span>Mullvad VPN</span><span class="led off">—</span></span>
-      <span class="row"><span>FiiO card</span><span class="led {{ 'warn' if status.card else 'off' }}">{{ 'AWAY' if status.card else '—' }}</span></span>
+      <span class="row"><span>FiiO card</span>{% if status.card %}<span class="led off" title="{{ status.card.label or 'Card' }}: Cadence can tell when it last saw the card, not whether it is plugged in">{{ 'SEEN ' ~ (status.card.seen_s|short_ago) if status.card.seen_s is not none else 'ON FILE' }}</span>{% else %}<span class="led off">—</span>{% endif %}</span>
     </div>
   </nav>
   <main id="main">
-    <div class="phone-status" aria-label="Status">
-      <span>TIDAL {{ 'OK' if status.tidal == 'ok' else 'COOLING' if status.tidal == 'cooling' else '—' }}</span>
-      <span>VPN —</span><span>CARD {{ 'AWAY' if status.card else '—' }}</span>
+    <div class="phone-status">
+      <span class="ps-st" role="group" aria-label="Status"><span>TIDAL {{ 'OK' if status.tidal == 'ok' else 'COOLING' if status.tidal == 'cooling' else '—' }}</span>
+      <span>VPN —</span><span>CARD {{ '—' if not status.card else 'ON FILE' if status.card.seen_s is none else 'SEEN ' ~ (status.card.seen_s|short_ago) }}</span></span>
+      <span class="ps-go"><button class="chip notch js-only" type="button" data-open="palette" hidden>Jump to</button><button class="chip notch js-only" type="button" data-open="shelf" hidden>Shelf <b data-shelf-count>0</b></button></span>
     </div>
     {% for a in alerts %}<div class="banner notch" role="alert"><span>{{ a.text }}</span><span class="chips"><button class="chip notch" type="button" onclick="location.reload()">Try again</button><a class="chip notch" href="/diagnostics">Details</a></span></div>{% endfor %}
     {% block body %}{% endblock %}

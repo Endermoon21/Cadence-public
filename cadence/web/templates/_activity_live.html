@@ -2,7 +2,7 @@
 {% from "_sprites.html" import vu, vinyl with context %}
 {% set running = act.jobs|selectattr('state', 'eq', 'running')|list|length %}
 {% macro steps(j) %}{% if j.step is not none %}<ol class="steps" aria-label="Stage {{ j.step + 1 }} of {{ act.stages|length }}: {{ j.stage }}">{% for s in act.stages %}<li class="{{ 'done' if loop.index0 < j.step else 'now' if loop.index0 == j.step else '' }}"><span>{{ s }}</span></li>{% endfor %}</ol>{% else %}<span class="label">{{ j.stage }}</span>{% endif %}{% endmacro %}
-{% macro retry(j) %}{% if j.artist %}{% set cmd = 'cadence fetch --artist "' ~ j.artist ~ '"' %}
+{% macro retry(j) %}{% if j.artist %}{% set cmd = 'cadence fetch --artist ' ~ (j.artist|shq) %}
 <div class="chips"><button class="chip notch" type="button" data-copy="{{ cmd }}">Copy dry-run command</button><button class="chip notch" type="button" data-shelf="{{ cmd }}">Add to shelf</button></div>{% endif %}{% endmacro %}
 <div id="live"{% if act.jobs %} hx-get="/activity/live" hx-trigger="every 4s" hx-swap="outerHTML"{% endif %} class="stack">
   <div class="row-between"><h2 style="font-size:22px">Fetching now</h2><span aria-hidden="true">{{ vu(2, active=running > 0) }}</span></div>
@@ -31,7 +31,7 @@
       <a class="chip notch" href="/activity.csv" download>Report (CSV)</a>
     </div></div>
   <div class="tblwrap notch"><ul class="tracks log">
-    {% for j in act.recent %}<li><span class="badge notch {{ 'b-owned' if j.state == 'done' else 'b-lossy' if j.state == 'failed' else 'b-unknown' }}">{{ j.state }}</span><span style="flex:1">{{ j.target }}{% if j.error %} <span class="label">{{ j.error }}</span>{% endif %}{% if j.asked or j.got %} <span class="label">asked {{ j.asked or 'lossless' }} &rarr; got {{ j.got or '?' }}</span>{% endif %}</span><span class="label">{{ j.idle|ago }} ago</span>{% if j.state == 'failed' and j.artist %}<button class="chip notch" type="button" data-copy="cadence fetch --artist &quot;{{ j.artist }}&quot;">Copy retry</button>{% endif %}</li>{% endfor %}
+    {% for j in act.recent %}<li><span class="badge notch {{ 'b-owned' if j.state == 'done' else 'b-lossy' if j.state == 'failed' else 'b-unknown' }}">{{ j.state }}</span><span style="flex:1">{{ j.target }}{% if j.error %} <span class="label">{{ j.error }}</span>{% endif %}{% if j.asked or j.got %} <span class="label">asked {{ j.asked or 'lossless' }} &rarr; got {{ j.got or '?' }}</span>{% endif %}</span><span class="label">{{ j.idle|ago }} ago</span>{% if j.state == 'failed' and j.artist %}<button class="chip notch" type="button" data-copy="cadence fetch --artist {{ j.artist|shq }}">Copy retry</button>{% endif %}</li>{% endfor %}
   </ul></div>
   {% endif %}
 </div>

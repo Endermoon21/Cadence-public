@@ -182,7 +182,7 @@ def test_activity_stages_held_page_and_helpers(tmp_path):
     c.close()
     cl = TestClient(create_app(path))
     act = cl.get("/activity").text
-    assert 'class="steps"' in act and "Copy retry" in act and 'data-copy="cadence fetch --artist &quot;Bo&quot;"' in act
+    assert 'class="steps"' in act and "Copy retry" in act and 'data-copy="cadence fetch --artist &#39;Bo&#39;"' in act
     assert "--execute" not in act
     held = cl.get("/lossy")
     assert held.status_code == 200 and "Held as lossy" in held.text and "--fallback orpheus" in held.text and "--execute" not in held.text

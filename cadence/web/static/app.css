@@ -30,6 +30,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .content { padding: 24px 32px 48px; display: flex; flex-direction: column; gap: 24px; max-width: 1280px; width: 100%; }
 
 @media (max-width: 760px) {
+  html { scroll-padding-bottom: calc(72px + env(safe-area-inset-bottom)); }  /* Tab never parks focus under the bottom nav */
   .shell { flex-direction: column; }
   .rail { position: fixed; bottom: 0; left: 0; right: 0; top: auto; width: auto; height: auto; flex-direction: row; padding: 0; z-index: 20; border-top: 2px solid var(--pond-reed); padding-bottom: env(safe-area-inset-bottom); }
   .rail .logo, .rail .statusbox { display: none; }
@@ -122,7 +123,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .tile.hot .n { color: var(--koi); } .tile.good .n { color: var(--lily); }
 .row-between { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .chips { display: flex; gap: 8px; flex-wrap: wrap; }
-.searchbar { display: flex; gap: 8px; flex: 1 1 320px; max-width: 560px; }
+.searchbar { display: flex; gap: 8px; flex: 1 1 320px; max-width: 560px; min-width: 0; }
 .searchbar input { flex: 1; min-width: 0; min-height: 48px; border: 0; background: var(--pond-deep); color: var(--foam); font-family: var(--font-body); font-size: 17px; padding: 0 14px; outline: 2px solid var(--pond-reed); outline-offset: -2px; }
 .searchbar input:focus { outline-color: var(--teal); }
 table.tbl { width: 100%; border-collapse: collapse; }
@@ -155,7 +156,7 @@ table.tbl { width: 100%; border-collapse: collapse; }
 .press:active { transform: translate(2px, 2px); }
 .btn.bump { animation: bump .36s steps(3); }
 @keyframes bump { 0% { transform: translate(0) } 33% { transform: translate(0,-4px) } 66% { transform: translate(0,2px) } 100% { transform: translate(0) } }
-.htmx-request .tblwrap, .htmx-request.tblwrap { opacity: .6; }
+.htmx-request .tblwrap, .htmx-request.tblwrap, #rows.htmx-request { opacity: .6; }
 .htmx-indicator { opacity: 0; } .htmx-request .htmx-indicator { opacity: 1; }
 .toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); background: var(--foam); color: var(--pond-deep); font-family: var(--font-display); padding: 12px 18px; z-index: 60; animation: toast 2.6s steps(8) forwards; }
 @keyframes toast { 0% { transform: translate(-50%, 16px); opacity: 0 } 12% { transform: translate(-50%, 0); opacity: 1 } 85% { opacity: 1 } 100% { opacity: 0 } }
@@ -190,7 +191,16 @@ html[data-quiet] .rip-f2 { opacity: 1; }
 kbd { font-family: var(--font-label); font-size: 10px; letter-spacing: 1px; background: var(--pond-deep); color: var(--teal-light); padding: 2px 6px; outline: 2px solid var(--pond-reed); outline-offset: -2px; white-space: nowrap; }
 .pondfoot { display: flex; gap: 8px; flex-wrap: wrap; padding: 8px 32px 28px; margin-top: auto; }
 .pondfoot .chip { min-height: 36px; }
-@media (max-width: 760px) { .pondfoot { padding: 8px 16px 88px; } .pondfoot [data-open] { display: none; } }
+@media (max-width: 760px) { .pondfoot { padding: 8px 16px 88px; } .pondfoot [data-open] { display: none; } }  /* phones get Jump to and the shelf in the top bar */
+/* phone top bar: status on the left, Jump to and the shelf on the right */
+.phone-status { align-items: center; flex-wrap: nowrap; } .ps-st { display: flex; gap: 4px 14px; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; }
+.ps-go { display: flex; gap: 6px; margin-left: auto; flex: none; } .ps-go .chip { min-height: 40px; padding: 0 12px; font-size: 11px; white-space: nowrap; }
+/* library sort picker: always in Covers, phones only in Table (wider screens sort by the column headers) */
+.sortpick { display: inline-flex; align-items: center; gap: 8px; }
+.sortpick select { font-family: var(--font-label); font-size: 12px; letter-spacing: 1px; min-height: var(--tap); padding: 0 10px; border: 0; background: var(--pond-shallow); color: var(--foam); outline: 2px solid var(--pond-reed); outline-offset: -2px; }
+.sortpick select:focus-visible { outline: 3px solid var(--teal-light); outline-offset: -3px; }
+.js .nojs { display: none; }
+@media (min-width: 761px) { .sortpick.phone-only { display: none; } }
 dialog.sheet { border: 0; padding: 0; background: var(--pond-shallow); color: var(--foam); width: min(560px, calc(100vw - 32px)); margin: 12vh auto auto; outline: 2px solid var(--pond-reed); outline-offset: -2px; }
 dialog.sheet::backdrop { background: rgba(6, 20, 26, .72); }
 .sheet-in { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
@@ -242,7 +252,7 @@ details.why summary:hover { color: var(--teal-light); } details.why p { margin: 
 .progcell .meter { flex: 1; } .pct { font-family: var(--font-label); font-size: 11px; letter-spacing: 1px; color: var(--mist); min-width: 38px; text-align: right; font-weight: 400; }
 .tbl tr.whole .pct { color: var(--teal-light); } .tbl td.hot { color: var(--koi); } .tbl td.hot span { color: var(--koi); }
 @media (max-width: 760px) {
-  .tblwrap { overflow: visible; background: none; } .tbl, .tbl tbody { display: block; } .tbl thead { position: absolute; left: -9999px; }
+  .tblwrap { overflow: visible; background: none; } .tbl, .tbl tbody { display: block; } .tbl thead { display: none; }  /* the sort picker stands in for the headers */
   .tbl tr { display: grid; grid-template-columns: repeat(4, auto) 1fr; align-items: center; background: var(--pond-shallow); margin-bottom: 10px; padding: 4px 0 8px; }
   .tbl td { border: 0; display: block; } .tbl td.who { grid-column: 1 / -1; } .tbl td.prog { grid-column: 1 / -1; order: 5; }
   .tbl td.num { text-align: left; } .tbl td.num > span { padding: 4px 14px; min-height: 0; }
@@ -290,9 +300,9 @@ a.tile:hover { background: var(--pond-reed); transform: translateY(-2px); color:
 html[data-text="large"] .shell { zoom: 1.12; } html[data-text="larger"] .shell { zoom: 1.28; }
 
 /* ---- loading shimmer while HTMX swaps rows ---- */
-.htmx-request .tbl tbody tr td { background-image: linear-gradient(90deg, transparent, rgba(159,242,223,.07), transparent); background-size: 200% 100%; animation: shimmer 1s steps(8) infinite; }
+.htmx-request .tbl tbody tr td, #rows.htmx-request tr td { background-image: linear-gradient(90deg, transparent, rgba(159,242,223,.07), transparent); background-size: 200% 100%; animation: shimmer 1s steps(8) infinite; }
 @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
-@media (prefers-reduced-motion: reduce) { .htmx-request .tbl tbody tr td, .steps li.now { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .htmx-request .tbl tbody tr td, #rows.htmx-request tr td, .steps li.now { animation: none; } }
 
 .chip b { margin-left: 6px; font-weight: 400; color: var(--teal-light); }
 @media (max-width: 760px) {
@@ -332,3 +342,9 @@ html[data-text="large"] .shell { zoom: 1.12; } html[data-text="larger"] .shell {
 .findbar input { flex: 1; min-width: 0; min-height: 40px; border: 0; background: var(--pond-base); color: var(--foam); font-family: var(--font-body); font-size: 16px; padding: 0 10px; }
 .nofind { display: none !important; }
 .tracks.log li > .label, .tracks.log li > time, .tracks.log li > .chip { flex: none; white-space: nowrap; }
+
+/* ---- keyboard focus on pixel-notched boxes ---------------------------------------------------------------------
+   .notch clips everything outside the box, so the usual outside ring never shows. Draw it inside instead: a light edge
+   with a dark band under it, which reads on teal buttons and dark chips alike. Last in the file so it beats the
+   pressed-chip outline. */
+.notch:focus-visible { outline: 3px solid var(--teal-light); outline-offset: -3px; box-shadow: inset 0 0 0 5px var(--pond-deep); }
