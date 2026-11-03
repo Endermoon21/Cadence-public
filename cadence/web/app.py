@@ -1,0 +1,293 @@
+"""FastAPI app for the koi-pond UI. Server-rendered Jinja; HTMX swaps fragments; no build step.
+
+The UI only reads the ledger (opened read-only) and never starts a download: `fetch --execute` stays a CLI
+decision. Run it with `python -m cadence.web` (see __main__.py)."""
+from __future__ import annotations
+
+import os
+import random
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from cadence.web import data, diagnostics
+from cadence.web.covers import cover
+
+HERE = Path(__file__).parent
+DEFAULT_DB = HERE.parents[1] / "data" / "cadence.db"  # same default as the CLI: project root, not the cwd
+
+WISDOM = ["A tidy library is a pond with the lily pads in the right places.",
+          "Nothing was deleted today. Nothing was overwritten either.",
+          "Every album you own is a koi that stayed.",
+          "The best fish are slow. So is a good rip.",
+          "Lossless is a state of mind. Also a codec.",
+          "If the water is still, the music is probably playing."]
+
+NAV = [("inbox", "/", "Inbox"), ("library", "/library", "Library"), ("add", "/add", "Add"),
+       ("activity", "/activity", "Activity"), ("fiio", "/fiio", "FiiO")]
+
+
+def ago(seconds) -> str:
+    """'under a minute', '4 min', '3 h', '2 d' for a duration in seconds."""
+    s = int(seconds or 0)
+    if s < 60:
+        return "under a minute"
+    if s < 3600:
+        return f"{round(s / 60)} min"
+    if s < 86400:
+        return f"{round(s / 3600)} h"
+    return f"{round(s / 86400)} d"
+
+
+def short_ago(seconds) -> str:
+    """'NOW', '12M AGO', '3H AGO', '2D AGO' for the status rail; '?' when unknown."""
+    if seconds is None:
+        return "?"
+    s = max(0, int(seconds))
+    if s < 60:
+        return "NOW"
+    if s < 3600:
+        return f"{s // 60}M AGO"
+    if s < 86400:
+        return f"{s // 3600}H AGO"
+    return f"{s // 86400}D AGO"
+
+
+def create_app(db_path: str | Path | None = None) -> FastAPI:
+    db_path = db_path or os.environ.get("CADENCE_DB") or DEFAULT_DB
+    app = FastAPI(title="Cadence", docs_url=None, redoc_url=None, openapi_url=None)
+    app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+    templates = Jinja2Templates(directory=HERE / "templates")
+    templates.env.filters["cover"] = cover
+    templates.env.filters["ago"] = ago
+    templates.env.filters["shq"] = data.shq
+    templates.env.filters["short_ago"] = short_ago
+    templates.env.filters["source_words"] = lambda s: data.SOURCE_WORDS.get(s, s or "an unknown source")
+    templates.env.globals["wisdom"] = lambda: random.choice(WISDOM)
+
+    def render(request: Request, name: str, conn, active: str, status_code: int = 200, **ctx) -> HTMLResponse:
+        return templates.TemplateResponse(request, name, {"nav": NAV, "active": active, "status": data.status(conn),
+                                                          "ledger": conn is not None, "pondstate": data.pond_state(conn), "alerts": diagnostics.alerts(), **ctx},
+                                          status_code=status_code)
+
+    def with_conn(fn):
+        """Run fn(conn) with a read-only connection that is always closed."""
+        conn = data.open_ro(db_path)
+        try:
+            return fn(conn)
+        finally:
+            if conn is not None:
+                conn.close()
+
+    @app.get("/", response_class=HTMLResponse)
+    def inbox(request: Request):
+        return with_conn(lambda c: render(request, "inbox.html", c, "inbox", inbox=data.inbox(c),
+                                          fresh=data.new_releases(c, days=30, limit=6)))
+
+    @app.get("/new", response_class=HTMLResponse)
+    def new(request: Request, show: str = "all", scope: str = "followed"):
+        show = show if show in ("all", "missing", "upcoming") else "all"
+        return with_conn(lambda c: render(request, "new.html", c, "inbox", show=show,
+                                          feed=data.new_releases(c, scope=scope, show=show)))
+
+    @app.get("/library", response_class=HTMLResponse)
+    def library(request: Request, q: str = "", filter: str = "", sort: str = "name", view: str = "table"):
+        def go(c):
+            rows = data.library(c, q, filter, sort)
+            return render(request, "library.html", c, "library", rows=rows, q=q, filter=filter, sort=sort,
+                          view="grid" if view == "grid" else "table")
+        return with_conn(go)
+
+    @app.get("/library/rows", response_class=HTMLResponse)
+    def library_rows(request: Request, q: str = "", filter: str = "", sort: str = "name", view: str = "table"):
+        """HTMX fragment: just the table body (or the covers, view=grid), so typing in the search box never reloads
+        the page."""
+        def go(c):
+            rows = data.library(c, q, filter, sort)
+            name = "_library_cards.html" if view == "grid" else "_library_rows.html"
+            return templates.TemplateResponse(request, name, {"rows": rows, "q": q})
+        return with_conn(go)
+
+    @app.get("/library.csv")
+    def library_csv(q: str = "", filter: str = "", sort: str = "name"):
+        """The library table as CSV, for a spreadsheet. Honours the same search, filter and sort as the page."""
+        import csv
+        import io
+
+        def go(c):
+            buf = io.StringIO()
+            w = csv.writer(buf)
+            w.writerow(["artist", "owned", "total", "missing", "lossy", "unlinked_files"])
+            for r in data.library(c, q, filter, sort):
+                w.writerow([r["artist"], r["recordings_owned"], r["recordings_total"], r["missing"], r["lossy"], r["unmatched_files"]])
+            return Response(buf.getvalue(), media_type="text/csv",
+                            headers={"Content-Disposition": 'attachment; filename="cadence-library.csv"'})
+        return with_conn(go)
+
+    @app.get("/missing.csv")
+    def missing_csv(artist: int = 0):
+        """Missing recordings as CSV: one artist (?artist=ID) or everyone with something missing."""
+        import csv
+        import io
+
+        def go(c):
+            buf = io.StringIO()
+            w = csv.writer(buf)
+            w.writerow(["artist", "recording", "variant", "releases", "isrc", "duration_s"])
+            w.writerows(data.missing_rows(c, artist or None))
+            return Response(buf.getvalue(), media_type="text/csv",
+                            headers={"Content-Disposition": 'attachment; filename="cadence-missing.csv"'})
+        return with_conn(go)
+
+    @app.get("/activity.csv")
+    def activity_csv():
+        """Recent finished jobs, failures first, as CSV."""
+        import csv
+        import io
+
+        def go(c):
+            act = data.activity(c, limit=200)
+            buf = io.StringIO()
+            w = csv.writer(buf)
+            w.writerow(["state", "kind", "target", "stage", "attempts", "error", "asked", "received", "updated_at"])
+            for j in sorted(act["recent"], key=lambda j: j["state"] != "failed"):
+                w.writerow([j["state"], j["kind"], j["target"], j["stage"], j["attempts"], j["error"] or "", j["asked"] or "", j["got"] or "", j["updated_at"]])
+            return Response(buf.getvalue(), media_type="text/csv",
+                            headers={"Content-Disposition": 'attachment; filename="cadence-activity.csv"'})
+        return with_conn(go)
+
+    @app.get("/api/missing")
+    def api_missing(ids: str = ""):
+        wanted = [int(i) for i in ids.split(",") if i.strip().isdigit()]
+        return with_conn(lambda c: JSONResponse({"text": data.missing_text(c, wanted)}))
+
+    @app.get("/api/status")
+    def api_status():
+        return with_conn(lambda c: JSONResponse(data.live_status(c), headers={"Cache-Control": "no-store"}))
+
+    @app.get("/lossy", response_class=HTMLResponse)
+    def lossy(request: Request):
+        return with_conn(lambda c: render(request, "lossy.html", c, "inbox", held=data.held(c)))
+
+    @app.get("/diagnostics", response_class=HTMLResponse)
+    def diag(request: Request):
+        def go(c):
+            d = diagnostics.collect(c, str(db_path))
+            return render(request, "diagnostics.html", c, "inbox", d=d, report=diagnostics.report_text(d))
+        return with_conn(go)
+
+    @app.get("/diagnostics.txt")
+    def diag_txt():
+        return with_conn(lambda c: Response(diagnostics.report_text(diagnostics.collect(c, str(db_path))), media_type="text/plain",
+                                            headers={"Content-Disposition": 'attachment; filename="cadence-diagnostics.txt"'}))
+
+    @app.exception_handler(Exception)
+    async def crash(request: Request, exc: Exception):
+        """A friendly page instead of a bare 500. The message is not shown (it can name paths); a short reference is
+        logged with the full traceback so the two can be matched."""
+        import logging
+        import uuid
+        ref = uuid.uuid4().hex[:8]
+        logging.getLogger("cadence.web").error("unhandled error %s on %s", ref, request.url.path, exc_info=exc)
+        return render(request, "error.html", None, "inbox", status_code=500, ref=ref, kind=type(exc).__name__)
+
+    def wants_page(request: Request) -> bool:
+        """A browser asking for a page (not a static file, the JSON API or a script)."""
+        path = request.url.path
+        return (request.method == "GET" and not path.startswith(("/static/", "/api/"))
+                and "text/html" in request.headers.get("accept", ""))
+
+    def not_found(request: Request) -> HTMLResponse:
+        try:
+            return with_conn(lambda c: render(request, "missing.html", c, "", status_code=404))
+        except Exception:                          # a broken ledger still gets the page, without the rail status
+            return render(request, "missing.html", None, "", status_code=404)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, exc: StarletteHTTPException):
+        """The pond's own 'not found' page for a mistyped address; everything else (405, static files, the API) keeps
+        FastAPI's short answer."""
+        if exc.status_code == 404 and wants_page(request):
+            return await run_in_threadpool(not_found, request)   # it reads the ledger, so keep it off the event loop
+        return await http_exception_handler(request, exc)
+
+    @app.exception_handler(RequestValidationError)
+    async def bad_params(request: Request, exc: RequestValidationError):
+        """/artist/abc and friends: for a page that is just an address that leads nowhere."""
+        if wants_page(request):
+            return await run_in_threadpool(not_found, request)
+        return await request_validation_exception_handler(request, exc)
+
+    @app.get("/offline", response_class=HTMLResponse)
+    def offline(request: Request):
+        return render(request, "offline.html", None, "inbox")
+
+    @app.get("/artist/{artist_id}", response_class=HTMLResponse)
+    def artist(request: Request, artist_id: int):
+        def go(c):
+            d = data.artist(c, artist_id)
+            if d is None:
+                return render(request, "missing.html", c, "library", status_code=404)
+            return render(request, "artist.html", c, "library", a=d)
+        return with_conn(go)
+
+    @app.get("/add", response_class=HTMLResponse)
+    def add(request: Request, q: str = ""):
+        def go(c):
+            hits = data.library(c, q) if q.strip() else []
+            return render(request, "add.html", c, "add", q=q, hits=hits[:20], pond_artists=[] if q.strip() else data.artist_index(c)[:12])
+        return with_conn(go)
+
+    @app.get("/activity", response_class=HTMLResponse)
+    def activity(request: Request):
+        return with_conn(lambda c: render(request, "activity.html", c, "activity", act=data.activity(c)))
+
+    @app.get("/activity/live", response_class=HTMLResponse)
+    def activity_live(request: Request):
+        """HTMX fragment polled while something is fetching, so the page stays alive without a reload."""
+        return with_conn(lambda c: templates.TemplateResponse(request, "_activity_live.html", {"act": data.activity(c)}))
+
+    @app.get("/api/artists")
+    def api_artists():
+        """Feeds the command palette (Ctrl/Cmd+K)."""
+        return JSONResponse(with_conn(data.artist_index), headers={"Cache-Control": "no-cache"})
+
+    @app.get("/surprise")
+    def surprise():
+        """Cast a net: jump to a random artist that has something missing."""
+        aid = with_conn(data.random_artist)
+        return RedirectResponse(f"/artist/{aid}" if aid else "/library", status_code=303)
+
+    @app.get("/fiio", response_class=HTMLResponse)
+    def fiio(request: Request):
+        return with_conn(lambda c: render(request, "fiio.html", c, "fiio", cards=data.card(c)))
+
+    @app.get("/healthz")
+    def healthz():
+        return JSONResponse({"ok": True})
+
+    @app.get("/manifest.webmanifest")
+    def manifest():
+        return JSONResponse({
+            "name": "Cadence", "short_name": "Cadence", "start_url": "/", "scope": "/", "display": "standalone",
+            "background_color": "#0B1F26", "theme_color": "#0B1F26",
+            "description": "A quiet pond for your music.",
+            "icons": [{"src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
+                      {"src": "/static/icon-maskable.svg", "sizes": "any", "type": "image/svg+xml",
+                       "purpose": "maskable"}]},
+            media_type="application/manifest+json")
+
+    @app.get("/sw.js")
+    def service_worker():
+        """Served from the root so its scope covers the whole app."""
+        return Response((HERE / "static" / "sw.js").read_text(), media_type="text/javascript",
+                        headers={"Cache-Control": "no-cache"})
+
+    return app

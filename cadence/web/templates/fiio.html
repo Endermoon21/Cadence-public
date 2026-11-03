@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "_pond.html" import empty with context %}
+{% from "_sprites.html" import tape with context %}
+{% block title %}FiiO · Cadence{% endblock %}
+{% block body %}
+<div class="content">
+  <h1 style="font-size:36px;text-shadow:4px 4px 0 var(--pond-deep)">FiiO card</h1>
+  {% if cards %}
+  <section class="stack">
+    {% for c in cards %}
+    <article class="card notch bevel">
+      <div class="row-between"><span class="tag">REGISTERED CARD</span><span aria-hidden="true">{{ tape(1, playing=False) }}</span></div>
+      <h3>{{ c.label or 'Unnamed card' }}</h3>
+      <p>{% if c.capacity %}{{ (c.capacity / 1024**3)|round(0)|int }} GiB{% endif %}{% if c.budget %} · budget {{ (c.budget / 1024**3)|round(0)|int }} GiB{% endif %}{% if c.last_seen %} · last seen {{ c.last_seen }}{% endif %}</p>
+    </article>
+    {% endfor %}
+  </section>
+  {% else %}
+    {% call empty("No card in the pond", "tape") %}
+      <p>Plug in the Echo Mini card and Cadence will ask before it registers it. Syncing is not built yet; nothing on a card is ever deleted without you confirming.</p>
+    {% endcall %}
+  {% endif %}
+</div>
+{% endblock %}

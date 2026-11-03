@@ -13,7 +13,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["pytest", "httpx"]
+web = ["fastapi", "jinja2", "uvicorn"]
 
 [project.scripts]
 cadence = "cadence.cli:main"
@@ -22,7 +23,7 @@ cadence = "cadence.cli:main"
 include = ["cadence*"]
 
 [tool.setuptools.package-data]
-cadence = ["ledger/migrations/*.sql"]
+cadence = ["ledger/migrations/*.sql", "web/templates/*.html", "web/static/*", "web/static/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
