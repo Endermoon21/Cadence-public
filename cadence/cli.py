@@ -915,6 +915,14 @@ def cmd_card(args, conn) -> int:
             picks.set_budget(conn, None if args.size.lower() == "none" else picks.parse_size(args.size))
             print(f"card: budget {picks.human(picks.budget(conn))}")
             return 0
+        elif args.sub == "format":
+            from cadence.card import fiio
+            fiio.set_format(conn, args.fmt)
+            print("card: lossless albums go on the card as " + ("FLAC, hi-res reduced to 16-bit 44.1/48 kHz"
+                                                                 if args.fmt == "flac" else "MP3 V0 (space mode)"))
+            return 0
+        elif args.sub == "build":
+            return _card_build(args, conn)
         elif args.sub == "default":
             picks.set_default(conn, args.mode)
             print(f"card: albums without a rule are {'on' if args.mode == 'include' else 'off'} the card")
@@ -938,11 +946,49 @@ def cmd_card(args, conn) -> int:
     elif args.sub == "plan":
         for a in p["chosen"]:
             print(f"{'fits     ' if a.fits else 'won\'t fit'}  {a.key}  ({picks.human(a.bytes)}, by {a.why})")
-    print(f"card: {len(p['fits'])} album(s), {picks.human(p['bytes'])} of {picks.human(p['budget'])}"
+    print(f"card: {len(p['fits'])} album(s), {picks.human(p['bytes'])} of {picks.human(p['budget'])}, "
+          f"{p['tracks']} of {p['max_tracks']} tracks"
           + (f"; {len(p['wont_fit'])} chosen album(s) won't fit: " + ", ".join(a.key for a in p["wont_fit"][:10])
              + (" ..." if len(p["wont_fit"]) > 10 else "") if p["wont_fit"] else "")
           + f"; albums without a rule are {'on' if p['default'] == 'include' else 'off'} the card")
     return 0
+
+
+def _card_build(args, conn) -> int:
+    from cadence.card import fiio
+    library, out = os.environ.get("CADENCE_LIBRARY"), args.out or os.environ.get("CADENCE_CARD_DIR")
+    if not library or not out:
+        print("card: set CADENCE_LIBRARY and CADENCE_CARD_DIR (or --out): the card copy is built there", file=sys.stderr)
+        return 2
+    if os.path.realpath(out).startswith(os.path.realpath(library) + os.sep) or \
+            os.path.realpath(out) == os.path.realpath(library):
+        print("card: the card directory must be outside the library", file=sys.stderr)
+        return 2
+    shown = [0]
+
+    def progress(what, rel):
+        if what in ("foreign", "failed", "missing", "pruned") or shown[0] < args.show:
+            print(f"  {what:<9} {rel}")
+            shown[0] += what not in ("foreign", "failed", "missing", "pruned")
+    try:
+        res = fiio.build(conn, library, out, execute=args.execute, prune=args.prune, progress=progress)
+    except RuntimeError as exc:
+        print(f"card: {exc}", file=sys.stderr)
+        return 2
+    p = fiio.profile(conn)
+    print(f"card build ({p.format}, covers {p.cover_px}px): " + ", ".join(f"{v} {k.replace('_', ' ')}"
+                                                                         for k, v in res.items() if k != "bytes" and v)
+          + f"; card copy {picks_human(res['bytes'])}" + ("" if args.execute else " (estimated; dry run: add --execute)"))
+    if res["foreign"]:
+        print(f"card: {res['foreign']} file(s) already in {out} were not made by Cadence and were left alone")
+    if res["stale"] and not args.prune:
+        print(f"card: {res['stale']} file(s) Cadence made earlier are no longer chosen (--prune --execute removes them)")
+    return 1 if res["failed"] else 0
+
+
+def picks_human(n):
+    from cadence.card.picks import human
+    return human(n)
 
 
 def _positive_float(v: str) -> float:
@@ -1150,6 +1196,18 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(fn=cmd_card)
     s = card.add_parser("default", help="whether albums without any rule go on the card")
     s.add_argument("mode", choices=("include", "exclude"))
+    s.set_defaults(fn=cmd_card)
+    s = card.add_parser("format", help="how lossless albums go on the card: flac (default: 16-bit, 44.1/48 kHz) or "
+                                       "mp3 (V0, to fit more)")
+    s.add_argument("fmt", choices=("flac", "mp3"))
+    s.set_defaults(fn=cmd_card)
+    s = card.add_parser("build", help="make the card-ready copy of the chosen albums (transcode, tags, covers, lyrics); "
+                                      "dry run unless --execute")
+    s.add_argument("--out", metavar="DIR", help="the card directory (default: $CADENCE_CARD_DIR), outside the library")
+    s.add_argument("--execute", action="store_true", help="really write the files")
+    s.add_argument("--prune", action="store_true", help="with --execute: remove files Cadence made for albums no "
+                                                         "longer chosen (never anything it did not make)")
+    s.add_argument("--show", type=int, default=20, metavar="N", help="list the first N files (default 20)")
     s.set_defaults(fn=cmd_card)
     s = card.add_parser("plan", help="what fits the budget, in fill order; --files lists the files to copy")
     s.add_argument("--files", action="store_true")

@@ -39,6 +39,7 @@ class Album:
     chosen: bool = False
     why: str = "default"   # 'album' | 'artist' | 'default': which rule decided
     fits: bool | None = None
+    source_bytes: int = 0  # the library files; `bytes` is the estimated card copy (card/fiio.py)
 
 
 def split(path: str) -> tuple[str, str]:
@@ -78,14 +79,20 @@ def human(n: int | None) -> str:
     return f"{n:.2f} TiB"
 
 
+DEFAULT_BUDGET = 115 * 1024 ** 3  # the owner's 128 GB card shows about 119 GiB on exFAT; ~4 GiB stays free
+
+
 def budget(conn) -> int | None:
+    """Bytes to fill: the setting, else DEFAULT_BUDGET; 'none' means no limit."""
     v = get_setting(conn, BUDGET_KEY)
-    return int(v) if v else None
+    if v == "none":
+        return None
+    return int(v) if v else DEFAULT_BUDGET
 
 
 def set_budget(conn, size: int | None) -> None:
     if size is None:
-        conn.execute("DELETE FROM setting WHERE key = ?", (BUDGET_KEY,))
+        set_setting(conn, BUDGET_KEY, "none")
     else:
         if size <= 0:
             raise PickError("budget must be more than 0")
@@ -96,15 +103,19 @@ def set_budget(conn, size: int | None) -> None:
 
 def albums(conn: sqlite3.Connection) -> list[Album]:
     """Every album folder in the ledger with its size, decided by the rules."""
+    from cadence.card import fiio
+    prof = fiio.profile(conn)
     out: dict[str, Album] = {}
-    for r in conn.execute("SELECT path, size, lossy FROM file"):
+    for r in conn.execute("SELECT path, size, lossy, codec, sample_rate, bit_depth, duration_s FROM file"):
         artist, key = split(r["path"])
         a = out.get(key)
         if a is None:
             title = key.split("/", 1)[1] if "/" in key else "(loose files)"
             a = out[key] = Album(key, artist, title, 0, 0, 0)
         a.files += 1
-        a.bytes += r["size"] or 0
+        a.source_bytes += r["size"] or 0
+        a.bytes += fiio.estimate(r["size"], r["codec"], r["lossy"], r["sample_rate"], r["bit_depth"], r["duration_s"],
+                                 prof)
         a.lossy += r["lossy"] == 1
     rules = {(r["scope"], r["key"]): r["mode"] for r in conn.execute(
         "SELECT scope, key, mode FROM card_pick WHERE profile = ?", (PROFILE,))}
@@ -121,15 +132,18 @@ def albums(conn: sqlite3.Connection) -> list[Album]:
 
 def plan(conn: sqlite3.Connection) -> dict:
     """{albums, chosen, fits, wont_fit, bytes, budget, default}: the chosen albums in fill order, each marked fits."""
+    from cadence.card import fiio
     every = albums(conn)
-    cap = budget(conn)
+    cap, max_tracks = budget(conn), fiio.profile(conn).max_tracks
     chosen = sorted((a for a in every if a.chosen), key=lambda a: (_RANK[a.why], a.key.casefold()))
-    used = 0
-    for a in chosen:
-        a.fits = cap is None or used + a.bytes <= cap
+    used = tracks = 0
+    for a in chosen:  # bytes are the card copy's (estimated); the player's library also stops at max_tracks
+        a.fits = (cap is None or used + a.bytes <= cap) and tracks + a.files <= max_tracks
         used += a.bytes if a.fits else 0
+        tracks += a.files if a.fits else 0
     return {"albums": every, "chosen": chosen, "fits": [a for a in chosen if a.fits],
-            "wont_fit": [a for a in chosen if not a.fits], "bytes": used, "budget": cap, "default": default_mode(conn)}
+            "wont_fit": [a for a in chosen if not a.fits], "bytes": used, "budget": cap, "default": default_mode(conn),
+            "tracks": tracks, "max_tracks": max_tracks}
 
 
 def _known(conn, scope: str, key: str) -> bool:

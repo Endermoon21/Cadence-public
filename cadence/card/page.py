@@ -22,7 +22,7 @@ def state(conn) -> dict:
         "artists": {k: ("all" if all(a.chosen for a in v) else "some" if any(a.chosen for a in v) else "none")
                     for k, v in by_artist.items()},
         "bytes": p["bytes"], "budget": p["budget"], "used": human(p["bytes"]), "cap": human(p["budget"]),
-        "chosen": len(p["chosen"]), "wont_fit": [a.key for a in p["wont_fit"]], "default": p["default"],
+        "chosen": len(p["chosen"]), "tracks": p["tracks"], "max_tracks": p["max_tracks"], "wont_fit": [a.key for a in p["wont_fit"]], "default": p["default"],
     }
 
 
@@ -88,6 +88,7 @@ function paint(){
   m.firstElementChild.style.width=S.budget?Math.min(100,100*S.bytes/S.budget)+'%':'0';
   m.classList.toggle('over',S.wont_fit.length>0);
   document.getElementById('sum').textContent=S.chosen+' album(s) chosen · '+S.used+' of '+S.cap+
+    ' · '+S.tracks+' of '+S.max_tracks+' tracks'+
     (S.wont_fit.length?' · '+S.wont_fit.length+" ticked but won't fit":'')+
     (S.default==='include'?' · albums with no tick of their own go on the card':'');
 }
