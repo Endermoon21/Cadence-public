@@ -20,8 +20,10 @@ Cadence is a **private music ledger and fetcher for one person** (the owner, "th
 | FiiO card copy (`card build`: 16-bit FLAC, clean tags, baseline covers, .lrc; `docs/FIIO.md`) | Built; never tried on the player. Copying to the card is still manual (rsync) |
 | Release watcher (`follow`, `watch`), lossless waits and `upgrade`, `dupes` | Built (migration 013); not scheduled anywhere yet |
 | Manual search (`search`, `grab`, `/search` page of `serve`) | Built (migration 014); never run against real Tidal or slskd |
-| FiiO card copy agent, scheduler, post-placement hooks | Not built |
-| M2 exit test (a fetched release visible in Music Assistant, Jellyfin and Navidrome) | Not met |
+| Post-placement hooks (`hooks`: Music Assistant sync, Jellyfin path update, Navidrome scan, HA webhook) | Built; run after every fetch, approval and grab; never tried against the real servers |
+| Library rescan (`scan`), ledger backups (`backup`), health alerts (`health`), scheduled jobs (`deploy/cadence/cadence-job.sh`) | Built; not scheduled on Unraid yet |
+| FiiO card copy agent (`deploy/mac/cadence-card-sync.sh`, launchd StartOnMount, marked card only, never deletes) | Built; tested on Linux with fake volumes, never on the Mac |
+| M2 exit test (a fetched release visible in Music Assistant, Jellyfin and Navidrome) | Not met (needs a real run) |
 | Full fetch run on Unraid | Stopped early: 7 placed, 89 held as AAC, 1 failed. Not restarted. |
 
 ---
@@ -58,7 +60,7 @@ git switch fetch-ledger-planner
 ```bash
 cd ~/music-manager
 python3.13 -m venv .venv && .venv/bin/pip install -e '.[dev]'   # deps: tidalapi==0.8.11, mutagen; dev: pytest
-.venv/bin/python -m pytest -q                                   # 924 tests, ~75 s, zero live network
+.venv/bin/python -m pytest -q                                   # 934 tests, ~75 s, zero live network
 .venv/bin/python -m cadence --help
 ```
 
@@ -346,6 +348,11 @@ Lidarr's interactive search for one release's missing tracks (`plan_missing(rele
 | `waiting [--days N]` | tracks with no lossless copy yet and their next try; set the wait | no |
 | `search ARTIST ALBUM \| --release-id ID [--no-probe] [--no-soulseek]` | manual search: every source's offers for the release's missing tracks, with quality, coverage and rejections | Tidal playbackinfo, slskd search |
 | `grab ID [--execute]` | fetch one manual search result (dry run unless `--execute`) | only with `--execute` |
+| `scan [--execute] [--forget-missing]` | record files added to the library by hand (and changed or gone ones), then link them; reads the library only | no |
+| `backup [--dir D] [--keep N]` | copy the ledger to `backups/cadence-<time>.db`, keep the newest 14 (only its own files are removed) | no |
+| `health [--url URL] [--send] [--record-failure JOB:EXIT]` | serve down, no recent backup, gate paused, new failure events, library disk nearly full; exit 1 if any; ntfy once per change | no |
+| `hooks [--send ARTIST/ALBUM]` | which media servers are told about new files; `--send` tests them | `--send` only |
+| `fallbacks [NAME...]` | preflight of Soulseek (VPN, slskd) and OrpheusDL; downloads nothing | yes (LAN) |
 | `dupes [--artist NAME] [--all] [--paths]` | recordings held more than once and which copy to keep (read-only) | no |
 | `audit-tags` | album-artist tags a primary-artist rule would change (read-only) | no |
 | `gate-status` | is the Tidal gate paused | no |
@@ -368,6 +375,12 @@ Lidarr's interactive search for one release's missing tracks (`plan_missing(rele
 | `CADENCE_GLUETUN_URL`, `CADENCE_GLUETUN_API_KEY` | required for soulseek (VPN gate) |
 | `CADENCE_SLSKD_VPN` | only `off` is valid: explicit opt-out of the VPN gate |
 | `CADENCE_SPECTRAL_CHECK` | fake-FLAC check: `soulseek` (default), `all`, `off` |
+| `CADENCE_MA_URL`, `CADENCE_MA_TOKEN` | Music Assistant `music/sync` after placing |
+| `CADENCE_JELLYFIN_URL`, `CADENCE_JELLYFIN_TOKEN`, `CADENCE_JELLYFIN_ROOT` | Jellyfin `Library/Media/Updated` for each placed album folder (root = the library path as Jellyfin sees it, default `/music`) |
+| `CADENCE_NAVIDROME_URL`, `CADENCE_NAVIDROME_USER`, `CADENCE_NAVIDROME_PASSWORD` | Navidrome Subsonic `startScan` (salted token; the password is never sent) |
+| `CADENCE_HA_WEBHOOK` | Home Assistant webhook, `{"event": "cadence_placed", "albums": [...]}` |
+| `CADENCE_BACKUP_DIR` | `backup` folder (default `backups/` beside the ledger) |
+| `CADENCE_HEALTH_URL` | where `health` checks serve's `/healthz` |
 | `CADENCE_API_KEY` | `serve`: Bearer key for `/api/requests` (24+ characters) |
 | `CADENCE_NTFY_URL`, `CADENCE_NTFY_TOPIC`, `CADENCE_NTFY_TOKEN` | request notifications (token optional) |
 | `CADENCE_PUBLIC_URL` | where the phone reaches `serve`; the Approve/Reject buttons POST there |
@@ -410,7 +423,7 @@ Unraid User Scripts, inside the cadence container (`docker exec cadence-serve py
 
 ## 12. Tests
 
-924 tests, ~75 s, **no live Tidal, slskd or subprocess calls** (everything external is injectable). Fakes: `tests/fakes.py` (gate, sources, fake clock), `tests/fetch_fakes.py` (fake Tidal session/HTTP, in-memory slskd, fake OrpheusDL runner), `tests/ledger_gen.py` (seeded random ledgers). `tests/test_plan_invariants.py` checks planner invariants over them (every cluster in exactly one bucket, collisions listed, no silent skips). Key files: `test_fetch_run.py`, `test_fetch_fallback.py`, `test_soulseek.py`, `test_orpheus.py`, `test_migration_007.py`, `test_grouping.py`, `test_link_review.py`, `test_matcher.py`, `test_gate.py`, `test_tidal_source.py`, `test_will_paquin_e2e.py`. Real-library checks run read-only against `m1/data/library_scan.jsonl`. Several tests assert the exact migration list (`[1..7]`); adding migration 008 means updating `test_db.py`, `test_groups.py`, `test_link_review.py`.
+934 tests, ~75 s, **no live Tidal, slskd or subprocess calls** (everything external is injectable). Fakes: `tests/fakes.py` (gate, sources, fake clock), `tests/fetch_fakes.py` (fake Tidal session/HTTP, in-memory slskd, fake OrpheusDL runner), `tests/ledger_gen.py` (seeded random ledgers). `tests/test_plan_invariants.py` checks planner invariants over them (every cluster in exactly one bucket, collisions listed, no silent skips). Key files: `test_fetch_run.py`, `test_fetch_fallback.py`, `test_soulseek.py`, `test_orpheus.py`, `test_migration_007.py`, `test_grouping.py`, `test_link_review.py`, `test_matcher.py`, `test_gate.py`, `test_tidal_source.py`, `test_will_paquin_e2e.py`. Real-library checks run read-only against `m1/data/library_scan.jsonl`. Several tests assert the exact migration list (`[1..7]`); adding migration 008 means updating `test_db.py`, `test_groups.py`, `test_link_review.py`.
 
 Process used: tests first, then a reviewer pass after each non-trivial change. The fallback work had three review rounds (wrong-track bypasses, VPN ordering, key leakage, clock skew); each finding has a regression test.
 

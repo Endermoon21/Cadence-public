@@ -283,14 +283,16 @@ def grab(conn: sqlite3.Connection, result_id: int, *, quality: str, staging, lib
         raise SearchError(f"soulseek: {problem}")
     staging, library = Path(staging), Path(library)
     ffmpeg = ffmpeg or shutil.which("ffmpeg")
-    res = Counter()
+    res, dirs = Counter(), []
     for it in items:
         done, _ = (try_fallbacks or runmod._try_fallbacks)(conn, gate, it, [pinned], staging, library, quality, ffmpeg)
         status = done[0] if done else "missed"
         res[status] += 1
+        if status in ("placed", "unrecorded") and it.album_dir not in dirs:
+            dirs.append(it.album_dir)
         out(f"  {status:<9} {it.target('.flac')}" + (f"  {done[1]}" if done and done[1] else ""))
         if pinned.disabled:
             res["stopped"] = 1
             out(f"soulseek stopped: {pinned.disabled}")
             break
-    return dict(res)
+    return {**res, "placed_dirs": dirs} if dirs else dict(res)

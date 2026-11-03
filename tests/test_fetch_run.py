@@ -74,6 +74,7 @@ def test_places_a_tagged_flac_and_records_the_file_row(flac, dirs):
     stg, lib = dirs
     dest = lib / "Neil Young/Harvest/01 - Song 1.flac"
     assert (res["placed"], res["failed"], res["stopped"]) == (1, 0, None)
+    assert res["placed_dirs"] == ["Neil Young/Harvest"]  # what the media-server hooks are told about
     assert dest.is_file() and not any(p.is_file() for p in stg.rglob("*"))  # nothing left in staging
     tags = mutagen.File(dest)
     assert {k: tags[k] for k in tags.keys()} == {"albumartist": ["Neil Young"], "title": ["Song 1"], "album": ["Harvest"],

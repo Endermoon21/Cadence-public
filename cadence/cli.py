@@ -269,6 +269,7 @@ def _fetch_execute(args, conn, plan, items, staging, library, fallbacks) -> int:
         return 1
     res = fetch_items(conn, session, gate, items, staging, library, dry_run=False, quality=args.quality, plan=plan,
                       fallbacks=fallbacks, retry_held=args.retry_held, hold_lossy=args.hold_lossy)
+    _announce(conn, res.get("placed_dirs"))
     if res["stopped"] == "paused":
         print(f"gate paused until {res['until']}")
     if res["stopped"] == "auth":
@@ -589,6 +590,137 @@ def _notifier(buttons: bool = True):
     return Ntfy(url, topic, os.environ.get("CADENCE_NTFY_TOKEN") or None), None
 
 
+_COUNTS = ("placed", "exists", "conflict", "held_lossy", "no_lossless", "via_fallback", "blocked", "failed",
+           "unrecorded", "missed", "stopped")
+
+
+def _announce(conn, dirs, out=print) -> None:
+    """Media-server rescans for the album folders a run placed files in (cadence/hooks.py); never fails the run."""
+    if dirs:
+        from cadence import hooks
+        hooks.announce(conn, list(dirs), out=out)
+
+
+def cmd_scan(args, conn) -> int:
+    from cadence.ledger import scan
+    library = args.library or os.environ.get("CADENCE_LIBRARY")
+    if not library:
+        print("scan: set CADENCE_LIBRARY (or --library)", file=sys.stderr)
+        return 2
+    if args.forget_missing and not args.execute:
+        print("scan: --forget-missing only acts with --execute; showing what is gone", file=sys.stderr)
+    shown = {"new": 0, "changed": 0, "gone": 0}
+
+    def progress(kind, rel):
+        if kind == "unreadable" or shown.get(kind, 0) < args.show:
+            print(f"  {kind:<10} {rel}")
+            shown[kind] = shown.get(kind, 0) + 1
+    try:
+        res = scan.scan(conn, library, execute=args.execute, forget_missing=args.forget_missing, progress=progress)
+    except FileNotFoundError as exc:
+        print(f"scan: {exc}", file=sys.stderr)
+        return 2
+    print(f"scan: {res['new']} new, {res['changed']} changed, {res['unchanged']} unchanged, {res['gone']} gone"
+          + (f", {res['unreadable']} unreadable (recorded without tags)" if res["unreadable"] else ""))
+    if not args.execute:
+        if res["new"] or res["changed"] or res["gone"]:
+            print("scan: dry run; nothing recorded (add --execute)")
+        return 0
+    s = res["linked"]
+    print(f"scan: recorded {res['imported']['files_new']} new and {res['imported']['files_updated']} changed file(s), "
+          f"{res['imported']['artists_created']} new artist(s); linked {s['matched']} of {s['files']} unlinked file(s)")
+    if res["gone"]:
+        print(f"scan: {res['forgotten']} ledger row(s) of missing files removed" if res["forgotten"] else
+              f"scan: {res['gone']} file(s) in the ledger are no longer in the library (rows kept; "
+              "--forget-missing removes the rows, never a file)")
+    return 0
+
+
+def cmd_backup(args, conn) -> int:
+    from cadence import ops
+    folder = args.dir or os.environ.get("CADENCE_BACKUP_DIR") or str(Path(_db_path()).expanduser().parent / "backups")
+    try:
+        res = ops.backup(conn, folder, keep=args.keep)
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f"backup: {exc}", file=sys.stderr)
+        return 1
+    print(f"backup: {res['path']}" + (f" ({len(res['removed'])} older backup(s) removed, {args.keep} kept)"
+                                      if res["removed"] else ""))
+    return 0
+
+
+def cmd_health(args, conn) -> int:
+    from cadence import ops
+    if args.record_failure:
+        job, _, code = args.record_failure.rpartition(":")
+        ops.record_failure(conn, job or args.record_failure, int(code) if code.isdigit() else -1)
+    notifier = None
+    if args.send:
+        notifier, err = _notifier(buttons=False)
+        if err or notifier is None:
+            print(f"health: {err or 'set CADENCE_NTFY_URL and CADENCE_NTFY_TOPIC to send'}", file=sys.stderr)
+            return 2
+    res = ops.check(conn, url=args.url or os.environ.get("CADENCE_HEALTH_URL"),
+                    library=os.environ.get("CADENCE_LIBRARY"))
+    for p in res["problems"]:
+        print(f"  problem  {p}")
+    for n in res["notes"]:
+        print(f"  note     {n}")
+    try:
+        sent = ops.report(conn, res, notifier)
+    except RuntimeError as exc:  # ntfy unreachable: say so, the problems are printed above
+        print(f"health: alert not sent: {exc}", file=sys.stderr)
+        sent = None
+    print(f"health: {len(res['problems'])} problem(s)" + (f"; sent '{sent}'" if sent else ""))
+    return 1 if res["problems"] else 0
+
+
+def cmd_fallbacks(args, conn) -> int:
+    """Are the fallbacks ready? Runs each one's preflight (VPN, slskd, OrpheusDL install); downloads nothing."""
+    names = args.names or [n.strip() for n in os.environ.get("CADENCE_FALLBACKS", "").split(",") if n.strip()]
+    if not names:
+        print("fallbacks: none configured (set CADENCE_FALLBACKS=soulseek,orpheus, or name them here)")
+        return 0
+    found, err = fallbacks_from_env(names)
+    if err:
+        print(f"fallbacks: {err}", file=sys.stderr)
+        return 2
+    code = 0
+    for fb in found:
+        try:
+            problem = fb.check()
+        except Exception as exc:
+            problem = f"{type(exc).__name__}: {exc}"
+        if problem:
+            print(f"  {fb.name:<9} NOT READY: {problem}")
+            code = 1
+        elif reason := getattr(fb, "disabled", None):
+            print(f"  {fb.name:<9} off: {reason}")
+            code = 1
+        else:
+            ip = getattr(fb, "public_ip", None)
+            print(f"  {fb.name:<9} ready" + (f" (VPN up, public IP {ip})" if ip else ""))
+    print("fallbacks: " + ("all ready" if code == 0 else "not all ready") + "; nothing was downloaded")
+    return code
+
+
+def cmd_hooks(args, conn) -> int:
+    from cadence import hooks
+    found, err = hooks.from_env()
+    if err:
+        print(f"hooks: {err}", file=sys.stderr)
+        return 2
+    print("hooks: " + (", ".join(h.name for h in found) if found else "none configured (see `cadence hooks --help`)"))
+    if args.send:
+        if not found:
+            return 1
+        res = hooks.announce(conn, [args.send.strip("/")], found)
+        return 0 if all(v.startswith("ok") for v in res.values()) else 1
+    if found:
+        print("hooks: --send 'Artist/Album' calls each one now for that folder")
+    return 0
+
+
 def _request_runner(quality: str):
     """(run_fetch(conn, items) -> fetch_items result, error): the real run behind an approval. Paths and fallbacks
     come from the environment, checked now so a mistake shows before anything is approved."""
@@ -610,8 +742,10 @@ def _request_runner(quality: str):
             token = os.path.expanduser(os.environ.get("CADENCE_TIDAL_TOKEN", "~/.config/tidal_dl_ng/token.json"))
             session = _login(gate, token)
             fresh, _ = fallbacks_from_env(names)  # per run: a VPN marked down in one run is asked again in the next
-            return fetch_items(conn, session, gate, items, staging, library, dry_run=False, quality=quality,
-                               fallbacks=fresh)
+            res = fetch_items(conn, session, gate, items, staging, library, dry_run=False, quality=quality,
+                              fallbacks=fresh)
+            _announce(conn, res.get("placed_dirs"))
+            return res
     return run_fetch, None
 
 
@@ -750,9 +884,11 @@ class ManualSources:
         _, r = manual.get(conn, result_id)
         self.notes = []
         with lock.held(conn, wait=True, on_wait=lambda: out("grab: waiting for another fetch to finish")):
-            return manual.grab(conn, result_id, quality=self.quality, staging=staging, library=library,
-                               gate=_gate(conn), session=self.session(conn, True) if r.source == "tidal" else None,
-                               soulseek=self.soulseek(True) if r.source == "soulseek" else None, out=out)
+            res = manual.grab(conn, result_id, quality=self.quality, staging=staging, library=library,
+                              gate=_gate(conn), session=self.session(conn, True) if r.source == "tidal" else None,
+                              soulseek=self.soulseek(True) if r.source == "soulseek" else None, out=out)
+        _announce(conn, res.get("placed_dirs"), out=out)
+        return {k: v for k, v in res.items() if k in _COUNTS and v}
 
 
 def _find_release(conn, args):
@@ -1289,6 +1425,37 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--quality", choices=QUALITIES, default=DEFAULT_QUALITY)
     s.set_defaults(fn=cmd_requests)
 
+    s = sub.add_parser("scan", help="update the ledger from the library folder (files added by hand); dry run "
+                                    "unless --execute")
+    s.add_argument("--library", help="library root (default $CADENCE_LIBRARY)")
+    s.add_argument("--execute", action="store_true", help="record new and changed files and link them")
+    s.add_argument("--forget-missing", action="store_true", help="with --execute, drop ledger rows of files that are "
+                   "gone from the library (the files are not touched)")
+    s.add_argument("--show", type=int, default=20, help="paths to list per kind (default 20)")
+    s.set_defaults(fn=cmd_scan)
+    s = sub.add_parser("backup", help="copy the ledger into the backup folder and keep the newest --keep copies")
+    s.add_argument("--dir", help="backup folder (default $CADENCE_BACKUP_DIR, else backups/ beside the ledger)")
+    s.add_argument("--keep", type=int, default=14, help="backups to keep (default 14); only cadence-<time>.db "
+                   "files this command wrote are ever removed")
+    s.set_defaults(fn=cmd_backup)
+    s = sub.add_parser("health", help="is anything wrong (serve down, no backup, failures, gate paused, disk full)? "
+                                      "exit 1 if so; --send alerts through ntfy")
+    s.add_argument("--url", help="where serve answers (default $CADENCE_HEALTH_URL), e.g. http://192.168.1.10:8765")
+    s.add_argument("--send", action="store_true", help="notify through ntfy when the problems change")
+    s.add_argument("--record-failure", metavar="JOB:EXIT", help="log a failed scheduled job first (used by "
+                   "deploy/cadence/cadence-job.sh)")
+    s.set_defaults(fn=cmd_health)
+    s = sub.add_parser("fallbacks", help="check that Soulseek (slskd behind the VPN) and OrpheusDL are ready; "
+                                         "downloads nothing")
+    s.add_argument("names", nargs="*", metavar="NAME",
+                   help=f"which to check (default $CADENCE_FALLBACKS; known: {', '.join(FALLBACK_NAMES)})")
+    s.set_defaults(fn=cmd_fallbacks)
+    s = sub.add_parser("hooks", help="which media servers are told about new files; --send tests them",
+                       description="Music Assistant (CADENCE_MA_URL, CADENCE_MA_TOKEN), Jellyfin (CADENCE_JELLYFIN_URL, "
+                       "CADENCE_JELLYFIN_TOKEN, CADENCE_JELLYFIN_ROOT), Navidrome (CADENCE_NAVIDROME_URL, _USER, "
+                       "_PASSWORD), Home Assistant (CADENCE_HA_WEBHOOK). Called after every run that placed files.")
+    s.add_argument("--send", metavar="ARTIST/ALBUM", help="announce this library folder to every hook now")
+    s.set_defaults(fn=cmd_hooks)
     s = sub.add_parser("serve", help="HTTP endpoint for Home Assistant requests and the ntfy Approve / Reject buttons")
     s.add_argument("--bind", default="127.0.0.1", help="address to listen on (default 127.0.0.1; use the LAN or "
                                                         "Tailscale address)")

@@ -134,7 +134,7 @@ def test_search_stores_results_and_a_soulseek_grab_takes_only_the_picked_files(c
         return ("placed", ""), ["soulseek"]
     out = manual.grab(conn, alice.id, quality="LOSSLESS", staging="/s", library="/l", gate=None, soulseek=sk,
                       try_fallbacks=try_fallbacks, out=lambda m: None)
-    assert out == {"placed": 2}
+    assert out == {"placed": 2, "placed_dirs": ["Will Paquin/Wonderful Life"]}
     assert [u for u, _ in sk.downloads] == ["alice", "alice"] and [t for t, _ in calls] == ["Wonderful Life", "Swimming"]
     bob = next(r for r in manual.stored(conn, main) if r.label.startswith("bob"))
     with pytest.raises(manual.SearchError, match="nothing to grab"):

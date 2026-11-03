@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Runs cadence-card-sync.sh whenever a volume is mounted. Install:
+    mkdir -p ~/bin && cp cadence-card-sync.sh ~/bin/ && chmod +x ~/bin/cadence-card-sync.sh
+    sed "s|HOME_DIR|$HOME|g" cadence-card-sync.plist > ~/Library/LaunchAgents/com.cadence.card-sync.plist
+    launchctl load ~/Library/LaunchAgents/com.cadence.card-sync.plist
+  The script itself decides whether the mounted volume is the marked Echo Mini card.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.cadence.card-sync</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>HOME_DIR/bin/cadence-card-sync.sh</string>
+  </array>
+  <key>StartOnMount</key>
+  <true/>
+  <key>StandardErrorPath</key>
+  <string>HOME_DIR/Library/Logs/cadence-card.err.log</string>
+</dict>
+</plist>

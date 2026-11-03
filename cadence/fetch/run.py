@@ -756,7 +756,7 @@ def fetch_items(conn: sqlite3.Connection, session, gate: Gate | None, items: lis
     ffmpeg = ffmpeg or shutil.which("ffmpeg")
     res = {"dry_run": False, "placed": 0, "exists": 0, "conflict": 0, "held_lossy": 0, "blocked": 0, "failed": 0,
            "skipped_dest": 0, "unrecorded": 0, "no_lossless": 0, "stopped": None, "stopped_on": None, "until": None,
-           "remaining": []}
+           "remaining": [], "placed_dirs": []}
     active = list(fallbacks or []) if quality in LOSSLESS else []  # HIGH never calls a fallback
     if fallbacks:
         res.update(via_fallback=0, vpn_down=0)
@@ -794,6 +794,8 @@ def fetch_items(conn: sqlite3.Connection, session, gate: Gate | None, items: lis
             status, note = _fetch_one(conn, session, gate, http, it, staging_dir, library_root, quality, verify, ffmpeg,
                                       active, retry_held, hold_lossy)
             res[status] += 1
+            if status in ("placed", "unrecorded") and it.album_dir not in res["placed_dirs"]:
+                res["placed_dirs"].append(it.album_dir)  # for the media-server rescans (cadence/hooks.py)
             if status == "placed" and note.startswith(VIA):
                 res["via_fallback"] += 1
             out(f"  {status:<10} {it.target_rel}" + (f"  ({note})" if note else ""))
