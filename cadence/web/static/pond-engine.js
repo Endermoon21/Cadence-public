@@ -146,7 +146,14 @@
     }
     function pick(k) {
       var mx = 60, my = 28;
-      k.tx = rr(mx, Math.max(mx + 10, W - mx)); k.ty = rr(my, Math.max(my + 10, H - my)); k.cruise = rr(k.persona.cruise[0], k.persona.cruise[1]);
+      var best = null, bs = -1e9;
+      for (var c = 0; c < 7; c++) {       // sample a few destinations and keep the most natural one: ahead, far enough, clear of the walls
+        var cx = rr(mx, Math.max(mx + 10, W - mx)), cy = rr(my, Math.max(my + 10, H - my)), dx = cx - k.x, dy = cy - k.y, dist = Math.hypot(dx, dy);
+        var turnAng = Math.abs(wrap(Math.atan2(dy, dx) - k.heading)), sc = -turnAng * 1.4 + Math.min(dist, 260) / 120 - (dist < 90 ? 3 : 0) + Math.random() * 0.6;
+        koi.forEach(function (o) { if (o !== k && Math.hypot(o.x - cx, o.y - cy) < 50) sc -= 1.2; });   // do not all pile into one spot
+        if (sc > bs) { bs = sc; best = [cx, cy]; }
+      }
+      k.tx = best[0]; k.ty = best[1]; k.cruise = rr(k.persona.cruise[0], k.persona.cruise[1]);
       // sometimes tag along behind another koi, or drift to a lily pad for a nibble
       if (Math.random() < k.persona.follow && koi.length > 1) {
         var others = koi.filter(function (o) { return o !== k; }); k.follow = others[Math.floor(Math.random() * others.length)]; k.followT = rr(6, 12);
@@ -160,6 +167,29 @@
     function addBubble(x, y) { if (bubbles.length < 24) bubbles.push({ x: x, y: y, vy: -rr(16, 28), ph: rr(0, TAU), life: rr(0.9, 1.7), age: 0 }); }
     function spinLily(l, amount) { l.vang += amount; l.vbob += Math.abs(amount) * 3; }
     function sfx(kind) { if (window.CadenceUX) window.CadenceUX.plip(kind); }
+
+    // steering: head for the target but bend around walls, lily pads and neighbours at a similar depth, looking ahead
+    // a fish-length or two so routes curve early instead of braking at the last moment
+    function steerAngle(k, chase) {
+      var dx = k.tx - k.x, dy = k.ty - k.y, dl = Math.hypot(dx, dy) || 1, sx = dx / dl, sy = dy / dl, ax = 0, ay = 0, ch = Math.cos(k.heading), sh = Math.sin(k.heading);
+      var look = k.len * 0.9 + k.speed * 1.1, px = k.x + ch * look, py = k.y + sh * look, near = 0;
+      var m = 74;       // walls push in proportion to how far into the margin the nose is
+      if (px < m) ax += (m - px) / m; if (px > W - m) ax -= (px - (W - m)) / m; if (py < m * 0.6) ay += (m * 0.6 - py) / (m * 0.6); if (py > H - m * 0.6) ay -= (py - (H - m * 0.6)) / (m * 0.6);
+      ax *= 1.8; ay *= 1.8;
+      if (k.z < 0.34) lilies.forEach(function (l) {      // surface koi swim around pads; deeper ones pass beneath
+        if (k.lilyTarget === l || (k.nib && k.nib.lily === l)) return;
+        var ox = px - l.x, oy = py - l.y, d = Math.min(Math.hypot(ox, oy), Math.hypot(k.x - l.x, k.y - l.y)), R = l.r + k.len * 0.3;
+        if (d < R) { var w = (R - d) / R * 1.6; ax += ox / (d || 1) * w; ay += oy / (d || 1) * w; near = Math.max(near, w); }
+      });
+      if (!chase) koi.forEach(function (o) {
+        if (o === k || Math.abs(o.z - k.z) > 0.3 || o === k.follow || k.nib) return;
+        var ox = px - o.x, oy = py - o.y, d = Math.min(Math.hypot(ox, oy), Math.hypot(k.x - o.x, k.y - o.y) + 8), R = (k.len + o.len) * 0.42;
+        if (d < R) { var side = (ox * -sh + oy * ch) >= 0 ? 1 : -1, w = (R - d) / R; ax += -sh * side * w * 2.2 + ox / (d || 1) * w * 0.9; ay += ch * side * w * 2.2 + oy / (d || 1) * w * 0.9; near = Math.max(near, w); }
+      });
+      k.avoid = near;
+      var wgt = chase ? 0.5 : 1.4;
+      return Math.atan2(sy + ay * wgt, sx + ax * wgt);
+    }
 
     // update ------------------------------------------------------------------------------------------------------
     function update(dt) {
@@ -226,11 +256,11 @@
         if (!chase && !k.nib && !k.follow && k.wait <= 0) want *= clamp(Math.hypot(k.tx - k.x, k.ty - k.y) / 80, 0.35, 1);
         if (!chase && (k.x < 56 || k.x > W - 56 || k.y < 30 || k.y > H - 30) && (Math.cos(k.heading) * (W / 2 - k.x) + Math.sin(k.heading) * (H / 2 - k.y)) < 0 && !k.boost) { k.tx = lerp(k.x, W / 2, 0.6); k.ty = lerp(k.y, H / 2, 0.6); turn = Math.max(turn, 2.2); }
         // steering has inertia: the turn rate eases in and out, so heading never snaps
-        var da = wrap(Math.atan2(k.ty - k.y, k.tx - k.x) - k.heading);
+        var da = wrap(steerAngle(k, chase) - k.heading);
         k.omega += (clamp(da * 3.2, -turn, turn) - k.omega) * Math.min(1, dt * 4.5);
         k.heading += k.omega * dt; var dh = k.omega * dt;
         k.lead += (clamp(da, -0.8, 0.8) * 0.55 - k.lead) * Math.min(1, dt * 6);
-        var tight = Math.abs(da) > 0.9 ? 0.55 : 1;
+        var tight = (Math.abs(da) > 0.9 ? 0.55 : 1) * (1 - 0.3 * Math.min(1, k.avoid || 0));
         // kick and glide: thrust comes in pulses as the tail crosses the midline, and calm koi coast between bursts
         k.glideT -= dt;
         if (k.glideT <= -0.5 && !chase && !k.nib && !k.boost && want > 8 && Math.random() < dt * (k.name === 'lazy' ? 0.5 : 0.12)) k.glideT = rr(0.8, 1.8);
