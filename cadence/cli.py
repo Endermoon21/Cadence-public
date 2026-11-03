@@ -654,7 +654,8 @@ def cmd_serve(args, conn) -> int:
     path = _db_path()
     inbox = Inbox(lambda: db.connect(path), key, run_fetch=run_fetch, notifier=notifier,
                   public_url=os.environ.get("CADENCE_PUBLIC_URL"), quality=args.quality,
-                  include_variants=args.include_variants, log=lambda m: print(m, file=sys.stderr, flush=True), llm=llm)
+                  include_variants=args.include_variants, log=lambda m: print(m, file=sys.stderr, flush=True), llm=llm,
+                  manual=ManualSources(args.quality if args.quality in LOSSLESS else "LOSSLESS"))
     httpd = serve(inbox, args.bind, args.port)
     print(f"serve: listening on http://{args.bind}:{httpd.server_address[1]}"
           + ("" if notifier else " (no ntfy configured: approve with `cadence requests --approve ID`)"), flush=True)
@@ -666,6 +667,139 @@ def cmd_serve(args, conn) -> int:
         inbox.stop()
         httpd.server_close()
     return 0
+
+
+class ManualSources:
+    """What manual search and grab need from the environment, opened on first use: a Tidal session (through the gate)
+    and the Soulseek fallback. Used by `search` / `grab` and by the /search page of `serve`."""
+
+    def __init__(self, quality: str, tidal: bool = True, soulseek: bool = True):
+        self.quality, self.want_tidal, self.want_soulseek = quality, tidal, soulseek
+        self._session, self.notes = None, []
+
+    def session(self, conn, force: bool = False):
+        if self._session is None and (self.want_tidal or force):
+            gate = _gate(conn)
+            if until := gate.paused_until():
+                self.notes.append(f"Tidal gate paused until {until.isoformat()}: editions not probed")
+                return None
+            token = os.path.expanduser(os.environ.get("CADENCE_TIDAL_TOKEN", "~/.config/tidal_dl_ng/token.json"))
+            try:
+                self._session = _login(gate, token)
+            except Exception as exc:
+                self.notes.append(f"no Tidal session ({type(exc).__name__}): editions not probed")
+        return self._session
+
+    def soulseek(self, force: bool = False):
+        """A fresh one each time: it remembers a VPN outage for its own lifetime only."""
+        if not (self.want_soulseek or force):
+            return None
+        fbs, err = fallbacks_from_env(["soulseek"])
+        if err:
+            self.notes.append(f"Soulseek not searched: {err}")
+            return None
+        return fbs[0]
+
+    def search(self, conn, release_id: int) -> dict:
+        from cadence.fetch import manual
+        from cadence.fetch.run import _resolve
+        session = self.session(conn)
+        gate = _gate(conn)
+        probe = (lambda tid: _resolve(gate, session, tid, self.quality)) if session is not None else None
+        res = manual.search(conn, release_id, quality=self.quality, probe=probe, soulseek=self.soulseek())
+        res["errors"] = self.notes + res["errors"]
+        self.notes = []
+        return res
+
+    def grab(self, conn, result_id: int, out=print) -> dict:
+        from cadence.fetch import manual
+        library, staging = os.environ.get("CADENCE_LIBRARY"), os.environ.get("CADENCE_STAGING")
+        if not library or not staging:
+            raise manual.SearchError("set CADENCE_LIBRARY and CADENCE_STAGING")
+        _, r = manual.get(conn, result_id)
+        self.notes = []
+        return manual.grab(conn, result_id, quality=self.quality, staging=staging, library=library, gate=_gate(conn),
+                           session=self.session(conn, True) if r.source == "tidal" else None,
+                           soulseek=self.soulseek(True) if r.source == "soulseek" else None, out=out)
+
+
+def _find_release(conn, args):
+    """(release row, error) from --release-id, or ARTIST + ALBUM (exact title first, then a title containing it)."""
+    if args.release_id:
+        row = conn.execute("SELECT * FROM release WHERE id = ?", (args.release_id,)).fetchone()
+        return (row, None) if row else (None, f"no release {args.release_id}")
+    if not args.artist or not args.album:
+        return None, "give ARTIST and ALBUM, or --release-id"
+    a = _artist_by_name(conn, args.artist)
+    if a is None:
+        return None, f"no artist '{args.artist}'"
+    rows = conn.execute("SELECT * FROM release WHERE artist_id = ? AND role = 'own' ORDER BY release_date",
+                        (a["id"],)).fetchall()
+    want = args.album.casefold()
+    exact = [r for r in rows if r["title"].casefold() == want]
+    hits = exact or [r for r in rows if want in r["title"].casefold()]
+    if len(hits) == 1 or (exact and len(hits) >= 1):
+        return hits[0], None
+    if not hits:
+        return None, f"no release of {a['name']} called '{args.album}'"
+    return None, "several releases match; pick one with --release-id:\n" + "\n".join(
+        f"  {r['id']:>6}  {r['title']}  ({r['type']}, {r['release_date'] or 'no date'})" for r in hits)
+
+
+def _result_lines(results) -> list[str]:
+    from cadence.card.picks import human
+    lines = [f"{'id':>6}  {'source':<9} {'tracks':>7}  {'size':>9}  {'quality':<22} result"]
+    for r in results:
+        lines.append(f"{r.id:>6}  {r.source:<9} {f'{r.covers}/{r.missing}':>7}  {human(r.size) if r.size else '-':>9}  "
+                     f"{r.quality[:22]:<22} {r.label}" + (f"  [{', '.join(r.notes[:3])}]" if r.notes else ""))
+        for why in r.rejections:
+            lines.append(f"{'':>8}! {why}")
+    return lines
+
+
+def cmd_search(args, conn) -> int:
+    from cadence.fetch import manual
+    rel, err = _find_release(conn, args)
+    if err:
+        print(f"search: {err}", file=sys.stderr)
+        return 1
+    src = ManualSources(args.quality, tidal=not args.no_probe, soulseek=not args.no_soulseek)
+    try:
+        res = src.search(conn, rel["id"])
+    except manual.SearchError as exc:
+        print(f"search: {exc}", file=sys.stderr)
+        return 1
+    print(f"search: {rel['title']} (release {rel['id']}): {len(res['items'])} missing track(s)")
+    for e in res["errors"]:
+        print(f"search: {e}")
+    if not res["items"]:
+        print("search: nothing missing on this release")
+        return 0
+    print(*_result_lines(res["results"]), sep="\n")
+    print("grab one with: cadence grab ID (dry run), then cadence grab ID --execute")
+    return 0
+
+
+def cmd_grab(args, conn) -> int:
+    from cadence.fetch import manual
+    try:
+        r, items = manual.grab_items(conn, args.id, args.quality)
+    except manual.SearchError as exc:
+        print(f"grab: {exc}", file=sys.stderr)
+        return 1
+    print(f"grab: {r.source} '{r.label}': {len(items)} missing track(s)")
+    for i in items:
+        print(f"  {i.target('.flac')}" + (f"  [tidal {i.tidal_track_id}]" if r.source == "tidal" else ""))
+    if not args.execute:
+        print("grab: dry run; nothing downloaded (add --execute)")
+        return 0
+    try:
+        res = ManualSources(args.quality).grab(conn, args.id)
+    except manual.SearchError as exc:
+        print(f"grab: {exc}", file=sys.stderr)
+        return 2
+    print(f"grab: {res}")
+    return 0 if not res.get("stopped") and not res.get("failed") else 1
 
 
 def cmd_follow(args, conn) -> int:
@@ -973,6 +1107,21 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--interval", type=_positive_float, default=2.0)
     s.add_argument("--burst", type=_at_least_one, default=3)
     s.set_defaults(fn=cmd_watch)
+
+    s = sub.add_parser("search", help="manual search: what every source offers for one release's missing tracks "
+                                      "(Tidal stream lookups and a Soulseek search; nothing is downloaded)")
+    s.add_argument("artist", nargs="?")
+    s.add_argument("album", nargs="?")
+    s.add_argument("--release-id", type=int, metavar="ID", help="the ledger release id instead of ARTIST ALBUM")
+    s.add_argument("--quality", choices=("LOSSLESS", "HI_RES_LOSSLESS"), default="LOSSLESS")
+    s.add_argument("--no-probe", action="store_true", help="do not ask Tidal what each edition streams")
+    s.add_argument("--no-soulseek", action="store_true")
+    s.set_defaults(fn=cmd_search)
+    s = sub.add_parser("grab", help="fetch a manual search result's tracks (dry run unless --execute)")
+    s.add_argument("id", type=int, help="the result id `search` printed")
+    s.add_argument("--quality", choices=("LOSSLESS", "HI_RES_LOSSLESS"), default="LOSSLESS")
+    s.add_argument("--execute", action="store_true", help="really download and place files (network, writes)")
+    s.set_defaults(fn=cmd_grab)
 
     s = sub.add_parser("dupes", help="recordings held more than once and which copy to keep (read-only)")
     s.add_argument("--artist", metavar="NAME")

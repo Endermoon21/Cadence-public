@@ -44,13 +44,10 @@ def render(conn) -> str:
             f'<details data-artist="{escape(artist, True)}"><summary><label><input type="checkbox" data-scope="artist" '
             f'data-key="{escape(artist, True)}"><span class="t">{escape(artist)}</span></label>'
             f'<span class="m">{len(albs)} album(s) · {human(size)}</span><span class="b"></span></summary><ul>{items}</ul></details>')
-    return _PAGE.replace("{rows}", "".join(rows)).replace("{state}", json.dumps(st).replace("</", "<\\/"))
+    return _PAGE.replace("{style}", STYLE).replace("{rows}", "".join(rows)).replace("{state}", json.dumps(st).replace("</", "<\\/"))
 
 
-_PAGE = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FiiO card</title>
-<style>
+STYLE = """
 :root{--deep:#0B1F26;--base:#0F2B33;--shallow:#163C46;--reed:#1F5560;--teal:#4FE0C1;--koi:#F4A640;--foam:#DDF3EC;
 --mist:#B9D8D1;--label:#8FB8B0}
 *{box-sizing:border-box}body{margin:0;background:var(--base);color:var(--foam);font:16px/1.4 system-ui,sans-serif}
@@ -65,7 +62,12 @@ cursor:pointer}input[type=checkbox]{width:22px;height:22px;accent-color:var(--te
 ul{list-style:none;margin:0;padding:0 10px 8px 34px}li label{border-top:1px solid var(--reed)}
 .t{flex:1;overflow-wrap:anywhere}.m{color:var(--label);font-size:13px;white-space:nowrap}
 .b{font-size:12px;color:var(--koi);white-space:nowrap}#err{color:var(--koi);font-size:14px}
-</style></head><body>
+"""
+
+_PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FiiO card</title>
+<style>{style}</style></head><body>
 <header><h1>FiiO card</h1><div class="meter" id="meter"><i></i></div><div id="sum"></div><div id="err"></div>
 <input id="q" type="search" placeholder="Filter artists" autocomplete="off"></header>
 <main>{rows}</main>

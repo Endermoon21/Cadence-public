@@ -348,8 +348,13 @@ class SoulseekFallback:
         return None if resp.status_code == 200 else f"slskd answered {resp.status_code} to /application"
 
     def _search(self, item: FetchItem) -> list[dict]:
+        return self.search_text(f"{item.artist} {item.title}")
+
+    def search_text(self, text: str) -> list[dict]:
+        """slskd's responses for one search (each: username, files, hasFreeUploadSlot, queueLength, uploadSpeed).
+        The caller checks the VPN first (`_require_vpn`)."""
         sid = str(uuid.uuid4())
-        self._call("post", "/searches", json={"id": sid, "searchText": f"{item.artist} {item.title}",
+        self._call("post", "/searches", json={"id": sid, "searchText": text,
                                               "searchTimeout": 15000, "filterResponses": True, "responseLimit": 100,
                                               "fileLimit": 10000})
         deadline = self.clock() + SEARCH_CAP_S

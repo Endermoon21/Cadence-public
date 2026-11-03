@@ -18,6 +18,7 @@ Cadence is a **private music ledger and fetcher for one person** (the owner, "th
 | Koi-pond web UI | Designed only (canvas + handoff doc); no web code exists |
 | FiiO card: what goes on it (artist/album checkboxes, budget, manifest) | Built (`cadence card`, `/card` page of `serve`, migration 012); nothing copies to a card yet |
 | Release watcher (`follow`, `watch`), lossless waits and `upgrade`, `dupes` | Built (migration 013); not scheduled anywhere yet |
+| Manual search (`search`, `grab`, `/search` page of `serve`) | Built (migration 014); never run against real Tidal or slskd |
 | FiiO card copy agent, scheduler, post-placement hooks | Not built |
 | M2 exit test (a fetched release visible in Music Assistant, Jellyfin and Navidrome) | Not met |
 | Full fetch run on Unraid | Stopped early: 7 placed, 89 held as AAC, 1 failed. Not restarted. |
@@ -177,6 +178,7 @@ Plain SQLite in WAL mode. Migrations are numbered `.sql` files applied in order 
 | 009_dynamic_range | `file.dr`, `file.dr_measured_at` |
 | 010_assist_suggestion / 011_assist_kinds | `assist_suggestion` (kinds link, alias, variant) |
 | 012_card_pick | `card_pick` (FiiO card include/exclude per artist or album folder) |
+| 014_manual_search | `manual_search` (stored results of a manual search, grabbed by id) |
 | 013_lossless_wait | `lossless_wait` (tracks with no lossless copy anywhere: tries, last try, kind missing / upgrade) |
 
 Key rules:
@@ -302,6 +304,9 @@ What should be on the card, chosen by checkbox. The unit is the library's folder
 - **Upgrade** (`upgrade`, `plan_missing(upgrade_lossy=True)`): plans the clusters whose only linked files are known lossy (`file.lossy = 1`), variants included, as ordinary fetch items. The target is the normal `.flac` path, so the FLAC lands beside the lossy file; the lossy file is never removed or overwritten (a taken target is a conflict as always). Dry run unless `--execute`; fallbacks as for fetch.
 - **Duplicates** (`ledger/dupes.py`, `dupes`): linked files of one cluster. `lossy_twin` (a lossless copy beside a lossy one), `same_album` (twice in one album folder), `editions` (several releases, only with `--all`). Keeper: lossless, then bit depth, sample rate, source, size. Read-only; `--paths` prints what could go, for the owner to review and remove by hand.
 
+## 8.10 Manual search (`fetch/manual.py`, `inbox/search_page.py`, migration 014)
+Lidarr's interactive search for one release's missing tracks (`plan_missing(release_id=...)`, variants included). **Tidal:** every ledger edition in the release's group; with a session, one playbackinfo call per edition (first missing track, nothing downloaded) shows what Tidal streams, and a lossy answer is a rejection. **Soulseek:** one slskd search for "artist album" after the VPN check; responses grouped by (peer, folder); each missing track matched to a file by the fallback's own rule (`_usable`: FLAC, length ±3 s, title and artist words, no extra variant words); a folder with only lossy matches is listed, never grabbable; partial folders are grabbable and say how many tracks they cover. OrpheusDL has only a first-hit search, so it is not listed. Results are stored (each search replaces the release's earlier ones) and grabbed by id: a Tidal result re-points the planned items at that edition's track ids and runs `fetch_items` (no fallbacks; a lossy stream is held, never placed); a Soulseek result runs each item through `_try_fallbacks` with `PinnedSoulseek` (exactly the picked file from that peer: verify, tags, length, fake-FLAC check, `_place`, never overwrites). The plan is made again at grab time. `grab ID` is a dry run unless `--execute`; the page's Grab button (after a confirm) is the owner's go-ahead and queues the grab on `serve`'s worker, with an ntfy notice when done. Events `search.run`, `search.grab`.
+
 ## 9. Quality and the Tidal account
 
 - Default quality `HI_RES_LOSSLESS`; lossy results are held for LOSSLESS/HI_RES_LOSSLESS.
@@ -337,6 +342,8 @@ What should be on the card, chosen by checkbox. The unit is the library's folder
 | `watch [--no-sync] [--recent-days N] [--no-notify]` | sync followed artists, offer each new release as a request to approve | Tidal metadata, ntfy |
 | `upgrade [--artist NAME] [--execute] [--limit N] [--fallback ...] [--ignore-wait]` | look for lossless copies of lossy library files; FLAC goes beside the lossy file | only with `--execute` |
 | `waiting [--days N]` | tracks with no lossless copy yet and their next try; set the wait | no |
+| `search ARTIST ALBUM \| --release-id ID [--no-probe] [--no-soulseek]` | manual search: every source's offers for the release's missing tracks, with quality, coverage and rejections | Tidal playbackinfo, slskd search |
+| `grab ID [--execute]` | fetch one manual search result (dry run unless `--execute`) | only with `--execute` |
 | `dupes [--artist NAME] [--all] [--paths]` | recordings held more than once and which copy to keep (read-only) | no |
 | `audit-tags` | album-artist tags a primary-artist rule would change (read-only) | no |
 | `gate-status` | is the Tidal gate paused | no |

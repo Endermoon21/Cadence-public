@@ -8,6 +8,9 @@
   GET  /card                    the FiiO card checkboxes (open /card?key=CADENCE_API_KEY once per browser: a cookie)
   POST /card/pick               cookie or Bearer, {"scope": "artist"|"album", "key": "...", "mode": ...} -> the state
   GET  /api/card/manifest       Bearer -> the files of every chosen album that fits the budget (for a card agent)
+  GET  /search?q=...            manual search: find a release (cookie, as for /card)
+  GET  /search/<release id>     its last results; POST .../run searches the sources again
+  POST /search/grab/<result id> queue the fetch of one result on the worker (the owner's go-ahead)
 
 Approve / reject need no API key: the single-use token in the body is the authority, and it only ever decides its own
 pending request. Approved requests run one at a time on a single worker thread, each with its own ledger connection.
@@ -29,11 +32,14 @@ from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
 from cadence.card import page, picks
-from cadence.inbox import flow, store
+from cadence.inbox import flow, search_page, store
 
 MAX_BODY = 4096
 _DECIDE = re.compile(r"^/requests/(\d+)/(approve|reject)$")
 _STATUS = re.compile(r"^/api/requests/(\d+)$")
+_SEARCH = re.compile(r"^/search/(\d+)$")
+_SEARCH_RUN = re.compile(r"^/search/(\d+)/run$")
+_GRAB = re.compile(r"^/search/grab/(\d+)$")
 COOKIE = "cadence_ui"
 _KEY_IN_URL = re.compile(r"key=[^&\s\"]*")
 
@@ -42,10 +48,12 @@ class Inbox:
     """The server's state: how to open the ledger, the API key, the notifier, and the worker for approved requests."""
 
     def __init__(self, connect: Callable[[], sqlite3.Connection], api_key: str, *, run_fetch, notifier=None,
-                 public_url: str | None = None, quality: str, include_variants: bool = False, log=print, llm=None):
+                 public_url: str | None = None, quality: str, include_variants: bool = False, log=print, llm=None,
+                 manual=None):
         self.connect, self._key, self.run_fetch, self.notifier, self.llm = connect, api_key, run_fetch, notifier, llm
+        self.manual = manual  # cli.ManualSources (search / grab), or None: the search pages then only read the ledger
         self.public_url, self.quality, self.include_variants, self.log = public_url, quality, include_variants, log
-        self.jobs: queue.Queue[int | None] = queue.Queue()
+        self.jobs: queue.Queue = queue.Queue()  # request ids, or ('grab', result id)
         self.worker = threading.Thread(target=self._work, name="cadence-requests", daemon=True)
         self.worker.start()
 
@@ -69,6 +77,9 @@ class Inbox:
         while (rid := self.jobs.get()) is not None:
             conn = self.connect()
             try:
+                if isinstance(rid, tuple):
+                    self._grab(conn, rid[1])
+                    continue
                 res = flow.execute(conn, rid, self.run_fetch, notifier=self.notifier, quality=self.quality,
                                    include_variants=self.include_variants)
                 self.log(f"request {rid}: {res}")
@@ -77,6 +88,19 @@ class Inbox:
             finally:
                 conn.close()
                 self.jobs.task_done()
+
+    def _grab(self, conn, result_id: int) -> None:
+        try:
+            res = self.manual.grab(conn, result_id, out=self.log)
+            text, tags = ", ".join(f"{v} {k}" for k, v in res.items()) or "nothing to do", ["tada"]
+        except Exception as exc:
+            text, tags = f"{type(exc).__name__}: {exc}", ["warning"]
+        self.log(f"grab {result_id}: {text}")
+        if self.notifier:
+            try:
+                self.notifier.send("Manual grab finished", text, [], tags)
+            except Exception as exc:
+                self.log(f"grab {result_id}: notification not sent: {exc}")
 
     def stop(self) -> None:
         self.jobs.put(None)
@@ -145,6 +169,17 @@ def make_handler(inbox: Inbox):
                 return self._send(200, {"ok": True})
             if url.path == "/card":
                 return self._card(url)
+            if url.path == "/search" or _SEARCH.match(url.path):
+                if not self._ui_ok():
+                    return self._html(401, _LOCKED)
+                conn = inbox.connect()
+                try:
+                    if url.path == "/search":
+                        return self._html(200, search_page.find_page(conn, (parse_qs(url.query).get("q") or [""])[0]))
+                    html = search_page.release_page(conn, int(_SEARCH.match(url.path).group(1)))
+                    return self._html(200, html) if html else self._html(404, "no such release")
+                finally:
+                    conn.close()
             if self.path == "/api/card/manifest":
                 if not inbox.authorized(self.headers.get("Authorization")):
                     return self._send(401, {"error": "unauthorized"})
@@ -171,6 +206,22 @@ def make_handler(inbox: Inbox):
             body = self._body()
             if body is None:
                 return self._send(400, {"error": "a JSON object of at most 4 KB is expected"})
+            if (m := _SEARCH_RUN.match(self.path)) or (g := _GRAB.match(self.path)):
+                if not self._ui_ok():
+                    return self._send(401, {"error": "open /card?key=... once in this browser"})
+                if inbox.manual is None:
+                    return self._send(503, {"error": "manual search is not set up on this server"})
+                if not m:
+                    inbox.jobs.put(("grab", int(g.group(1))))
+                    return self._send(202, {"queued": int(g.group(1))})
+                conn = inbox.connect()
+                try:
+                    res = inbox.manual.search(conn, int(m.group(1)))
+                    return self._send(200, {"results": len(res["results"]), "errors": res["errors"]})
+                except Exception as exc:
+                    return self._send(400, {"error": str(exc)})
+                finally:
+                    conn.close()
             if self.path == "/card/pick":
                 if not self._ui_ok():
                     return self._send(401, {"error": "open /card?key=... once in this browser"})
