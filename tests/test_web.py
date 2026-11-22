@@ -170,6 +170,28 @@ def test_library_sorts_aligns_and_adds_chips(seeded):
     assert "Already swimming here" in c.get("/add").text and "Already swimming here" not in c.get("/add?q=a").text
 
 
+def test_add_page_name_link_request_and_new_artist(seeded):
+    from cadence.web import data
+    c = TestClient(create_app(seeded))
+    hit = c.get("/add?q=Artist 1").text
+    assert "Already in your pond" in hit and "/artist/" in hit and "data-copy" not in hit.split("Already in your pond")[0]
+    new = c.get("/add?q=Zzyzx Nobody").text
+    assert "not in your pond yet" in new and "cadence sync-catalog --artist &#39;Zzyzx Nobody&#39;" in new
+    assert "cadence link --rematch" in new and "cadence fetch --artist" in new
+    link = c.get("/add?q=https://tidal.com/browse/artist/900").text
+    assert "TIDAL" in link and "Already in your ledger" in link
+    assert "Not in your ledger yet" in c.get("/add?q=https://tidal.com/artist/123456789").text
+    assert "cannot read this page" in c.get("/add?q=https://example.com/x").text
+    conn = data.open_ro(seeded)
+    try:
+        assert data.add_lookup(conn, "")["searched"] is False
+        assert data.add_lookup(conn, "get the rest of Artist 1")["request"]["cmd"].endswith("--scope partial")
+        assert data.add_steps("O'Brien")[0]["cmd"] == "cadence sync-catalog --artist 'O'\"'\"'Brien'"
+    finally:
+        conn.close()
+    assert c.get("/add?q=%3Cscript%3E").status_code == 200 and "<script>alert" not in c.get("/add?q=<script>alert(1)</script>").text
+
+
 def test_activity_stages_held_page_and_helpers(tmp_path):
     from cadence.web import data
     path = _pond_ledger(tmp_path / "q.db", [("tidal", 1, "-2 days")])
