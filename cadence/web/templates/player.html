@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% from "_pond.html" import empty with context %}
+{% from "_sprites.html" import tape, koi with context %}
+{% block title %}Player · Cadence{% endblock %}
+{% block body %}
+<script src="/static/player.js" defer></script>
+<div class="content player" data-player>
+  <div class="row-between">
+    <h1 style="font-size:36px;text-shadow:4px 4px 0 var(--pond-deep)">Player</h1>
+    <div class="chips">
+      <button class="chip notch" type="button" data-copy="cadence card plan">Copy plan command</button>
+      <button class="chip notch" type="button" data-copy="cadence card build">Copy build command (dry run)</button>
+      <button class="chip notch" type="button" data-shelf="cadence card build">Add to shelf</button>
+    </div>
+  </div>
+  <p class="label" style="text-transform:none;letter-spacing:.3px;font-size:15px;margin:0 0 4px">Tick what goes on the player's card and watch the meter. Nothing is copied to the card from here: the build command is a dry run you run yourself.</p>
+  {% if not ledger %}
+    {% call empty("The pond is empty", "pond") %}<p>No ledger yet. Run <code>cadence init</code> first.</p>{% endcall %}
+  {% elif not pl or not pl.albums_total %}
+    {% call empty("Nothing to put on a card yet", "tape") %}
+      <p>The card is picked from the albums Cadence has found in your library. Run <code>cadence scan</code> to read the library, then come back and tick what you want on the player.</p>
+    {% endcall %}
+  {% else %}
+
+  <section class="card notch bevel hero" aria-labelledby="meter-h">
+    <div class="hero-top">
+      <span aria-hidden="true" class="hero-tape">{{ tape(3, playing=pl.albums_wont == 0 and pl.albums_on > 0) }}</span>
+      <div class="hero-text">
+        <span class="tag">THE CARD</span>
+        <h2 id="meter-h"><span data-f="used">{{ pl.used }}</span> of <span data-f="cap">{{ pl.cap }}</span></h2>
+        <p data-f="line">
+          {%- if pl.albums_wont -%}{{ pl.albums_wont }} ticked album{{ '' if pl.albums_wont == 1 else 's' }} won't fit. Untick some, or the smallest ones will still get a turn.
+          {%- elif pl.albums_on -%}Everything you ticked fits{% if pl.free %}, with {{ pl.free }} to spare{% endif %}.
+          {%- else -%}Nothing ticked yet. Tick an artist or an album below.{%- endif -%}
+        </p>
+      </div>
+    </div>
+    <div class="meter notch{{ ' over' if pl.albums_wont }}" data-meter role="meter" aria-label="Card space used" aria-valuemin="0" aria-valuemax="{{ pl.budget or 0 }}" aria-valuenow="{{ pl.bytes }}" aria-valuetext="{{ pl.used }} of {{ pl.cap }}"><i style="width:{{ pl.pct }}%"></i></div>
+    <div class="row-between">
+      <span class="label" data-f="tracks">{{ pl.tracks }} of {{ pl.max_tracks }} tracks the player can hold</span>
+      <span class="label" data-f="albums">{{ pl.albums_on }} album{{ '' if pl.albums_on == 1 else 's' }} on the card</span>
+    </div>
+    <div class="meter thin notch" role="meter" aria-label="Tracks used" aria-valuemin="0" aria-valuemax="{{ pl.max_tracks }}" aria-valuenow="{{ pl.tracks }}" data-tmeter><i style="width:{{ pl.tracks_pct }}%"></i></div>
+    {% if cards %}<p class="cardnote">{% for c in cards[:1] %}<b>{{ c.label or 'Unnamed card' }}</b>{% if c.capacity %} · {{ (c.capacity / 1024**3)|round(0)|int }} GiB{% endif %}{% if c.last_seen %} · last seen <time datetime="{{ c.last_seen }}">{{ c.last_seen }}</time>{% endif %}{% endfor %}. Cadence can tell when it last saw the card, not whether it is plugged in.</p>
+    {% else %}<p class="cardnote">No card registered yet. Plug in the Echo Mini card and Cadence will ask before it registers it. Your picks are saved either way.</p>{% endif %}
+  </section>
+
+  <section class="card notch bevel gold" data-wont {% if not pl.albums_wont %}hidden{% endif %} aria-live="polite">
+    <span class="tag">NEEDS YOU</span>
+    <h3 data-f="wonth">{{ pl.albums_wont }} ticked album{{ '' if pl.albums_wont == 1 else 's' }} won't fit</h3>
+    <p>The card is full, so these are left off for now. Untick something to make room, or show only what won't fit.</p>
+    <div class="chips"><button class="chip notch" type="button" data-show="wont">Show what won't fit</button></div>
+  </section>
+
+  <div class="toolbar-pl">
+    <form class="searchbar" role="search" onsubmit="return false" style="max-width:none">
+      <label class="sr-only" for="plq">Filter artists</label>
+      <input id="plq" type="search" placeholder="Filter artists" autocomplete="off" data-plq>
+    </form>
+    <div class="chips" role="group" aria-label="Show">
+      <button class="chip notch js-only" type="button" data-show="all" aria-pressed="true" hidden>All</button>
+      <button class="chip notch js-only" type="button" data-show="on" aria-pressed="false" hidden>On the card</button>
+      <button class="chip notch js-only" type="button" data-show="wont" aria-pressed="false" hidden>Won't fit</button>
+      <button class="chip notch js-only" type="button" data-show="lossy" aria-pressed="false" hidden>Has lossy</button>
+      <button class="chip notch js-only" type="button" data-show="off" aria-pressed="false" hidden>Not picked</button>
+    </div>
+    <span class="label" data-count aria-live="polite">{{ pl.artists|length }} artist{{ '' if pl.artists|length == 1 else 's' }}</span>
+  </div>
+  {% if pl.default == 'include' %}<p class="label" style="text-transform:none;letter-spacing:.3px;font-size:13px">Albums you have not touched go on the card (the default is "include").</p>{% endif %}
+  <p class="label err" data-err role="alert" hidden></p>
+
+  <section class="stack picks" aria-label="Artists and albums" data-picks>
+    {% for a in pl.artists %}
+    <details class="card notch pick-artist" data-artist="{{ a.name }}">
+      <summary>
+        <label class="bx"><input type="checkbox" data-scope="artist" data-key="{{ a.name }}" disabled aria-label="Put all of {{ a.name }} on the card"{% if a.check == 'all' %} checked{% endif %}></label><span class="t grow">{{ a.name }}</span>
+        <span class="m">{{ a.albums|length }} album{{ '' if a.albums|length == 1 else 's' }} · {{ a.size }}</span>
+        <span class="sbadge" data-abadge>{% if a.wont %}<span class="badge notch b-lossy">{{ a.wont }} won't fit</span>{% elif a.on %}<span class="badge notch bevel b-card">{{ a.on }} on card</span>{% endif %}</span>
+        <span class="chev" aria-hidden="true"></span>
+      </summary>
+      <ul>
+        {% for r in a.albums %}
+        <li data-state="{{ r.state }}" data-lossy="{{ r.lossy }}"><label class="pk"><input type="checkbox" data-scope="album" data-key="{{ r.key }}" disabled aria-label="Put {{ r.title }} on the card"{% if r.state != 'off' %} checked{% endif %}><span class="t">{{ r.title }}</span></label>
+          <span class="m">{{ r.files }} track{{ '' if r.files == 1 else 's' }} · {{ r.size }}</span>
+          <span class="sbadge" data-bbadge>{% if r.state == 'on' %}<span class="badge notch bevel b-card">On card</span>{% elif r.state == 'wont' %}<span class="badge notch b-lossy">Won't fit</span>{% else %}<span class="off">Not picked</span>{% endif %}{% if r.lossy %} <span class="badge notch b-unknown">{{ r.lossy }} lossy</span>{% endif %}</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endfor %}
+  </section>
+  <p class="label" data-none hidden>Nothing matches. Clear the filter to see every artist.</p>
+
+  <div class="actionbar notch" role="region" aria-label="Card summary">
+    <span><b data-f="used">{{ pl.used }}</b> of <b data-f="cap">{{ pl.cap }}</b> · <span data-f="albums2">{{ pl.albums_on }} on the card</span></span>
+    <button class="btn notch bevel press" type="button" data-copy="cadence card build">Copy build command</button>
+  </div>
+  <script type="application/json" id="player-state">{{ pl|tojson }}</script>
+  {% endif %}
+</div>
+{% endblock %}

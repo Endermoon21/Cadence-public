@@ -1,7 +1,8 @@
 """FastAPI app for the koi-pond UI. Server-rendered Jinja; HTMX swaps fragments; no build step.
 
-The UI only reads the ledger (opened read-only) and never starts a download: `fetch --execute` stays a CLI
-decision. Run it with `python -m cadence.web` (see __main__.py)."""
+The UI reads the ledger (opened read-only) and never starts a download: `fetch --execute` stays a CLI
+decision. The one thing it writes is which albums go on the player's card (POST /player/pick, same rules as
+`cadence card pick`); that needs a JSON body from this site and changes no file. Run it with `python -m cadence.web` (see __main__.py)."""
 from __future__ import annotations
 
 import os
@@ -31,7 +32,7 @@ WISDOM = ["A tidy library is a pond with the lily pads in the right places.",
           "If the water is still, the music is probably playing."]
 
 NAV = [("inbox", "/", "Inbox"), ("library", "/library", "Library"), ("add", "/add", "Add"),
-       ("activity", "/activity", "Activity"), ("fiio", "/fiio", "FiiO")]
+       ("activity", "/activity", "Activity"), ("player", "/player", "Player")]
 
 
 def ago(seconds) -> str:
@@ -266,9 +267,48 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         aid = with_conn(data.random_artist)
         return RedirectResponse(f"/artist/{aid}" if aid else "/library", status_code=303)
 
-    @app.get("/fiio", response_class=HTMLResponse)
-    def fiio(request: Request):
-        return with_conn(lambda c: render(request, "fiio.html", c, "fiio", cards=data.card(c)))
+    @app.get("/player", response_class=HTMLResponse)
+    def player(request: Request):
+        return with_conn(lambda c: render(request, "player.html", c, "player", cards=data.card(c), pl=data.player(c)))
+
+    @app.get("/fiio")
+    def fiio():
+        """The old address (the card list and the card picker were two pages): both live on /player now."""
+        return RedirectResponse("/player", status_code=303)
+
+    @app.post("/player/pick")
+    async def player_pick(request: Request):
+        """Tick or untick one artist or album for the card. The only write the UI makes: a JSON body (a plain form
+        cannot send one) and, when the browser names an Origin, this site's own; picks change no file on disk."""
+        from urllib.parse import urlsplit
+        if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
+            return JSONResponse({"error": "a JSON body is expected"}, status_code=415)
+        origin = request.headers.get("origin")
+        if origin is not None and urlsplit(origin).netloc != (request.headers.get("host") or ""):
+            return JSONResponse({"error": "cross-site request refused"}, status_code=403)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "a JSON object is expected"}, status_code=400)
+        mode = body.get("mode")
+
+        def go():
+            from cadence.card import picks
+            from cadence.ledger import db as ledger_db
+            if not Path(db_path).expanduser().is_file():
+                return JSONResponse({"error": "no ledger yet"}, status_code=409)
+            conn = ledger_db.connect(db_path)
+            try:
+                picks.pick(conn, str(body.get("scope") or ""), str(body.get("key") or ""),
+                           None if mode in (None, "none") else str(mode))
+                return JSONResponse(data.player(conn))
+            except picks.PickError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=400)
+            finally:
+                conn.close()
+        return await run_in_threadpool(go)
 
     @app.get("/healthz")
     def healthz():

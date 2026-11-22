@@ -61,7 +61,7 @@
   // ---- command palette ------------------------------------------------------------------------------------------
   var pal = $('#palette'), help = $('#help'), q = $('#pal-q'), list = $('#pal-list');
   var pages = [['Inbox', '/', 'page'], ['Library', '/library', 'page'], ['Add', '/add', 'page'], ['Activity', '/activity', 'page'],
-               ['FiiO card', '/fiio', 'page'], ['Held as lossy', '/lossy', 'page'], ['New releases', '/new', 'page'], ['Diagnostics', '/diagnostics', 'page'], ['Command shelf', '#shelf', 'action'], ['Cast a net: random artist with something missing', '/surprise', 'action']];
+               ['Player (FiiO card)', '/player', 'page'], ['Held as lossy', '/lossy', 'page'], ['New releases', '/new', 'page'], ['Diagnostics', '/diagnostics', 'page'], ['Command shelf', '#shelf', 'action'], ['Cast a net: random artist with something missing', '/surprise', 'action']];
   var artists = null, items = [], sel = 0;
   function loadArtists(cb) {
     if (artists) return cb();
@@ -109,7 +109,7 @@
   });
 
   // ---- keyboard shortcuts ---------------------------------------------------------------------------------------
-  var goKeys = { i: '/', l: '/library', a: '/add', t: '/activity', f: '/fiio', h: '/lossy', n: '/new', d: '/diagnostics' }, pending = 0;
+  var goKeys = { i: '/', l: '/library', a: '/add', t: '/activity', f: '/player', h: '/lossy', n: '/new', d: '/diagnostics' }, pending = 0;
   var konami = ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'b', 'a'], kpos = 0;
   document.addEventListener('keydown', function (e) {
     var typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || '') || e.target.isContentEditable;
