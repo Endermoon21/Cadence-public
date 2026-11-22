@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from cadence.web import create_app  # noqa: E402
 from tests import ledger_gen  # noqa: E402
 
-PAGES = ["/", "/library", "/add", "/activity", "/fiio"]
+PAGES = ["/", "/library", "/add", "/activity", "/player", "/fiio"]
 
 
 @pytest.fixture
@@ -254,3 +254,52 @@ def test_server_errors_show_a_friendly_page_without_details(seeded, monkeypatch)
     r = TestClient(create_app(seeded), raise_server_exceptions=False).get("/library")
     assert r.status_code == 500 and "secret detail" not in r.text and "/home/me" not in r.text
     assert "RuntimeError" in r.text
+
+
+# ---- the Player page (the card picker and the card list in one) ----
+
+def _first_album(db_path):
+    import sqlite3
+    row = sqlite3.connect(db_path).execute("SELECT path FROM file ORDER BY path LIMIT 1").fetchone()
+    parts = row[0].replace("\\", "/").strip("/").split("/")
+    return parts[0], "/".join(parts[:2]) if len(parts) > 2 else parts[0]
+
+
+def test_old_fiio_address_leads_to_the_player_page(seeded):
+    c = TestClient(create_app(seeded))
+    r = c.get("/fiio", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/player"
+    page = c.get("/player").text
+    assert 'role="meter"' in page and "Player" in page and "data-picks" in page
+
+
+def test_player_pick_saves_a_rule_and_answers_with_the_new_state(seeded):
+    artist, album = _first_album(seeded)
+    c = TestClient(create_app(seeded))
+    r = c.post("/player/pick", json={"scope": "album", "key": album, "mode": "include"})
+    assert r.status_code == 200
+    state = r.json()
+    rows = [al for a in state["artists"] for al in a["albums"] if al["key"] == album]
+    assert rows and rows[0]["state"] in ("on", "wont") and state["albums_on"] + state["albums_wont"] >= 1
+    assert album in c.get("/player").text
+    r = c.post("/player/pick", json={"scope": "artist", "key": artist, "mode": "exclude"})
+    assert r.status_code == 200 and r.json()["albums_on"] == 0
+
+
+def test_player_pick_refuses_what_is_not_a_same_site_json_request(seeded):
+    _, album = _first_album(seeded)
+    c = TestClient(create_app(seeded))
+    body = {"scope": "album", "key": album, "mode": "include"}
+    assert c.post("/player/pick", data=body).status_code == 415                        # a plain form
+    assert c.post("/player/pick", json=body, headers={"Origin": "https://evil.example"}).status_code == 403
+    assert c.post("/player/pick", json={"scope": "album", "key": "No/Such", "mode": "include"}).status_code == 400
+    assert c.post("/player/pick", content=b"[1]", headers={"Content-Type": "application/json"}).status_code == 400
+    assert c.get("/player/pick").status_code == 405
+
+
+def test_player_pick_needs_a_ledger_and_does_not_create_one(tmp_path):
+    path = tmp_path / "nope.db"
+    c = TestClient(create_app(str(path)))
+    assert c.post("/player/pick", json={"scope": "album", "key": "A/B", "mode": "include"}).status_code == 409
+    assert not path.exists()
+    assert "Player" in c.get("/player").text

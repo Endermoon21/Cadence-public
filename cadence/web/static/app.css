@@ -348,3 +348,48 @@ html[data-text="large"] .shell { zoom: 1.12; } html[data-text="larger"] .shell {
    with a dark band under it, which reads on teal buttons and dark chips alike. Last in the file so it beats the
    pressed-chip outline. */
 .notch:focus-visible { outline: 3px solid var(--teal-light); outline-offset: -3px; box-shadow: inset 0 0 0 5px var(--pond-deep); }
+
+/* ---- Player page: the card meter, the pick list and the phone action bar ---- */
+.player .hero { gap: 14px; }
+.hero-top { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.hero-tape { background: var(--pond-deep); padding: 10px; flex: none; }
+.hero-text h2 { font-size: 40px; line-height: 1; text-shadow: 3px 3px 0 var(--pond-deep); }
+.hero-text p { margin-top: 6px; }
+.meter.thin { height: 8px; padding: 2px; }
+.meter.thin > i { background: var(--lily); }
+.meter > i { transition: width .25s steps(5); }
+.meter.over > i { background: repeating-linear-gradient(90deg, var(--koi) 0 8px, var(--koi-shade) 8px 10px, transparent 10px 12px); }
+.cardnote { font-size: 13px; color: var(--reed-text) !important; }
+.toolbar-pl { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.toolbar-pl .searchbar { flex: 1 1 260px; }
+.pick-artist { padding: 0; gap: 0; }
+.pick-artist summary, .pick-artist li { display: flex; align-items: center; gap: 12px; min-height: var(--tap); padding: 0 14px; }
+.pick-artist summary { cursor: pointer; list-style: none; }
+.pick-artist summary::-webkit-details-marker { display: none; }
+.pick-artist ul { list-style: none; margin: 0; padding: 0 0 6px 30px; }
+.pick-artist li { border-top: 2px solid var(--pond-base); }
+.pick-artist .pk { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; min-height: var(--tap); cursor: pointer; }
+.pick-artist .t { font-family: var(--font-display); font-size: 18px; overflow-wrap: anywhere; }
+.pick-artist li .t { font-family: var(--font-body); font-size: 16px; }
+.pick-artist .m { font-size: 13px; color: var(--reed-text); white-space: nowrap; }
+.pick-artist .off { font-family: var(--font-label); font-size: 11px; letter-spacing: 1px; color: var(--reed-text); text-transform: uppercase; }
+.pick-artist input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--teal); flex: none; }
+.pick-artist input[type=checkbox]:disabled { opacity: .6; }
+.sbadge { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.chev { width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 8px solid var(--mist); flex: none; transition: transform .1s steps(2); }
+.pick-artist[open] .chev { transform: rotate(180deg); }
+.pick-artist li[data-state="wont"] .t { color: var(--koi); }
+.err { color: var(--koi) !important; }
+.actionbar { display: none; }
+@media (max-width: 760px) {
+  .pick-artist summary, .pick-artist li { flex-wrap: wrap; padding: 6px 12px; }
+  .pick-artist .m { flex-basis: 100%; order: 3; padding-left: 36px; white-space: normal; }
+  .pick-artist ul { padding-left: 12px; }
+  .hero-text h2 { font-size: 30px; }
+  .actionbar { display: flex; position: fixed; left: 8px; right: 8px; bottom: calc(64px + env(safe-area-inset-bottom)); z-index: 15; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 8px 8px 14px; background: var(--pond-deep); outline: 2px solid var(--pond-reed); outline-offset: -2px; font-size: 14px; }
+  .actionbar .btn { min-height: 44px; padding: 0 14px; font-size: 15px; }
+  .player { padding-bottom: 150px; }
+}
+@media (max-width: 760px) { body:has(.actionbar) .totop { bottom: calc(132px + env(safe-area-inset-bottom)); } }  /* above the Player action bar */
+.pick-artist .bx { display: grid; place-items: center; width: var(--tap); height: var(--tap); margin-left: -8px; cursor: pointer; flex: none; }
+.pick-artist .grow { flex: 1; min-width: 0; }

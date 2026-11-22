@@ -1,5 +1,6 @@
 """Read-only queries for the web UI. Every function takes an open connection and returns plain dicts, so the
-templates never touch SQL. Nothing here writes to the ledger."""
+templates never touch SQL. Nothing here writes to the ledger (the one write the UI makes, a card pick, goes
+through cadence.card.picks from app.py)."""
 from __future__ import annotations
 
 import sqlite3
@@ -501,6 +502,42 @@ def card(conn: sqlite3.Connection | None) -> list[dict]:
     if conn is None:
         return []
     return [dict(r) for r in conn.execute("SELECT uuid, label, capacity, budget, last_seen FROM card ORDER BY last_seen DESC")]
+
+
+def player(conn: sqlite3.Connection | None) -> dict | None:
+    """The Player page: what is picked for the card, what fits, and the meter, as plain dicts. The same dict is
+    the answer to a pick, so the page and the server always agree. None when there is no usable ledger."""
+    if conn is None:
+        return None
+    from cadence.card import picks
+    try:
+        p = picks.plan(conn)
+    except sqlite3.Error:
+        return None
+    fits = {a.key for a in p["fits"]}
+    by_artist: dict[str, list] = {}
+    for a in p["albums"]:
+        by_artist.setdefault(a.artist, []).append(a)
+    artists = []
+    for name, albs in by_artist.items():
+        rows = []
+        for a in albs:
+            state = ("on" if a.key in fits else "wont") if a.chosen else "off"
+            rows.append({"key": a.key, "title": a.title, "files": a.files, "size": picks.human(a.bytes), "lossy": a.lossy,
+                         "state": state, "why": a.why})
+        on = sum(r["state"] == "on" for r in rows)
+        wont = sum(r["state"] == "wont" for r in rows)
+        picked = on + wont
+        artists.append({"name": name, "albums": rows, "size": picks.human(sum(a.bytes for a in albs)),
+                        "on": on, "wont": wont,
+                        "check": "all" if picked == len(rows) else "some" if picked else "none"})
+    cap, used = p["budget"], p["bytes"]
+    pct = 0 if not cap else min(100, round(100 * used / cap))
+    return {"artists": artists, "used": picks.human(used), "cap": picks.human(cap), "bytes": used, "budget": cap, "pct": pct,
+            "free": picks.human(max(0, cap - used)) if cap else None,
+            "tracks": p["tracks"], "max_tracks": p["max_tracks"], "tracks_pct": min(100, round(100 * p["tracks"] / p["max_tracks"])) if p["max_tracks"] else 0,
+            "albums_on": len(p["fits"]), "albums_wont": len(p["wont_fit"]), "albums_total": len(p["albums"]),
+            "default": p["default"]}
 
 
 def artist_index(conn: sqlite3.Connection | None) -> list[dict]:

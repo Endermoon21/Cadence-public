@@ -44,7 +44,7 @@ Researched 2026-11-03 for the owner's player: an Echo Mini with a 128 GB microSD
 ## Using it
 
 ```sh
-cadence card pick "Will Paquin"                  # or tick boxes at /card
+cadence card pick "Will Paquin"                  # or tick boxes on the Player page (/player in the koi UI; /card on `cadence serve`)
 cadence card plan                                # what fits: card size and track count
 CADENCE_CARD_DIR=/mnt/user/appdata/cadence/card cadence card build            # dry run
 CADENCE_CARD_DIR=/mnt/user/appdata/cadence/card cadence card build --execute  # write the card copy
