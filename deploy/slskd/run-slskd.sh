@@ -18,8 +18,9 @@
 # Mullvad has no port forwarding (removed 2023), so slskd cannot accept incoming peer connections. Searches and
 # downloads still work, but peers that are also firewalled cannot be reached.
 #
-# Start slskd with THIS script only. A container made from the Unraid Docker template (or edited there) does not read
-# slskd.env: it runs with the template's own SLSKD_* values, so Soulseek rejects the login (INVALIDPASS), slskd never
+# Start slskd with THIS script only, and keep no Unraid template named slskd: Docker Auto Update (weekly) rebuilds a
+# container from a same-named template, which does not read
+# slskd.env and runs with the template's own SLSKD_* values, so Soulseek rejects the login (INVALIDPASS), slskd never
 # retries, and its web UI still looks healthy. The script ends by asking slskd whether it is really logged in to Soulseek,
 # and `run-slskd.sh --check` asks the same at any time (exit 0 logged in, 1 not), e.g. from a User Script on a schedule.
 #
