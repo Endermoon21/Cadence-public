@@ -208,17 +208,19 @@ class FakeSlskd:
     'Completed, Succeeded' (`appear_after` seconds later). `sleep` is the injectable sleep: it advances the fake clock and
     lets pending files appear. `enqueue_ids`: the enqueue answer names the transfer id (a string names a wrong one; False names none). `stale` maps a
     filename to old transfer records served next to ours. `vpn` is the list of gluetun statuses served on successive
-    /v1/vpn/status calls (the last repeats); `vpn_code` a non-200 answer for it; `redirect` path prefixes answered 302."""
+    /v1/vpn/status calls (the last repeats); `vpn_code` a non-200 answer for it; `redirect` path prefixes answered 302. `server` is the GET /server answer (logged in by default), `server_code` its status."""
 
     def __init__(self, ft, downloads, responses=(), states=None, files=None, appear_after=0.0, app_status=200,
                  raise_exc=None, enqueue_ids=True, stale=None, vpn=("running",), vpn_code=200, public_ip="203.0.113.7",
-                 redirect=(), clock_skew=0.0):
+                 redirect=(), clock_skew=0.0, server=None, server_code=200):
         self.ft, self.downloads = ft, downloads
         self.responses, self.states, self.files = list(responses), states or {}, files or {}
         self.appear_after, self.app_status, self.raise_exc = appear_after, app_status, raise_exc
         self.enqueue_ids, self.stale, self.redirect = enqueue_ids, stale or {}, tuple(redirect)
         self.clock_skew = clock_skew  # seconds slskd's clock runs behind ours (requestedAt is stamped this far back)
         self.vpn, self.vpn_code, self.public_ip = list(vpn), vpn_code, public_ip
+        self.server = server if server is not None else {"state": "Connected, LoggedIn", "isLoggedIn": True}  # GET /server
+        self.server_code = server_code
         self.calls: list[tuple] = []  # (method, url, json, headers, timeout, allow_redirects)
         self.polls: dict[str, int] = {}
         self.vpn_polls = 0
@@ -260,6 +262,8 @@ class FakeSlskd:
             return FakeApiResp(302)
         if method == "get" and path == "/application":
             return FakeApiResp(self.app_status)
+        if method == "get" and path == "/server":
+            return FakeApiResp(self.server_code, self.server)
         if method == "post" and path == "/searches":
             return FakeApiResp(200, {})
         if method == "get" and path.endswith("/responses"):

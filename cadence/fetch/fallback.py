@@ -339,7 +339,31 @@ class SoulseekFallback:
             return f"slskd at {self.url} is not reachable ({type(exc).__name__})"
         if resp.status_code == 401:
             return "slskd rejected the API key"
-        return None if resp.status_code == 200 else f"slskd answered {resp.status_code} to /application"
+        if resp.status_code != 200:
+            return f"slskd answered {resp.status_code} to /application"
+        return self._login_problem()
+
+    def _login_problem(self) -> str | None:
+        """slskd answers its API and shows healthy while the Soulseek server refuses its login (wrong or missing SLSKD_SLSK_*
+        credentials: INVALIDPASS), and it never retries after that. So ask whether it is logged in. Not logged in turns
+        only Soulseek off for the run, like a VPN that is down; a /server answer that cannot be read is a setup problem."""
+        try:
+            resp = self.http.get(f"{self.url}/api/v0/server", headers={"X-API-Key": self._key}, timeout=HTTP_TIMEOUT,
+                                 allow_redirects=False)
+        except requests.RequestException as exc:
+            return f"slskd at {self.url} is not reachable ({type(exc).__name__})"
+        if resp.status_code != 200:
+            return f"slskd answered {resp.status_code} to /server"
+        try:
+            data = dict(resp.json())
+        except Exception:
+            return "slskd sent an unreadable answer to /server"
+        state = str(data.get("state", "unknown"))[:60]
+        if data.get("isLoggedIn") is True or (data.get("isLoggedIn") is None and "LoggedIn" in state):
+            return None
+        self.disabled = (f"slskd is not logged in to Soulseek (state: {state}); check SLSKD_SLSK_USERNAME and "
+                         "SLSKD_SLSK_PASSWORD in the environment the slskd container really runs with, then restart slskd")
+        return None
 
     def _search(self, item: FetchItem) -> list[dict]:
         sid = str(uuid.uuid4())

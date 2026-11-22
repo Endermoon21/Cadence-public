@@ -567,3 +567,33 @@ def test_scattered_artist_words_do_not_count():
     assert kept(ny, "Music\\Neil\\Young\\01 Heart of Gold.flac", 187) == 0
     assert kept(ny, "Music\\The Neil Young Tribute\\01 Heart of Gold.flac", 187) == 0
     assert kept(replace(ITEM, artist="The Beatles", title="Help!"), "Music\\The Beatles\\Help\\01 Help.flac", 187) == 1
+
+
+# ---- the Soulseek login ----
+
+def test_check_passes_when_slskd_is_logged_in_to_soulseek(tmp_path):
+    ft, api = rig(tmp_path, [])
+    fb = sk(tmp_path, ft, api)
+    assert fb.check() is None and fb.disabled is None
+    assert f"{URL}/api/v0/server" in [c[1] for c in api.calls]
+
+
+@pytest.mark.parametrize("server", [{"state": "Disconnected", "isLoggedIn": False},
+                                    {"state": "Connected", "isLoggedIn": False, "isConnected": True},
+                                    {"state": "Disconnected"}])
+def test_a_slskd_that_is_not_logged_in_turns_soulseek_off_instead_of_failing_the_run(tmp_path, server):
+    ft, api = rig(tmp_path, [], server=server)
+    fb = sk(tmp_path, ft, api)
+    assert fb.check() is None
+    assert "not logged in" in fb.disabled and "SLSKD_SLSK_PASSWORD" in fb.disabled and KEY not in fb.disabled
+
+
+def test_a_login_state_slskd_does_not_report_as_a_flag_is_read_from_the_state_text(tmp_path):
+    ft, api = rig(tmp_path, [], server={"state": "Connected, LoggedIn"})
+    fb = sk(tmp_path, ft, api)
+    assert fb.check() is None and fb.disabled is None
+
+
+def test_a_server_answer_that_cannot_be_used_is_a_setup_problem(tmp_path):
+    ft, api = rig(tmp_path, [], server_code=500)
+    assert "500" in sk(tmp_path, ft, api).check()
