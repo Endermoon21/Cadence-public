@@ -10,8 +10,10 @@
     <div class="chips">
       <button class="chip notch" type="button" data-copy="cadence card plan">Copy plan command</button>
       <button class="chip notch" type="button" data-copy="cadence card build">Copy build command (dry run)</button>
+      <button class="chip notch" type="button" data-shelf="cadence card build">Add to shelf</button>
     </div>
   </div>
+  <p class="label" style="text-transform:none;letter-spacing:.3px;font-size:15px;margin:0 0 4px">Tick what goes on the player's card and watch the meter. Nothing is copied to the card from here: the build command is a dry run you run yourself.</p>
   {% if not ledger %}
     {% call empty("The pond is empty", "pond") %}<p>No ledger yet. Run <code>cadence init</code> first.</p>{% endcall %}
   {% elif not pl or not pl.albums_total %}
@@ -43,7 +45,7 @@
     {% else %}<p class="cardnote">No card registered yet. Plug in the Echo Mini card and Cadence will ask before it registers it. Your picks are saved either way.</p>{% endif %}
   </section>
 
-  <section class="card notch gold" data-wont {% if not pl.albums_wont %}hidden{% endif %} aria-live="polite">
+  <section class="card notch bevel gold" data-wont {% if not pl.albums_wont %}hidden{% endif %} aria-live="polite">
     <span class="tag">NEEDS YOU</span>
     <h3 data-f="wonth">{{ pl.albums_wont }} ticked album{{ '' if pl.albums_wont == 1 else 's' }} won't fit</h3>
     <p>The card is full, so these are left off for now. Untick something to make room, or show only what won't fit.</p>
