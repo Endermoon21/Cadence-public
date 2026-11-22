@@ -2,6 +2,7 @@
 templates never touch SQL. Nothing here writes to the ledger."""
 from __future__ import annotations
 
+import re
 import sqlite3
 from pathlib import Path
 
@@ -517,3 +518,89 @@ def random_artist(conn: sqlite3.Connection | None) -> int | None:
     rows = artist_index(conn)
     pool = [r for r in rows if r["missing"]] or rows
     return random.choice(pool)["id"] if pool else None
+
+
+# ---- the Add page ---------------------------------------------------------------------------------------------------
+_URL = re.compile(r"https?://\S+", re.I)
+_TIDAL = re.compile(r"tidal\.com/(?:browse/)?(artist|album|track)/(\d+)", re.I)
+_LINK_SERVICES = (("tidal.com", "Tidal"), ("spotify.com", "Spotify"), ("musicbrainz.org", "MusicBrainz"),
+                  ("bandcamp.com", "Bandcamp"), ("youtube.com", "YouTube"), ("youtu.be", "YouTube"),
+                  ("apple.com", "Apple Music"), ("deezer.com", "Deezer"), ("rateyourmusic.com", "RYM"))
+
+
+def add_steps(name: str) -> list[dict]:
+    """The three commands that bring an artist Cadence has never seen into the pond, in order. Dry runs stay dry."""
+    return [{"n": 1, "title": "Pull their Tidal catalogue", "cmd": f"cadence sync-catalog --artist {shq(name)}",
+             "why": "Reads Tidal (network). Nothing is downloaded."},
+            {"n": 2, "title": "Match files you already have", "cmd": "cadence link --rematch",
+             "why": "Links any files of theirs already in your library."},
+            {"n": 3, "title": "See what would be fetched", "cmd": fetch_command(name),
+             "why": "A dry run: it prints the plan and touches nothing."}]
+
+
+def _release_hits(conn: sqlite3.Connection, q: str, limit: int = 12) -> list[dict]:
+    like = f"%{q}%"
+    return [dict(r) for r in conn.execute(
+        "SELECT rel.id, rel.title, rel.type, rel.release_date, a.id AS artist_id, a.name AS artist FROM release rel "
+        "JOIN artist a ON a.id = rel.artist_id WHERE rel.role = 'own' AND rel.hidden_reason IS NULL "
+        "AND (rel.title LIKE ? OR (a.name || ' ' || rel.title) LIKE ?) ORDER BY rel.release_date DESC LIMIT ?",
+        (like, like, limit))]
+
+
+def _read_link(conn: sqlite3.Connection, url: str) -> dict:
+    """What a pasted link is, and whether the ledger already knows it. Only Tidal links can be matched."""
+    host = url.split("/")[2].lower() if url.count("/") >= 2 else ""
+    service = next((label for dom, label in _LINK_SERVICES if host.endswith(dom)), "an unknown site")
+    out = {"url": url, "service": service, "known": None, "kind": None}
+    m = _TIDAL.search(url)
+    if not m:
+        return out
+    kind, ref = m.group(1), int(m.group(2))
+    out["kind"] = kind
+    if kind == "artist":
+        row = conn.execute("SELECT id, name FROM artist WHERE tidal_id = ?", (ref,)).fetchone()
+        if row:
+            out["known"] = {"artist_id": row["id"], "artist": row["name"]}
+    elif kind == "album":
+        row = conn.execute("SELECT rel.title, a.id, a.name FROM release_source rs JOIN release rel ON rel.id = rs.release_id "
+                           "JOIN artist a ON a.id = rel.artist_id WHERE rs.provider = 'tidal' AND rs.provider_ref = ?",
+                           (str(ref),)).fetchone()
+        if row:
+            out["known"] = {"artist_id": row["id"], "artist": row["name"], "release": row["title"]}
+    return out
+
+
+def _read_request(conn: sqlite3.Connection, text: str) -> dict | None:
+    """'get the new Will Paquin album' in plain words, read by the strict parser (never a guess). None if it is not a
+    request the ledger can pin down."""
+    from cadence.inbox.parse import RequestError, parse_request
+    try:
+        it = parse_request(conn, text)
+    except RequestError:
+        return None
+    if it.scope == "release":
+        ref = conn.execute("SELECT provider_ref FROM release_source WHERE release_id = ? AND provider = 'tidal'",
+                           (it.release_id,)).fetchone()
+        cmd = f"cadence fetch --release {ref[0]}" if ref else fetch_command(it.artist)
+    else:
+        cmd = fetch_command(it.artist, "--scope", it.scope)
+    return {"label": it.label(), "artist_id": it.artist_id, "artist": it.artist, "cmd": cmd}
+
+
+def add_lookup(conn: sqlite3.Connection | None, text: str) -> dict:
+    """Everything the Add page shows for one box of text: a name, a pasted link, or a request in plain words."""
+    text = (text or "").strip()
+    out = {"q": text, "link": None, "request": None, "artists": [], "releases": [], "steps": [], "searched": bool(text)}
+    if conn is None or not text:
+        return out
+    m = _URL.search(text)
+    if m:
+        out["link"] = _read_link(conn, m.group(0).rstrip(".,)"))
+        return out
+    out["artists"] = library(conn, text)[:12]
+    out["releases"] = _release_hits(conn, text)
+    if len(text.split()) >= 2:
+        out["request"] = _read_request(conn, text)
+    if not out["artists"] and not out["request"]:
+        out["steps"] = add_steps(text)
+    return out

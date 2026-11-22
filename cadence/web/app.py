@@ -241,8 +241,9 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     @app.get("/add", response_class=HTMLResponse)
     def add(request: Request, q: str = ""):
         def go(c):
-            hits = data.library(c, q) if q.strip() else []
-            return render(request, "add.html", c, "add", q=q, hits=hits[:20], pond_artists=[] if q.strip() else data.artist_index(c)[:12])
+            look = data.add_lookup(c, q)
+            return render(request, "add.html", c, "add", q=q, look=look,
+                          pond_artists=[] if look["searched"] else data.artist_index(c)[:12])
         return with_conn(go)
 
     @app.get("/activity", response_class=HTMLResponse)
