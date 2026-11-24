@@ -18,6 +18,12 @@
 # Mullvad has no port forwarding (removed 2023), so slskd cannot accept incoming peer connections. Searches and
 # downloads still work, but peers that are also firewalled cannot be reached.
 #
+# Start slskd with THIS script only, and keep no Unraid template named slskd: Docker Auto Update (weekly) rebuilds a
+# container from a same-named template, which does not read
+# slskd.env and runs with the template's own SLSKD_* values, so Soulseek rejects the login (INVALIDPASS), slskd never
+# retries, and its web UI still looks healthy. The script ends by asking slskd whether it is really logged in to Soulseek,
+# and `run-slskd.sh --check` asks the same at any time (exit 0 logged in, 1 not), e.g. from a User Script on a schedule.
+#
 # Reboot: both containers are restart=unless-stopped. If Docker starts slskd before gluetun is up, slskd fails to
 # join the namespace and stays down (fails closed); rerun this script to bring it back.
 set -euo pipefail
@@ -26,6 +32,26 @@ APPDATA=/mnt/cache/appdata/slskd
 DATA=/mnt/user/Movies_TV/_slskd          # downloads/ and incomplete/; Cadence mounts $DATA/downloads read-only
 COUNTRY=${MULLVAD_COUNTRY:-USA}
 LABEL=cadence.managed=slskd
+
+# Is slskd logged in to the Soulseek server? Asks its API (published on host port 5030 through gluetun); prints no secret.
+# Retries for up to $1 seconds, since the login happens a few seconds after slskd starts.
+logged_in() {
+  local api_key deadline=$((SECONDS + ${1:-0})) answer
+  api_key=$(grep '^SLSKD_API_KEY=' "$APPDATA/slskd.env" | cut -d= -f2- | awk -F';' '{print $NF}')
+  while :; do
+    answer=$(curl -fsS --max-time 5 -H "X-API-Key: $api_key" http://localhost:5030/api/v0/server 2>/dev/null || true)
+    case $answer in *'"isLoggedIn":true'*|*'"isLoggedIn": true'*) return 0 ;; esac
+    [ "$SECONDS" -ge "$deadline" ] && return 1
+    sleep 3
+  done
+}
+
+if [ "${1:-}" = --check ]; then
+  if logged_in 0; then echo "slskd is logged in to Soulseek"; exit 0; fi
+  echo "slskd is NOT logged in to Soulseek (or its API does not answer). See: docker logs --tail 40 slskd" >&2
+  echo "A container not made by this script ignores slskd.env; rerun this script to recreate it." >&2
+  exit 1
+fi
 
 for f in gluetun.env gluetun-api.key slskd.env; do
   [ -f "$APPDATA/$f" ] || { echo "missing $APPDATA/$f (see header)" >&2; exit 2; }
@@ -86,4 +112,10 @@ docker run -d --name slskd --label "$LABEL" --restart unless-stopped \
   -v "$DATA/downloads:/downloads" -v "$DATA/incomplete:/incomplete" \
   slskd/slskd:0.26.1 >/dev/null
 
-echo "started. Exit IP: docker logs gluetun-slskd 2>&1 | grep -i 'public ip'"
+if ! logged_in 90; then
+  echo "slskd started but is NOT logged in to Soulseek after 90 s." >&2
+  echo "Check SLSKD_SLSK_USERNAME / SLSKD_SLSK_PASSWORD in $APPDATA/slskd.env and 'docker logs --tail 40 slskd'" >&2
+  echo "(INVALIDPASS = the Soulseek server rejected that login; slskd does not retry until it is restarted)." >&2
+  exit 1
+fi
+echo "started, logged in to Soulseek. Exit IP: docker logs gluetun-slskd 2>&1 | grep -i 'public ip'"
