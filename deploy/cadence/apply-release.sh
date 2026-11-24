@@ -40,7 +40,7 @@ RELEASES=$STATE/releases
 KEEP=${CADENCE_DEPLOY_KEEP:-5}
 HEALTH_WAIT=${CADENCE_DEPLOY_HEALTH_WAIT:-120}
 SERVE_URL=http://127.0.0.1:8765/healthz
-WEB_URL=${CADENCE_WEB_URL:-http://127.0.0.1:8484/}   # as seen inside the container
+WEB_URL=${CADENCE_WEB_URL:-http://127.0.0.1:8484/healthz}   # as seen inside the container (the same URL as its own healthcheck)
 
 MODE=check STAGE="" SHA="" APPLY=0 FORCE_DRIFT=0 FORCE_BUSY=0 SKIP_WEB=0 WITH_DB=0 BASELINE=""
 while [ $# -gt 0 ]; do
