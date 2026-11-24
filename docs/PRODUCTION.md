@@ -1,3 +1,7 @@
+> **Historical record (written 2026-11-03, when the ledger was at v6).** The numbers and the "Deploy steps" below are
+> out of date: Unraid has been running a newer lineage (schema v21) since. To deploy, use **`docs/DEPLOY.md`**
+> (`deploy/deploy.sh`). The sections on schedules, the fallbacks and the Mac card copy are still accurate.
+
 # Cadence: going to production
 
 State on 2026-11-03: 14 commits on top of `3fc133d`, none deployed. The Unraid ledger is at schema v6; this code

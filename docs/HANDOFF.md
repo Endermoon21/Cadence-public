@@ -183,6 +183,8 @@ When you finish something, say which of these you could not check.
 
 ## Deploying (for whoever has access, not you)
 
+Use `deploy/deploy.sh` (`docs/DEPLOY.md`). The notes below are the reasoning it encodes.
+
 - Deploy the server code before the Mac helper: the helper's report now sends `card seen --legacy`, and the new helper
   calls `card plugged` / `wait` / `albums` / `gone`, which need schema v16 (`run-cadence-serve.sh --apply` backs up and
   migrates) and the new `deploy/cadence/cadence-job.sh` (stdin for `card plugged`). An old server only makes the

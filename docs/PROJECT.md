@@ -415,7 +415,8 @@ A bad or missing variable gives exit 2 naming the variable (never its value).
 
 ## 11. Deployment and runbook
 
-### 11.1 Deploy pattern (used 2026-10-27)
+### 11.1 Deploy pattern
+**Now: `deploy/deploy.sh` (see `docs/DEPLOY.md`): one command, with backup, migration and drift checks and rollback.** The manual pattern it replaces (used 2026-10-27):
 1. Confirm the suite is green on the Mac.
 2. On Unraid back up the code (`data/code-pre-<rev>.tgz`) and the DB (`cp -p cadence.db data/cadence.db.bak-pre-<tag>`).
 3. Deploy with a tar from the Mac.
