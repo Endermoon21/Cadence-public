@@ -36,9 +36,11 @@ def test_007_keeps_file_and_link_review_rows_and_the_column_layout(tmp_path):
     conn = at_v6(tmp_path)
     seed(conn)
     before, cols = snapshot(conn), [tuple(r) for r in conn.execute("PRAGMA table_info(file)")]
-    assert db.migrate(conn) == [7]
-    assert snapshot(conn) == before
-    assert [tuple(r) for r in conn.execute("PRAGMA table_info(file)")] == cols  # same names, order, defaults
+    assert db.migrate(conn) == [7, 8, 9, 10, 11, 12, 13, 14, 15]
+    n = len(cols)  # later migrations (009: dr) only append columns
+    after = snapshot(conn)
+    assert ([r[:n] for r in after[0]], after[1]) == before
+    assert [tuple(r) for r in conn.execute("PRAGMA table_info(file)")][:n] == cols  # same names, order, defaults
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
 
@@ -64,6 +66,6 @@ def test_007_recreates_the_indexes_and_the_link_review_cascade(tmp_path):
     assert "link_review_bak" not in {r[0] for r in conn.execute("SELECT name FROM sqlite_temp_master")}
 
 
-def test_007_on_a_fresh_ledger_is_head():
+def test_007_on_a_fresh_ledger_is_applied():
     conn = db.connect(":memory:")
-    assert db.migrate(conn)[-1] == 7
+    assert 7 in db.migrate(conn)

@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% from "_pond.html" import empty with context %}
+{% from "_sprites.html" import koi with context %}
+{% block title %}Held as lossy &middot; Cadence{% endblock %}
+{% block body %}
+<div class="content">
+  <div class="row-between"><h1 style="font-size:36px;text-shadow:4px 4px 0 var(--pond-deep)">Held as lossy</h1><span aria-hidden="true">{{ koi(2, 'showa', wag=True) }}</span></div>
+  {% if not held.ledger %}
+    {% call empty("The pond is empty", "pond") %}<p>No ledger yet. Run <code>cadence init</code> first.</p>{% endcall %}
+  {% elif not held.artists %}
+    {% if held.staged %}
+    {% call empty("No lossy files in the library", "sleepy") %}<p>Tidal served {{ held.staged }} track{{ '' if held.staged == 1 else 's' }} as AAC during fetches. {{ 'It waits' if held.staged == 1 else 'They wait' }} in staging, outside the library, until a lossless copy turns up; the fetch events on <a href="/activity">Activity</a> name each one.</p>{% endcall %}
+    {% else %}
+    {% call empty("All lossless", "sleepy") %}<p>Nothing is held back. Every file in the library is lossless.</p>{% endcall %}
+    {% endif %}
+  {% else %}
+  <p class="lede">{{ held.files }} lossy file{{ '' if held.files == 1 else 's' }} in your library: {{ held.origin }}. Cadence is lossless-only unless you ask for a lossy quality, so it holds back a lossy fetch instead of placing it{% if held.staged %}; Tidal also served {{ held.staged }} track{{ '' if held.staged == 1 else 's' }} as AAC during fetches, and {{ 'that waits' if held.staged == 1 else 'those wait' }} in staging, outside the library{% endif %}. Below is what the ledger knows about each file and any fallback attempts that mention it. A dry run shows what the fallbacks would do; nothing changes until you decide to run it for real yourself.</p>
+  {% for g in held.artists %}
+  {% set cmd = 'cadence fetch --artist ' ~ (g.artist|shq) ~ ' --fallback orpheus --fallback soulseek' %}
+  <section class="stack" aria-labelledby="h{{ loop.index }}">
+    <div class="row-between"><h2 id="h{{ loop.index }}" style="font-size:22px">{% if g.artist_id %}<a href="/artist/{{ g.artist_id }}" data-jk>{{ g.artist }}</a>{% else %}{{ g.artist }}{% endif %} <span class="label">{{ g.files|length }} lossy</span></h2>
+      <div class="chips"><button class="chip notch" type="button" data-copy="{{ cmd }}">Copy dry-run</button><button class="chip notch" type="button" data-shelf="{{ cmd }}">Add to shelf</button></div></div>
+    <div class="tblwrap notch"><ul class="tracks held">
+      {% for f in g.files %}
+      <li>
+        <span class="badge notch b-lossy">{{ (f.got or f.codec or 'lossy')|upper }}</span>
+        <span class="path" style="flex:1"><span>{{ f.title or f.path.rsplit('/', 1)[-1] }}</span><span class="label">{{ f.path }}</span>
+          <span class="label">{% if f.asked %}asked for {{ f.asked }}{% if f.got %}, got {{ f.got }}{% endif %}{% else %}from {{ f.source|source_words }}{% endif %}{% if f.bitrate %} &middot; {{ (f.bitrate / 1000)|round|int }} kbps{% endif %}</span></span>
+        <span class="tries">
+          {% if f.jobs %}{% for j in f.jobs %}<span class="badge notch {{ 'b-owned' if j.state == 'done' else 'b-lossy' if j.state == 'failed' else 'b-unknown' }}" title="{{ j.target }}">fallback {{ j.state }}{% if j.attempts > 1 %} &times;{{ j.attempts }}{% endif %}</span>{% endfor %}
+          {% else %}<span class="label">no fallback tried yet</span>{% endif %}
+        </span>
+      </li>
+      {% if f.notes %}<li class="note">{% for e in f.notes %}<span class="label"><time datetime="{{ e.at }}">{{ e.at[5:16] }}</time> {{ e.message }}</span>{% endfor %}</li>{% endif %}
+      {% endfor %}
+    </ul></div>
+  </section>
+  {% endfor %}
+  {% if held.events %}
+  <h2 style="font-size:22px">Fallback log</h2>
+  <div class="tblwrap notch"><ul class="tracks log">{% for e in held.events %}<li><time datetime="{{ e.at }}" title="{{ e.at }} UTC">{{ e.at[5:16] }}</time><span>{{ e.message }}{% if e.subject %} <span class="label">{{ e.subject }}</span>{% endif %}</span></li>{% endfor %}</ul></div>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

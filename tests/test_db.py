@@ -19,11 +19,11 @@ def mem():
 
 def test_migrate_creates_schema_and_is_idempotent():
     conn = db.connect(":memory:")
-    assert db.migrate(conn) == [1, 2, 3, 4, 5, 6, 7]
+    assert db.migrate(conn) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     assert db.migrate(conn) == []
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert TABLES <= names
-    assert [r["version"] for r in conn.execute("SELECT version FROM schema_version")] == [1, 2, 3, 4, 5, 6, 7]
+    assert [r["version"] for r in conn.execute("SELECT version FROM schema_version")] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
 
 
 def test_connect_pragmas_and_row_factory():
@@ -64,7 +64,7 @@ def test_migration_005_adds_a_nullable_num_volumes_to_an_existing_ledger(tmp_pat
     conn.execute("INSERT INTO artist(name, norm_name) VALUES ('A', 'a')")
     conn.execute("INSERT INTO release(artist_id, title, norm_title, type) VALUES (1, 'T', 't', 'album')")
     conn.commit()
-    assert db.migrate(conn) == [5, 6, 7]   # 005 applies, then everything after it up to head
+    assert db.migrate(conn) == [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]   # 005 applies, then everything after it up to head
     assert conn.execute("SELECT num_volumes FROM release").fetchone()[0] is None
     conn.execute("UPDATE release SET num_volumes = 2")
     assert conn.execute("SELECT num_volumes FROM release").fetchone()[0] == 2
@@ -87,3 +87,41 @@ def test_settings_roundtrip_and_overwrite():
     db.set_setting(conn, "k", "v2")
     assert db.get_setting(conn, "k") == "v2"
     assert conn.execute("SELECT COUNT(*) FROM setting").fetchone()[0] == 1
+
+
+def test_cli_backs_up_an_existing_ledger_before_migrating_it(tmp_path, monkeypatch, capsys):
+    import shutil
+    from cadence import cli
+    old = tmp_path / "mig"
+    old.mkdir()
+    for f in db.MIGRATIONS_DIR.glob("00[1-6]_*.sql"):
+        shutil.copy(f, old / f.name)
+    path = tmp_path / "cadence.db"
+    conn = db.connect(path)
+    db.migrate(conn, old)
+    conn.execute("INSERT INTO artist(name, norm_name) VALUES ('A', 'a')")
+    conn.commit()  # left in the WAL, not yet checkpointed: the backup must still have it
+    monkeypatch.setenv("CADENCE_DB", str(path))
+    assert cli.main(["init"]) == 0
+    assert "backed up first" in capsys.readouterr().err
+    [bak] = tmp_path.glob("cadence.db.bak-v6-*")
+    b = sqlite3.connect(f"file:{bak}?mode=ro", uri=True)
+    b.row_factory = sqlite3.Row
+    assert db.pending(b)[0] == 6 and b.execute("SELECT name FROM artist").fetchone()[0] == "A"
+    assert cli.main(["init"]) == 0 and "backed up" not in capsys.readouterr().err  # nothing pending: no copy
+    assert len(list(tmp_path.glob("cadence.db.bak-*"))) == 1
+
+
+def test_backup_never_overwrites(tmp_path):
+    conn = db.connect(tmp_path / "c.db")
+    db.migrate(conn)
+    (tmp_path / "b.db").write_text("mine")
+    assert db.backup(conn, tmp_path / "b.db").name == "b.db.1"
+    assert (tmp_path / "b.db").read_text() == "mine"
+
+
+def test_a_new_ledger_is_not_backed_up(tmp_path, monkeypatch):
+    from cadence import cli
+    monkeypatch.setenv("CADENCE_DB", str(tmp_path / "new.db"))
+    assert cli.main(["init"]) == 0
+    assert list(tmp_path.glob("*.bak-*")) == []

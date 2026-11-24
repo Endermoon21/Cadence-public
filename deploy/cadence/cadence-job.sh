@@ -1,0 +1,52 @@
+#!/bin/bash
+# Run one Cadence command on a schedule (Unraid User Scripts), in a throw-away container with the same user, mounts
+# and environment as cadence-serve, so it works even when serve is down. A failure is logged and alerted:
+# `cadence health --record-failure JOB:EXIT --send` (exit 3 = Tidal gate paused and 4 = another fetch running are
+# normal and not alerted).
+#
+#   cadence-job.sh backup                    daily   (keeps the newest 14 in /app/data/backups)
+#   cadence-job.sh scan --execute            nightly (records files added by hand; the library is mounted read-only)
+#   cadence-job.sh watch                     daily   (offers new releases of followed artists; downloads nothing)
+#   cadence-job.sh digest --send             daily
+#   cadence-job.sh health --send             every 15 min (set CADENCE_HEALTH_URL in cadence.env to check serve)
+#
+# fetch --execute and upgrade --execute stay manual (the owner's go-ahead is per run).
+set -uo pipefail
+
+[ $# -ge 1 ] || { echo "usage: $0 COMMAND [ARGS...]" >&2; exit 2; }
+APPDATA=${CADENCE_APPDATA:-/mnt/cache/appdata/cadence}
+LIBRARY=${CADENCE_HOST_LIBRARY:-/mnt/user/Movies_TV/Music}
+STAGING=${CADENCE_HOST_STAGING:-/mnt/user/Movies_TV/_fetch_staging}
+IMAGE=${CADENCE_IMAGE:-ytdlp-fallback:local}
+DB=$(sed -n 's/^CADENCE_DB=//p' "$APPDATA/cadence.env" 2>/dev/null | tail -1)
+DB=${DB:-/app/data/cadence.db}
+
+case "$1" in  # only fetch-like commands get the library writable
+  fetch|upgrade|grab|requests) LIB_MODE=rw ;;
+  *) LIB_MODE=ro ;;
+esac
+
+SLSKD_DOWNLOADS=${CADENCE_HOST_SLSKD_DOWNLOADS:-/mnt/user/Movies_TV/_slskd/downloads}
+extra=()
+[ -d "$SLSKD_DOWNLOADS" ] && extra+=(-v "$SLSKD_DOWNLOADS:/slskd-downloads:ro")  # CADENCE_SLSKD_DOWNLOADS=/slskd-downloads
+
+job() {
+  docker run --rm --user 99:100 -e HOME=/tmp -e PYTHONPATH=/app/.pydeps:/app -e PYTHONUNBUFFERED=1 \
+    -e CADENCE_TIDAL_TOKEN=/app/secrets/token.json -e CADENCE_DB="$DB" \
+    -e CADENCE_LIBRARY=/library -e CADENCE_STAGING=/staging \
+    --env-file "$APPDATA/cadence.env" \
+    -v "$APPDATA:/app" -v "$LIBRARY:/library:$LIB_MODE" -v "$STAGING:/staging" "${extra[@]}" \
+    "$IMAGE" python3 -m cadence "$@"
+}
+
+job "$@"
+code=$?
+if [ "$1" = health ]; then
+  exit $code  # health reports its own problems
+fi
+case $code in
+  0|3|4) exit $code ;;
+esac
+echo "cadence $1 exited $code; recording it and alerting" >&2
+job health --record-failure "$1:$code" --send >/dev/null || true
+exit $code

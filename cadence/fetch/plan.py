@@ -156,9 +156,11 @@ def display_title(title: str, version: str | None) -> str:
 
 # ---- ledger views ----
 
-def _owned_clusters(conn: sqlite3.Connection) -> set[int]:
+def _owned_clusters(conn: sqlite3.Connection, lossy: bool | None = None) -> set[int]:
+    """Clusters with a linked file; lossy=False: a file not known to be lossy, True: a file known to be lossy."""
+    cond = {None: "", False: " WHERE f.lossy IS NOT 1", True: " WHERE f.lossy = 1"}[lossy]
     return {r[0] for r in conn.execute("SELECT DISTINCT COALESCE(rec.canon_id, rec.id) FROM file f "
-                                       "JOIN recording rec ON rec.id = f.recording_id")}
+                                       "JOIN recording rec ON rec.id = f.recording_id" + cond)}
 
 
 def _dest(conn: sqlite3.Connection, artist, release_id: int) -> str:
@@ -184,14 +186,20 @@ def _own_visible(r) -> bool:
 
 
 def plan_missing(conn: sqlite3.Connection, artist_id: int | None = None, release_id: int | None = None,
-                 include_variants: bool = False, ext: str = ".flac", scope: str = "partial") -> Plan:
-    """Ledger ids in, a `Plan` out. `release_id` limits the plan to the clusters on that release (an explicit request,
+                 include_variants: bool = False, ext: str = ".flac", scope: str = "partial",
+                 upgrade_lossy: bool = False) -> Plan:
+    """Ledger ids in, a `Plan` out. `upgrade_lossy` plans instead the clusters whose only files are lossy (a lossless
+    copy goes beside the lossy file; `cadence upgrade`): owned then means a file not known to be lossy, variants are
+    included (the owner has the file), scope is ignored, and clusters with no file at all are left out of every bucket. `release_id` limits the plan to the clusters on that release (an explicit request,
     so `scope` does not apply; the chosen track may still sit on another edition). Only artists with tidal_match
     auto/manual are planned; the clusters of any other artist are owned or skipped (R_ARTIST_UNMATCHED).
     Ownership is the ledger's links and nothing else (see the module docstring)."""
     if scope not in ("partial", "all"):
         raise ValueError("scope must be 'partial' or 'all'")
-    owned = _owned_clusters(conn)
+    owned = _owned_clusters(conn, False if upgrade_lossy else None)
+    lossy_only = _owned_clusters(conn, True) - owned if upgrade_lossy else None
+    if upgrade_lossy:
+        include_variants, scope = True, "all"
     linked_recs = {r[0] for r in conn.execute("SELECT DISTINCT recording_id FROM file WHERE recording_id IS NOT NULL")}
     only: set[int] | None = None
     if release_id is not None:
@@ -230,6 +238,8 @@ def plan_missing(conn: sqlite3.Connection, artist_id: int | None = None, release
         for cid, rs in by_cluster.items():
             if cid in owned:
                 plan.owned += 1
+                continue
+            if lossy_only is not None and cid not in lossy_only:
                 continue
             if a["tidal_match"] not in ("auto", "manual") or a["tidal_id"] is None:
                 skip(rs, R_ARTIST_UNMATCHED)

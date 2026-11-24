@@ -51,25 +51,27 @@ def _value(row: dict, key: str):
 
 
 def import_scan(conn: sqlite3.Connection, jsonl_path: str | Path) -> dict:
+    with open(jsonl_path, encoding="utf-8") as fh:
+        return import_rows(conn, (json.loads(line) for line in fh if line.strip()))
+
+
+def import_rows(conn: sqlite3.Connection, rows) -> dict:
+    """Upsert scan rows (the scan_library.py / cadence.ledger.scan shape) into `file` and `artist`; commits."""
     stats = {"rows": 0, "files_new": 0, "files_updated": 0, "artists_created": 0,
              "files_without_artist": 0}
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    with open(jsonl_path, encoding="utf-8") as fh:
-        for line in fh:
-            if not line.strip():
-                continue
-            row = json.loads(line)
-            stats["rows"] += 1
-            existed = conn.execute("SELECT artist_id, match FROM file WHERE path = ?", (row["path"],)).fetchone()
-            artist_id = _artist_id(conn, row, stats)
-            conn.execute(_UPSERT, (row["path"], artist_id,
-                                   *(_value(row, k) for k in _FIELDS),
-                                   *facts(row.get("codec"), row.get("sr"), row.get("bits"), row.get("br")), now))
-            if existed and existed["artist_id"] != artist_id and existed["match"] != "manual":
-                # a link to another artist's recording is stale now (manual links are never touched)
-                conn.execute("UPDATE file SET recording_id = NULL, match = 'unmatched', match_score = NULL "
-                             "WHERE path = ?", (row["path"],))
-                conn.execute("DELETE FROM link_review WHERE file_id = (SELECT id FROM file WHERE path = ?)", (row["path"],))
-            stats["files_updated" if existed else "files_new"] += 1
+    for row in rows:
+        stats["rows"] += 1
+        existed = conn.execute("SELECT artist_id, match FROM file WHERE path = ?", (row["path"],)).fetchone()
+        artist_id = _artist_id(conn, row, stats)
+        conn.execute(_UPSERT, (row["path"], artist_id,
+                               *(_value(row, k) for k in _FIELDS),
+                               *facts(row.get("codec"), row.get("sr"), row.get("bits"), row.get("br")), now))
+        if existed and existed["artist_id"] != artist_id and existed["match"] != "manual":
+            # a link to another artist's recording is stale now (manual links are never touched)
+            conn.execute("UPDATE file SET recording_id = NULL, match = 'unmatched', match_score = NULL "
+                         "WHERE path = ?", (row["path"],))
+            conn.execute("DELETE FROM link_review WHERE file_id = (SELECT id FROM file WHERE path = ?)", (row["path"],))
+        stats["files_updated" if existed else "files_new"] += 1
     conn.commit()
     return stats

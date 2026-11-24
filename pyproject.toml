@@ -6,14 +6,15 @@ build-backend = "setuptools.build_meta"
 name = "cadence"
 version = "0.1.0"
 description = "Cadence: music library ledger and Tidal catalog gap finder"
-requires-python = ">=3.12"
+requires-python = ">=3.11"
 dependencies = [
     "tidalapi==0.8.11",
     "mutagen",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["pytest", "httpx"]
+web = ["fastapi", "jinja2", "uvicorn"]
 
 [project.scripts]
 cadence = "cadence.cli:main"
@@ -22,7 +23,7 @@ cadence = "cadence.cli:main"
 include = ["cadence*"]
 
 [tool.setuptools.package-data]
-cadence = ["ledger/migrations/*.sql"]
+cadence = ["ledger/migrations/*.sql", "web/templates/*.html", "web/static/*", "web/static/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

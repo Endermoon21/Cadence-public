@@ -16,8 +16,14 @@ Cadence is a **private music ledger and fetcher for one person** (the owner, "th
 | Fetch executor (`--execute`), lossless gate, held AAC, edition fallback | Built, deployed to Unraid at `6968b87` |
 | **OrpheusDL + Soulseek fallbacks, Mullvad VPN gate** | **Built and committed (`ab49bb5`), 767 tests pass, NOT deployed, never run against a real slskd/OrpheusDL** |
 | Koi-pond web UI | Designed only (canvas + handoff doc); no web code exists |
-| FiiO card sync, scheduler, notifications, post-placement hooks | Not built |
-| M2 exit test (a fetched release visible in Music Assistant, Jellyfin and Navidrome) | Not met |
+| FiiO card: what goes on it (artist/album checkboxes, budget, manifest) | Built (`cadence card`, `/card` page of `serve`, migration 012) |
+| FiiO card copy (`card build`: 16-bit FLAC, clean tags, baseline covers, .lrc; `docs/FIIO.md`) | Built; never tried on the player. Copying to the card is still manual (rsync) |
+| Release watcher (`follow`, `watch`), lossless waits and `upgrade`, `dupes` | Built (migration 013); not scheduled anywhere yet |
+| Manual search (`search`, `grab`, `/search` page of `serve`) | Built (migration 014); never run against real Tidal or slskd |
+| Post-placement hooks (`hooks`: Music Assistant sync, Jellyfin path update, Navidrome scan, HA webhook) | Built; run after every fetch, approval and grab; never tried against the real servers |
+| Library rescan (`scan`), ledger backups (`backup`), health alerts (`health`), scheduled jobs (`deploy/cadence/cadence-job.sh`) | Built; not scheduled on Unraid yet |
+| FiiO card copy agent (`deploy/mac/cadence-card-sync.sh`, launchd StartOnMount, marked card only, never deletes) | Built; tested on Linux with fake volumes, never on the Mac |
+| M2 exit test (a fetched release visible in Music Assistant, Jellyfin and Navidrome) | Not met (needs a real run) |
 | Full fetch run on Unraid | Stopped early: 7 placed, 89 held as AAC, 1 failed. Not restarted. |
 
 ---
@@ -54,11 +60,11 @@ git switch fetch-ledger-planner
 ```bash
 cd ~/music-manager
 python3.13 -m venv .venv && .venv/bin/pip install -e '.[dev]'   # deps: tidalapi==0.8.11, mutagen; dev: pytest
-.venv/bin/python -m pytest -q                                   # 767 tests, ~33 s, zero live network
+.venv/bin/python -m pytest -q                                   # 934 tests, ~75 s, zero live network
 .venv/bin/python -m cadence --help
 ```
 
-`pyproject.toml` requires Python >= 3.12 and exposes the console script `cadence = cadence.cli:main`. Pytest config: `testpaths = ["tests"]`, `pythonpath = ["."]`. External tools needed at runtime: **ffmpeg** (verify + DASH remux), and for fallbacks a separate OrpheusDL checkout and a slskd + gluetun stack.
+`pyproject.toml` requires Python >= 3.11 (the suite passes on 3.11 and 3.13) and exposes the console script `cadence = cadence.cli:main`. Pytest config: `testpaths = ["tests"]`, `pythonpath = ["."]`. External tools needed at runtime: **ffmpeg** (verify + DASH remux), and for fallbacks a separate OrpheusDL checkout and a slskd + gluetun stack.
 
 ### 1.4 Reaching Unraid (production)
 
@@ -171,6 +177,12 @@ Plain SQLite in WAL mode. Migrations are numbered `.sql` files applied in order 
 | 005_num_volumes | `release.num_volumes` (Tidal `numberOfVolumes`) |
 | 006_link_review | `link_review` (reason `ambiguous` / `no_longer_matches`; candidates as JSON; `ON DELETE CASCADE` from `file`) |
 | **007_fallback_sources** | widens `file.source` CHECK to `('legacy','tidal','ytm','soulseek','orpheus')`. SQLite cannot alter a CHECK, so it rebuilds `file` (same columns/order/defaults, three indexes recreated) and backs up/restores `link_review`, which `DROP TABLE file` would otherwise cascade-delete. |
+| 008_request | `request` (voice / CLI requests, token hashes, approved track ids) |
+| 009_dynamic_range | `file.dr`, `file.dr_measured_at` |
+| 010_assist_suggestion / 011_assist_kinds | `assist_suggestion` (kinds link, alias, variant) |
+| 012_card_pick | `card_pick` (FiiO card include/exclude per artist or album folder) |
+| 014_manual_search | `manual_search` (stored results of a manual search, grabbed by id) |
+| 013_lossless_wait | `lossless_wait` (tracks with no lossless copy anywhere: tries, last try, kind missing / upgrade) |
 
 Key rules:
 - **Cluster** = `COALESCE(recording.canon_id, recording.id)`. Ownership and planning are per cluster.
@@ -241,7 +253,7 @@ For LOSSLESS and HI_RES_LOSSLESS requests a lossy (AAC) result is **held**: kept
 Tidal licenses lossless per release, so the same recording can be FLAC on one edition and AAC on another. When a lossless request is served lossy, Cadence asks other Tidal tracks of the **same recording**: same version (`norm_title`), available, duration within 3 s, albums first then lowest id, at most **4** probes (`MAX_EDITION_PROBES`), each through the gate and logged as `fetch.edition_probe`. The first lossless alternate is downloaded and keeps the planned path; `fetch.placed` carries `tidal_track_id` (used) and `planned_tidal_track_id`.
 
 ### 8.5 Fallback sources (new, `fetch/fallback.py`, commit `ab49bb5`)
-Tried, in the order given, **only** when a LOSSLESS/HI_RES request is still lossy after the edition probes (or a held copy already exists), and **only** if `item.duration_s` is known (otherwise `fetch.fallback_skipped` and the AAC is held as before). HIGH never calls a fallback. With no fallback configured, behaviour is byte-for-byte the old behaviour.
+Tried, in the order given, **only** when a LOSSLESS/HI_RES request is still lossy after the edition probes (or a held copy already exists), and **only** if `item.duration_s` is known (otherwise `fetch.fallback_skipped` and the AAC is held as before). They are asked **before the lossy file is downloaded**: if one places a FLAC, no AAC is ever fetched. If every fallback misses, nothing is downloaded or written (`fetch.no_lossless`, status `no_lossless`, counted as "no lossless found"); the track stays missing in the ledger, so the next fetch looks again. `--hold-lossy` restores the older behaviour of downloading the AAC and holding it in staging after the misses. If Tidal answers lossless but the downloaded file turns out lossy, the fallbacks are asked then, and the download is held if they miss. HIGH never calls a fallback. With no fallback configured, behaviour is byte-for-byte the old behaviour (lossy is held).
 
 **Acceptance of any fallback file** (all must hold; any failure is a "miss" and the next source is tried):
 - it is a `.flac` that mutagen can open and ffmpeg decodes cleanly (verify is mandatory for fallbacks even if `verify=False`);
@@ -249,6 +261,8 @@ Tried, in the order given, **only** when a LOSSLESS/HI_RES request is still loss
 - if it carries an ISRC and the plan has one, they match (hyphens/spaces/case ignored; checked *before* tagging overwrites it);
 - it is copied (`shutil.copy2`) to `staging/<stem> [name].flac.part`, then renamed, tagged, and placed with the shared `_place` helper with `file.source` = `orpheus` or `soulseek`. The `fetch.placed` event gains `source`, `fallback_ref` and `planned_tidal_track_id`. A held `.m4a` is removed after the commit.
 - a taken target path is a conflict, and the source is not even contacted.
+
+**Fake-FLAC check (`fetch/spectral.py`, Soulseek by default).** Peers' FLACs are often lossy files re-encoded. Before a Soulseek file is accepted, ffmpeg measures the level above 15, 16, ... 21 kHz (a steep high-pass cascade + astats, on 60 s from the middle of the track; no extra dependency). A fall of 25 dB or more within 2 kHz, with sound below it, is a lossy encoder's cutoff and makes the file a miss (`looks transcoded from a lossy file: ...`), so the next candidate is tried. Measured on pink noise: real FLAC falls < 6 dB across any 2 kHz window; MP3 128k-320k and Opus 160k transcodes fall 27-51 dB. Not caught: ffmpeg-AAC 256k transcodes (full band). A real recording mastered with a steep low-pass can be rejected, which only costs a candidate. `CADENCE_SPECTRAL_CHECK=soulseek` (default) / `all` (OrpheusDL too) / `off`.
 
 **OrpheusDL (`OrpheusFallback`)** runs the owner's own OrpheusDL checkout as a subprocess (list args, no shell, stdin DEVNULL, timeout). Cadence never reads OrpheusDL's `config/settings.json` (credentials stay there; its `download_quality` must be `hifi` or `lossless`).
 - module `tidal`: `orpheus.py -o <workdir> download tidal track <tidal_track_id>`, executed **through the Tidal gate**; a rate-limit pattern in the output (only when no FLAC was produced) raises a 429-shaped error so the gate pauses.
@@ -266,17 +280,36 @@ Tried, in the order given, **only** when a LOSSLESS/HI_RES request is still loss
 - required env: `CADENCE_GLUETUN_URL` and `CADENCE_GLUETUN_API_KEY`; **the slskd URL and gluetun URL must have the same hostname** (a mismatch is a config error, exit 2); the only opt-out is an explicit `CADENCE_SLSKD_VPN=off`;
 - checked at preflight and **again before every acquire and every candidate after the first**; "up" is never cached. If it is down (unreachable, 3xx/5xx, or not `running`) a `VpnDown` disables Soulseek for the rest of the run (`fetch.vpn_down` logged once, shown in the summary) while Tidal and the other fallbacks continue. A gluetun 401 is a config error and stops setup.
 
+### 8.5a Retrying held tracks (`fetch --retry-held`)
+Plans as usual, then keeps only the items whose lossy copy is held in staging (`held_items`: `<stem> [tidal <id>].m4a`; staging is only looked at, also in a dry run, so `--staging`/`CADENCE_STAGING` is required). `--limit` applies after that filter. A lossless `--quality` is required (exit 2 otherwise: at HIGH the held AAC would just be placed). For each item the planned Tidal track is resolved again and a `fetch.retry_held` event records what Tidal served. Lossless: downloaded, verified, placed, and the held `.m4a` removed after the commit as usual. Still lossy: the edition probes, then the fallbacks; if all of those fail the held copy is kept exactly as it is (never downloaded again) and the item counts as `held`. Without the flag a held track is still not asked again.
+
 ### 8.6 Stops and exit codes
 | Exit | Meaning |
 |---|---|
 | 0 | Normal finish (a dry run always returns 0, even with conflicts). |
-| 1 | Execute finished with failures or conflicts; also an auth stop. |
+| 1 | Execute finished with failures, conflicts, blocked (401) tracks or placed-but-unrecorded files; also an auth stop. |
 | 2 | Configuration error (including bad fallback config, in a dry run too). |
 | 3 | Paused: 429, or the gate is paused. |
+| 4 | Busy: another `fetch`, `upgrade` or grab holds the ledger's fetch lock (`<db>.fetch.lock`); nothing was done. Approved requests on `serve` and `grab` wait for the lock instead. |
 
 A 401 on one track's playback logs `fetch.blocked` and continues unless the body names the token/session (then the run stops, exit 1). Three dead connections in a row stop the run. `--limit N` cuts attempts after planning and says how many were not attempted. The summary line shows placed / exists / conflict / held / blocked / failed / fiio-skipped / not attempted, plus `via fallback` and `vpn down` when fallbacks are configured.
 
 ---
+
+## 8.7 Requests (`inbox/`, migration 008, `docs/HOME_ASSISTANT.md`)
+`inbox/parse.py` turns text into a scope deterministically (artist must be a Tidal-matched ledger artist or alias; "new/latest" = newest dated release in the ledger; a named release must exist; otherwise an error with the reason, never a guess). `flow.submit` plans it from the ledger only (no Tidal call, nothing written), stores a `request` row (state pending, the planned Tidal track ids, SHA-256 of two single-use tokens, 24 h expiry) and sends an ntfy notification whose Approve/Reject buttons POST the token in the body to `serve`. `store.decide` accepts a token once, for its own pending unexpired request. An approved request is fetched on `serve`'s single worker thread (or by `requests --approve` at the CLI), re-planned and **limited to the approved track ids**; a result notification follows. States: pending, approved, rejected, expired, running, done, failed. Events: `request.created`, `request.not_understood`, `request.done`, `request.failed`.
+
+## 8.8 FiiO card picks (`card/`, migration 012)
+What should be on the card, chosen by checkbox. The unit is the library's folder layout: an artist is a file path's first folder, an album its parent folder, so unlinked files count too. `card_pick` holds include/exclude rules per artist and per album (profile `fiio`); an album rule beats its artist's, and anything without a rule follows setting `card.default` (exclude unless set). Ticking an artist clears the album rules under it; an album rule that only repeats its artist's is not stored. `card.budget` (bytes; `card budget 110G`, binary units) is filled in order: albums ticked on their own, then albums ticked through their artist, then default-included ones, alphabetical within each; an album that does not fit is listed "won't fit" and smaller ones after it still get a turn. `manifest()` lists the files of every album that fits (`GET /api/card/manifest`, Bearer) for the future Mac agent. Nothing here copies to or deletes from a card. The `/card` page of `serve` is self-contained (no external assets): open `/card?key=$CADENCE_API_KEY` once per browser; it trades the key for an HttpOnly, SameSite=Strict cookie derived from the key and redirects, and the key is redacted from the request log. Events: `card.pick`, `card.budget`, `card.default`. Sizes in the plan are the estimated card copy (`card/fiio.py`), the fill also stops at `card.max_tracks` (8,192, the player's library limit), and the default budget is 115 GiB. `card build` makes the card-ready copy; the player's needs and the choices are in `docs/FIIO.md`.
+
+## 8.9 New releases, lossless waits, upgrades, duplicates (migration 013)
+- **Release watch** (`inbox/watch.py`): `follow NAME` sets `artist.followed`. `watch` re-syncs the followed artists' Tidal catalogues (metadata only, cache bypassed, `--max-calls`), then offers each own, visible, non-variant release of a followed artist whose ledger row appeared after the last watch (setting `watch.last_at`) and that is dated within `--recent-days` (60) as one pending request, through the same `flow.propose` as voice requests: dry-run plan, ntfy Approve / Reject, nothing fetched until approved. A release that ever had a request is never offered again. The first watch only sets the starting point. `--no-sync` uses the ledger as it is. Events `watch.start`, `watch.checked`, `watch.follow`.
+- **Lossless waits** (`fetch/wait.py`): every `no_lossless` result upserts `lossless_wait` (planned Tidal id, recording, tries, last try; kind `upgrade` when a file of the cluster is already owned). A plain `fetch` / `upgrade` at a lossless quality leaves out tracks tried within `lossless.retry_days` (default 14; `waiting --days N`) and says when the next try is; `--ignore-wait` tries them anyway; `--retry-held` and approved requests are not filtered. Placing a lossless file of the cluster deletes its rows. `waiting` lists them.
+- **Upgrade** (`upgrade`, `plan_missing(upgrade_lossy=True)`): plans the clusters whose only linked files are known lossy (`file.lossy = 1`), variants included, as ordinary fetch items. The target is the normal `.flac` path, so the FLAC lands beside the lossy file; the lossy file is never removed or overwritten (a taken target is a conflict as always). Dry run unless `--execute`; fallbacks as for fetch.
+- **Duplicates** (`ledger/dupes.py`, `dupes`): linked files of one cluster. `lossy_twin` (a lossless copy beside a lossy one), `same_album` (twice in one album folder), `editions` (several releases, only with `--all`). Keeper: lossless, then bit depth, sample rate, source, size. Read-only; `--paths` prints what could go, for the owner to review and remove by hand.
+
+## 8.10 Manual search (`fetch/manual.py`, `inbox/search_page.py`, migration 014)
+Lidarr's interactive search for one release's missing tracks (`plan_missing(release_id=...)`, variants included). **Tidal:** every ledger edition in the release's group; with a session, one playbackinfo call per edition (first missing track, nothing downloaded) shows what Tidal streams, and a lossy answer is a rejection. **Soulseek:** one slskd search for "artist album" after the VPN check; responses grouped by (peer, folder); each missing track matched to a file by the fallback's own rule (`_usable`: FLAC, length ±3 s, title and artist words, no extra variant words); a folder with only lossy matches is listed, never grabbable; partial folders are grabbable and say how many tracks they cover. OrpheusDL has only a first-hit search, so it is not listed. Results are stored (each search replaces the release's earlier ones) and grabbed by id: a Tidal result re-points the planned items at that edition's track ids and runs `fetch_items` (no fallbacks; a lossy stream is held, never placed); a Soulseek result runs each item through `_try_fallbacks` with `PinnedSoulseek` (exactly the picked file from that peer: verify, tags, length, fake-FLAC check, `_place`, never overwrites). The plan is made again at grab time. `grab ID` is a dry run unless `--execute`; the page's Grab button (after a confirm) is the owner's go-ahead and queues the grab on `serve`'s worker, with an ntfy notice when done. Events `search.run`, `search.grab`.
 
 ## 9. Quality and the Tidal account
 
@@ -302,11 +335,30 @@ A 401 on one track's playback logs `fetch.blocked` and continues unless the body
 | `report [--artist NAME] [--json]` | owned / missing | no |
 | `artist set-tidal NAME TIDAL_ID` | pin an artist to a Tidal id | no |
 | `alias add ALIAS TARGET [--note]` / `alias list` / `alias remove ALIAS` | map a tag name to an artist | no |
-| `fetch [--artist NAME \| --release ID] [--scope partial\|all] [--quality Q] [--staging DIR] [--library DIR] [--execute] [--limit N] [--include-variants] [--fallback orpheus\|soulseek]...` | plan (dry run) or execute | only with `--execute` |
+| `fetch [--artist NAME \| --release ID] [--scope partial\|all] [--quality Q] [--staging DIR] [--library DIR] [--execute] [--limit N] [--include-variants] [--fallback orpheus\|soulseek]... [--retry-held] [--hold-lossy] [--ignore-wait]` | plan (dry run) or execute; tracks that had no lossless copy within 14 days wait (`--ignore-wait`); `--retry-held` keeps only tracks with a held AAC in staging and asks Tidal again for each | only with `--execute` |
 | `cache-clear [--artist NAME]` | forget cached Tidal responses | no |
 | `quality` | lossless/lossy file counts | no |
+| `dr [--artist NAME] [--limit N] [--remeasure] [--report]` | measure dynamic range of lossless library files (read-only, migration 009) and list the most compressed albums and owned editions side by side | no |
+| `assist links\|aliases\|variants\|list\|accept ID\|dismiss ID\|unhide RELEASE_ID` | local-model suggestions (link review, artist aliases, variant releases), suggest-only (`docs/LOCAL_MODEL.md`, migration 010) | the local model only |
+| `digest [--send] [--hours N]` | what happened since the last digest; `--send` posts it to ntfy | ntfy, the local model |
+| `card list [--artist S]` / `card pick\|drop\|clear ARTIST [ALBUM]` / `card budget SIZE\|none` / `card default include\|exclude` / `card plan [--files]` / `card format flac\|mp3` / `card build [--out DIR] [--execute] [--prune]` | choose what goes on the FiiO card and see what fits the budget (ledger only, migration 012) | no |
+| `follow NAME...` / `unfollow NAME...` / `follows` | artists the release watch checks | no |
+| `watch [--no-sync] [--recent-days N] [--no-notify]` | sync followed artists, offer each new release as a request to approve | Tidal metadata, ntfy |
+| `upgrade [--artist NAME] [--execute] [--limit N] [--fallback ...] [--ignore-wait]` | look for lossless copies of lossy library files; FLAC goes beside the lossy file | only with `--execute` |
+| `waiting [--days N]` | tracks with no lossless copy yet and their next try; set the wait | no |
+| `search ARTIST ALBUM \| --release-id ID [--no-probe] [--no-soulseek]` | manual search: every source's offers for the release's missing tracks, with quality, coverage and rejections | Tidal playbackinfo, slskd search |
+| `grab ID [--execute]` | fetch one manual search result (dry run unless `--execute`) | only with `--execute` |
+| `scan [--execute] [--forget-missing]` | record files added to the library by hand (and changed or gone ones), then link them; reads the library only | no |
+| `backup [--dir D] [--keep N]` | copy the ledger to `backups/cadence-<time>.db`, keep the newest 14 (only its own files are removed) | no |
+| `health [--url URL] [--send] [--record-failure JOB:EXIT]` | serve down, no recent backup, gate paused, new failure events, library disk nearly full; exit 1 if any; ntfy once per change | no |
+| `hooks [--send ARTIST/ALBUM]` | which media servers are told about new files; `--send` tests them | `--send` only |
+| `fallbacks [NAME...]` | preflight of Soulseek (VPN, slskd) and OrpheusDL; downloads nothing | yes (LAN) |
+| `dupes [--artist NAME] [--all] [--paths]` | recordings held more than once and which copy to keep (read-only) | no |
 | `audit-tags` | album-artist tags a primary-artist rule would change (read-only) | no |
 | `gate-status` | is the Tidal gate paused | no |
+| `request TEXT [--no-notify]` | plan a request ("get the new Will Paquin album") as a dry run, store it pending, send ntfy Approve/Reject | ntfy only |
+| `requests [--approve ID \| --reject ID]` | list requests; approving fetches that request's tracks (the owner's go-ahead) | only with `--approve` |
+| `serve [--bind ADDR] [--port N]` | HTTP endpoint for Home Assistant and the ntfy buttons (`docs/HOME_ASSISTANT.md`) | yes |
 
 **Environment variables** (no paths are built in):
 
@@ -322,6 +374,17 @@ A 401 on one track's playback logs `fetch.blocked` and continues unless the body
 | `CADENCE_SLSKD_TIMEOUT`, `CADENCE_SLSKD_MAX_CANDIDATES` | default 900 s per file, 3 |
 | `CADENCE_GLUETUN_URL`, `CADENCE_GLUETUN_API_KEY` | required for soulseek (VPN gate) |
 | `CADENCE_SLSKD_VPN` | only `off` is valid: explicit opt-out of the VPN gate |
+| `CADENCE_SPECTRAL_CHECK` | fake-FLAC check: `soulseek` (default), `all`, `off` |
+| `CADENCE_MA_URL`, `CADENCE_MA_TOKEN` | Music Assistant `music/sync` after placing |
+| `CADENCE_JELLYFIN_URL`, `CADENCE_JELLYFIN_TOKEN`, `CADENCE_JELLYFIN_ROOT` | Jellyfin `Library/Media/Updated` for each placed album folder (root = the library path as Jellyfin sees it, default `/music`) |
+| `CADENCE_NAVIDROME_URL`, `CADENCE_NAVIDROME_USER`, `CADENCE_NAVIDROME_PASSWORD` | Navidrome Subsonic `startScan` (salted token; the password is never sent) |
+| `CADENCE_HA_WEBHOOK` | Home Assistant webhook, `{"event": "cadence_placed", "albums": [...]}` |
+| `CADENCE_BACKUP_DIR` | `backup` folder (default `backups/` beside the ledger) |
+| `CADENCE_HEALTH_URL` | where `health` checks serve's `/healthz` |
+| `CADENCE_API_KEY` | `serve`: Bearer key for `/api/requests` (24+ characters) |
+| `CADENCE_NTFY_URL`, `CADENCE_NTFY_TOPIC`, `CADENCE_NTFY_TOKEN` | request notifications (token optional) |
+| `CADENCE_PUBLIC_URL` | where the phone reaches `serve`; the Approve/Reject buttons POST there |
+| `CADENCE_LLM_URL`, `CADENCE_LLM_MODEL`, `CADENCE_LLM_KEY` | local OpenAI-compatible model for `assist` (key optional) |
 
 A bad or missing variable gives exit 2 naming the variable (never its value).
 
@@ -334,6 +397,11 @@ A bad or missing variable gives exit 2 naming the variable (never its value).
 2. On Unraid back up the code (`data/code-pre-<rev>.tgz`) and the DB (`cp -p cadence.db data/cadence.db.bak-pre-<tag>`).
 3. Deploy with a tar from the Mac.
 4. `cadence init` (migrations), then `cadence link --rematch` once if identity rules changed.
+
+Since 2026-11-03 any command that finds pending migrations first copies the ledger beside itself
+(`<db>.bak-v<old>-<UTC time>`, SQLite online backup, never overwriting), and `deploy/cadence/run-cadence-serve.sh`
+runs the checks (default) or migrates and starts the long-running `cadence-serve` container (`--apply`). The full
+go-live list is `docs/PRODUCTION.md`.
 
 ### 11.2 Running a fetch
 Dry run first (`--library`/`--staging`, no `--execute`) and check the collision/conflict counts. Execute **only with the owner's go-ahead**, detached, with output to a log under `data/` (the last run used `data/fetch-full2-2026-10-27.txt` and its container was SIGKILLed, exit 137, before finishing). Stopping is safe: placed files are committed and held copies stay in staging; check staging and the `fetch.*` events before restarting. Before any restart confirm the policy: lossless only, held AAC kept, edition fallback on, and (after deploy) which fallbacks are enabled.
@@ -352,9 +420,12 @@ Limits: Mullvad has no port forwarding, so slskd cannot accept incoming peer con
 
 ---
 
+### 11.5 Suggested schedules (not set up anywhere)
+Unraid User Scripts, inside the cadence container (`docker exec cadence-serve python3 -m cadence watch`), with `cadence serve` running for the ntfy buttons: `cadence watch` daily (offers new releases; downloads nothing), `cadence digest --send` daily. `fetch --execute` and `upgrade --execute` stay manual: the owner's go-ahead is per run. The 14-day lossless wait means a scheduled fetch would not hammer Tidal or the fallbacks for the same tracks.
+
 ## 12. Tests
 
-767 tests, ~33 s, **no live Tidal, slskd or subprocess calls** (everything external is injectable). Fakes: `tests/fakes.py` (gate, sources, fake clock), `tests/fetch_fakes.py` (fake Tidal session/HTTP, in-memory slskd, fake OrpheusDL runner), `tests/ledger_gen.py` (seeded random ledgers). `tests/test_plan_invariants.py` checks planner invariants over them (every cluster in exactly one bucket, collisions listed, no silent skips). Key files: `test_fetch_run.py`, `test_fetch_fallback.py`, `test_soulseek.py`, `test_orpheus.py`, `test_migration_007.py`, `test_grouping.py`, `test_link_review.py`, `test_matcher.py`, `test_gate.py`, `test_tidal_source.py`, `test_will_paquin_e2e.py`. Real-library checks run read-only against `m1/data/library_scan.jsonl`. Several tests assert the exact migration list (`[1..7]`); adding migration 008 means updating `test_db.py`, `test_groups.py`, `test_link_review.py`.
+934 tests, ~75 s, **no live Tidal, slskd or subprocess calls** (everything external is injectable). Fakes: `tests/fakes.py` (gate, sources, fake clock), `tests/fetch_fakes.py` (fake Tidal session/HTTP, in-memory slskd, fake OrpheusDL runner), `tests/ledger_gen.py` (seeded random ledgers). `tests/test_plan_invariants.py` checks planner invariants over them (every cluster in exactly one bucket, collisions listed, no silent skips). Key files: `test_fetch_run.py`, `test_fetch_fallback.py`, `test_soulseek.py`, `test_orpheus.py`, `test_migration_007.py`, `test_grouping.py`, `test_link_review.py`, `test_matcher.py`, `test_gate.py`, `test_tidal_source.py`, `test_will_paquin_e2e.py`. Real-library checks run read-only against `m1/data/library_scan.jsonl`. Several tests assert the exact migration list (`[1..7]`); adding migration 008 means updating `test_db.py`, `test_groups.py`, `test_link_review.py`.
 
 Process used: tests first, then a reviewer pass after each non-trivial change. The fallback work had three review rounds (wrong-track bypasses, VPN ordering, key leakage, clock skew); each finding has a regression test.
 
@@ -379,7 +450,7 @@ Settled direction: a quiet koi pond at night, heavy teal/green highlights, laid-
 | 1 | Ledger, legacy import, catalogue sync, matching | Built (Will Paquin report was the exit test) |
 | 1b | Gap sweep (YouTube Music vs ledger) | Spike only (`spikes/s4_*.py`) |
 | 2 | Fetch pipeline: plan, gate, verify, tag, place, dry run | Built; **hooks (Music Assistant sync, Jellyfin path scan, Navidrome rescan, ntfy, HA webhook) not built**; exit test not met |
-| 2b | FiiO card profile + Mac `cadence-card` agent (launchd `StartOnMount`, volume-UUID, manifest, never deletes) | Not built |
+| 2b | FiiO card profile + Mac `cadence-card` agent (launchd `StartOnMount`, volume-UUID, manifest, never deletes) | Profile built (checkbox picks, budget, manifest endpoint); agent not built |
 | 3 | Web UI skeleton + PWA | Designed |
 | 4 | Auto-grab, upgrades, follows, digest notifications | Not built |
 | 5 | Fallback worker (YT Music), FiiO and Library screens | Partly superseded by the Soulseek/OrpheusDL fallbacks |
@@ -392,12 +463,9 @@ Settled direction: a quiet koi pond at night, heavy teal/green highlights, laid-
 ## 15. Known issues and open items
 
 **Code**
-- A commit that fails after the file is placed is reported as failed although the file is in the library; an auth stop during an edition probe is reported as "not attempted"; some note text is wrong ("not fetched again").
-- `--retry-held` is not built, so held AAC tracks are only retried when they hit the "already held" path.
-- Held files from before the `[tidal <id>]` rename (plain `.m4a`) are not recognised as held.
-- A Tidal-blocked track (401) prints `blocked` but the exit code is unchanged.
+- Fixed after `3fc133d`: a failed ledger insert after placing is now `unrecorded` (exit 1, `fetch.unrecorded`, run `import-legacy`), not `failed`; the item a pause/auth stop happened on is printed as `stopped on` and not counted as "not attempted"; the held note text; held copies under the plain pre-rename `.m4a` name count as held (a FLAC placed over one leaves that file and logs `fetch.legacy_held_left` for hand removal); a blocked (401) track makes the exit code 1; `--retry-held` is built (section 8.5a).
 - Dolby Atmos tracks are not skipped as variants; the dry run prints one line per skipped track (long for artists with many unowned releases); a library folder spelled differently (`DECADE` vs `Decade`) is not reused.
-- Fallback strictness trade-off: albums whose names contain a variant word ("The Sessions") are rejected by the Soulseek filter; a folder like "Neil Young & Crazy Horse" does not satisfy the Soulseek artist rule for "Neil Young".
+- Fallback strictness (fixed after `3fc133d`): a variant word in the planned release's own name ("The Sessions") is now allowed, and one whole credit of a joint folder ("Neil Young & Crazy Horse") names the artist.
 - Soulseek/OrpheusDL integration is verified only against fakes: real slskd response shapes, transfer ids on enqueue, slskd's on-disk layout and OrpheusDL's real output have not been exercised.
 
 **Data**

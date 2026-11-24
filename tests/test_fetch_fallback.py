@@ -36,14 +36,15 @@ def lossy_run(conn, aac_bytes, dirs, fbs, **kw):
 
 
 @needs_ffmpeg
-def test_an_orpheus_flac_replaces_the_lossy_hold(flac, aac, dirs):
+def test_an_orpheus_flac_is_placed_without_downloading_the_lossy_file(flac, aac, dirs):
     conn, a = seed(1)
     stg, lib = dirs
     fb = FakeFallback("orpheus", gives(flac), owns_workdir=True)
-    res, out = lossy_run(conn, aac, dirs, [fb])
+    http = FakeHttp({AAC_URL.format(1): aac})
+    res, out = run(conn, aac_tidal(), http, dirs, fallbacks=[fb])
     dest = lib / REL
     assert (res["placed"], res["held_lossy"], res["failed"], res["via_fallback"]) == (1, 0, 0, 1)
-    assert dest.is_file() and not any(p.is_file() for p in stg.rglob("*"))  # held .m4a and staged copy are gone
+    assert dest.is_file() and not any(p.is_file() for p in stg.rglob("*")) and http.urls == []  # no AAC fetched
     assert not list((stg / ".fallback").glob("*"))  # Cadence's own workdir is removed
     [f] = rows(conn)
     assert (f["path"], f["source"], f["codec"], f["lossy"], f["quality_requested"]) == (REL, "orpheus", "flac", 0, "LOSSLESS")
@@ -51,7 +52,7 @@ def test_an_orpheus_flac_replaces_the_lossy_hold(flac, aac, dirs):
     assert tags["albumartist"] == ["Neil Young"] and tags["isrc"] == [f"{ISRC[:-1]}1"]
     [(_, data)] = events(conn, "fetch.placed")
     assert data["source"] == "orpheus" and data["fallback_ref"] == "fake: ref" and data["planned_tidal_track_id"] == 1
-    assert [k for k, _ in events(conn)].count("fetch.stale_held_removed") == 1
+    assert [k for k, _ in events(conn)] == ["fetch.placed"]
     assert "via orpheus (fake: ref)" in "\n".join(out) and "1 via fallback" in "\n".join(out)
 
 
@@ -81,18 +82,32 @@ def test_wrong_duration_misses_then_soulseek_places_and_leaves_its_file(flac, aa
 
 
 @needs_ffmpeg
-def test_all_misses_hold_lossy_and_name_the_fallbacks_tried(aac, dirs):
+def test_all_misses_save_nothing_and_name_the_fallbacks_tried(aac, dirs):
     conn, a = seed(1)
     stg, lib = dirs
     fbs = [FakeFallback("orpheus", FallbackMiss("nothing there")), FakeFallback("soulseek", RuntimeError("boom"))]
-    res, out = lossy_run(conn, aac, dirs, fbs)
-    assert (res["held_lossy"], res["placed"], res["failed"], res["via_fallback"]) == (1, 0, 0, 0)
-    assert (stg / f"{STAGED1}.m4a").is_file() and rows(conn) == [] and list(lib.iterdir()) == []
+    http = FakeHttp({AAC_URL.format(1): aac})
+    res, out = run(conn, aac_tidal(), http, dirs, fallbacks=fbs)
+    assert (res["no_lossless"], res["held_lossy"], res["placed"], res["failed"], res["via_fallback"]) == (1, 0, 0, 0, 0)
+    assert http.urls == [] and not any(p.is_file() for p in stg.rglob("*")) and rows(conn) == []
+    assert list(lib.iterdir()) == []
     misses = events(conn, "fetch.fallback_miss")
     assert [(d["source"], d["reason"]) for _, d in misses] == [("orpheus", "nothing there"), ("soulseek", "RuntimeError: boom")]
+    [(_, miss)] = events(conn, "fetch.no_lossless")
+    assert miss["fallbacks_tried"] == ["orpheus", "soulseek"] and miss["audio_quality"] == "HIGH"
+    assert "0 via fallback, 1 no lossless found" in "\n".join(out) and "nothing saved" in "\n".join(out)
+
+
+@needs_ffmpeg
+def test_hold_lossy_keeps_the_lossy_file_after_every_fallback_misses(aac, dirs):
+    conn, a = seed(1)
+    stg, lib = dirs
+    fbs = [FakeFallback("orpheus", FallbackMiss("nothing there"))]
+    res, out = lossy_run(conn, aac, dirs, fbs, hold_lossy=True)
+    assert (res["held_lossy"], res["no_lossless"], res["placed"]) == (1, 0, 0) and len(fbs[0].calls) == 1
+    assert (stg / f"{STAGED1}.m4a").is_file() and rows(conn) == [] and list(lib.iterdir()) == []
     [(_, held)] = events(conn, "fetch.held_lossy")
-    assert held["fallbacks_tried"] == ["orpheus", "soulseek"]
-    assert "0 via fallback" in "\n".join(out)
+    assert held["fallbacks_tried"] == ["orpheus"]
 
 
 @needs_ffmpeg
@@ -124,7 +139,7 @@ def test_isrc_mismatch_is_a_miss_and_a_case_variant_is_not(flac, aac, dirs, tmp_
     conn, a = seed(1)
     fb = FakeFallback("orpheus", gives(tagged(flac, tmp_path, "GBXXX0000001")))
     res, _ = lossy_run(conn, aac, dirs, [fb])
-    assert res["held_lossy"] == 1 and "ISRC mismatch" in events(conn, "fetch.fallback_miss")[0][1]["reason"]
+    assert res["no_lossless"] == 1 and "ISRC mismatch" in events(conn, "fetch.fallback_miss")[0][1]["reason"]
     conn, a = seed(1)
     shutil.rmtree(dirs[0], ignore_errors=True)
     fb = FakeFallback("orpheus", gives(tagged(flac, tmp_path, f" {ISRC[:-1].lower()}1 ")))
@@ -137,7 +152,7 @@ def test_isrc_mismatch_is_a_miss_and_a_case_variant_is_not(flac, aac, dirs, tmp_
 def test_non_flac_output_is_a_miss(flac, aac, dirs, name):
     conn, a = seed(1)
     res, _ = lossy_run(conn, aac, dirs, [FakeFallback("orpheus", gives(aac, name))])
-    assert (res["held_lossy"], res["placed"]) == (1, 0)
+    assert (res["no_lossless"], res["placed"]) == (1, 0)
     assert "not FLAC" in events(conn, "fetch.fallback_miss")[0][1]["reason"]
 
 
@@ -296,7 +311,7 @@ def fb_env(cli_env, monkeypatch, tmp_path):
 
 def test_cli_dry_run_names_the_fallbacks_in_the_order_given(fb_env, capsys):
     assert cli.main(["fetch", "--scope", "all", "--fallback", "soulseek", "--fallback", "orpheus"]) == 0
-    assert "fallbacks: soulseek, orpheus (only for tracks Tidal serves lossy; not contacted in a dry run)" \
+    assert "fallbacks: soulseek, orpheus (asked before any lossy download, only for tracks Tidal serves lossy; not contacted in a dry run)" \
         in capsys.readouterr().out
 
 
@@ -386,9 +401,9 @@ def test_a_failure_after_staging_removes_the_staged_copy_and_nothing_else(flac, 
     monkeypatch.setattr(fetch_run, "_file_facts", facts)
     fb = FakeFallback("soulseek", lambda i, w: Acquired(src, "bob:x", {}))
     res, _ = lossy_run(conn, aac, dirs, [fb])
-    assert (res["held_lossy"], res["placed"], res["failed"]) == (1, 0, 0)
+    assert (res["no_lossless"], res["placed"], res["failed"]) == (1, 0, 0)
     assert not (stg / "Neil Young/Harvest/01 - Song 1 [soulseek].flac").exists() and not list(stg.rglob("*.part"))
-    assert src.read_bytes() == flac and (stg / f"{STAGED1}.m4a").is_file() and list(lib.iterdir()) == []
+    assert src.read_bytes() == flac and not (stg / f"{STAGED1}.m4a").exists() and list(lib.iterdir()) == []
     assert len(events(conn, "fetch.fallback_miss")) == 1
 
 
@@ -410,12 +425,12 @@ def test_vpn_down_from_a_fallback_is_logged_once_and_that_fallback_is_skipped_af
     soul = FakeFallback("soulseek", VpnDown("VPN status is 'stopped'"))
     other = FakeFallback("orpheus", FallbackMiss("no"))
     res, out = run(conn, session, FakeHttp({AAC_URL.format(i): aac for i in (1, 2)}), dirs, fallbacks=[soul, other])
-    assert res["held_lossy"] == 2 and res["vpn_down"] == 1 and len(soul.calls) == 1 and len(other.calls) == 2
+    assert res["no_lossless"] == 2 and res["vpn_down"] == 1 and len(soul.calls) == 1 and len(other.calls) == 2
     [(_, d)] = events(conn, "fetch.vpn_down")
     assert d["source"] == "soulseek" and "stopped" in d["reason"]
     assert events(conn, "fetch.fallback_miss") != [] and all(m["source"] == "orpheus"
                                                              for _, m in events(conn, "fetch.fallback_miss"))
-    assert [h["fallbacks_tried"] for _, h in events(conn, "fetch.held_lossy")] == [["soulseek", "orpheus"], ["orpheus"]]
+    assert [h["fallbacks_tried"] for _, h in events(conn, "fetch.no_lossless")] == [["soulseek", "orpheus"], ["orpheus"]]
     assert "1 vpn down" in "\n".join(out)
 
 

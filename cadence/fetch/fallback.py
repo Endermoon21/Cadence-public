@@ -78,8 +78,9 @@ def _variants(tokens) -> set[str]:
 
 
 def _allowed_variants(item: FetchItem) -> set[str]:
-    """Variants the planned title (or the artist's own name, e.g. the band Live) already has."""
-    return _variants(_tokens(item.title) + _tokens(item.artist))
+    """Variants the planned title, the artist's own name (e.g. the band Live) or the planned release's name (an album
+    called "The Sessions") already has."""
+    return _variants(_tokens(item.title) + _tokens(item.artist) + _tokens(item.release or ""))
 
 
 def _planned(item: FetchItem) -> tuple[list[str], list[str]]:
@@ -139,6 +140,7 @@ class OrpheusFallback:
     own tags must then agree with the plan before it is accepted (`read_tags` is injectable)."""
     name = "orpheus"
     owns_workdir = True  # Cadence made the workdir, so Cadence removes it
+    spectral_check = False  # official lossless (Qobuz, Deezer, Tidal) unless CADENCE_SPECTRAL_CHECK=all
 
     def __init__(self, directory: str, module: str, python: str = "python3", timeout: int = 900, run=subprocess.run,
                  read_tags=_flac_tags):
@@ -212,15 +214,18 @@ def _title_forms(stem: str, artist: list[str]) -> set[tuple]:
 
 
 def _names_artist(name: str, want_a: list[str]) -> bool:
-    """The artist's words are a whole folder name (a trailing " - album" and years allowed) or the "<artist> - " part
-    of the file name. Words merely present somewhere in the path ("Queen Latifah", "A Tribute to Queen") do not count."""
+    """The artist's words are a whole folder name (a trailing " - album" and years allowed), one whole credit of a
+    joint folder name ("Neil Young & Crazy Horse"), or the "<artist> - " part of the file name. Words merely present
+    somewhere in the path ("Queen Latifah", "A Tribute to Queen") do not count."""
     *folders, base = re.split(r"[\\/]", name)
 
     def is_artist(text: str) -> bool:
         return [t for t in _tokens(norm_artist(text)) if not (len(t) == 4 and t.isdigit())] == want_a
 
-    if any(is_artist(re.split(r"\s+-\s+", f)[0]) for f in folders):
-        return True
+    for f in folders:
+        head = re.split(r"\s+-\s+", f)[0]
+        if is_artist(head) or any(is_artist(part) for part in _ARTIST_SPLIT.split(head)):
+            return True
     return any(is_artist(_strip_number(seg)) for seg in re.split(r"\s+-\s+", base.rsplit(".", 1)[0])[:-1])
 
 
@@ -260,6 +265,7 @@ class SoulseekFallback:
     before every acquire(); a tunnel that is not running raises VpnDown and Soulseek stays off for the run.
     `gluetun_url=None` is the explicit opt-out (CADENCE_SLSKD_VPN=off)."""
     name = "soulseek"
+    spectral_check = True  # peers' FLACs are often lossy files re-encoded; off only with CADENCE_SPECTRAL_CHECK=off
     owns_workdir = False
 
     def __init__(self, url: str, api_key: str, downloads, timeout: int = 900, max_candidates: int = 3, *, http=None,
@@ -366,8 +372,13 @@ class SoulseekFallback:
         return None
 
     def _search(self, item: FetchItem) -> list[dict]:
+        return self.search_text(f"{item.artist} {item.title}")
+
+    def search_text(self, text: str) -> list[dict]:
+        """slskd's responses for one search (each: username, files, hasFreeUploadSlot, queueLength, uploadSpeed).
+        The caller checks the VPN first (`_require_vpn`)."""
         sid = str(uuid.uuid4())
-        self._call("post", "/searches", json={"id": sid, "searchText": f"{item.artist} {item.title}",
+        self._call("post", "/searches", json={"id": sid, "searchText": text,
                                               "searchTimeout": 15000, "filterResponses": True, "responseLimit": 100,
                                               "fileLimit": 10000})
         deadline = self.clock() + SEARCH_CAP_S
@@ -477,6 +488,9 @@ def fallbacks_from_env(names: list[str], env=os.environ) -> tuple[list[Fallback]
     an error naming the variable, never its value. Soulseek also needs CADENCE_GLUETUN_URL and CADENCE_GLUETUN_API_KEY
     (slskd runs behind a VPN); the only way around that is CADENCE_SLSKD_VPN=off, and any other value of it is an error."""
     out: list[Fallback] = []
+    spectral = env.get("CADENCE_SPECTRAL_CHECK")
+    if spectral not in (None, "", "off", "all", "soulseek"):
+        return [], "CADENCE_SPECTRAL_CHECK must be 'soulseek' (the default), 'all' or 'off'"
     for name in names:
         if name not in NAMES:
             return [], f"unknown fallback '{name}' (known: {', '.join(NAMES)})"
@@ -508,6 +522,8 @@ def fallbacks_from_env(names: list[str], env=os.environ) -> tuple[list[Fallback]
                                             gluetun_key=env["CADENCE_GLUETUN_API_KEY"] if vpn else None))
         except ValueError as exc:
             return [], str(exc)
+        if spectral in ("off", "all"):
+            out[-1].spectral_check = spectral == "all"
     return out, None
 
 
