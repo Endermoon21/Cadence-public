@@ -10,9 +10,12 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
+import unicodedata
 import uuid
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Protocol
@@ -21,11 +24,16 @@ from urllib.parse import quote, urlparse
 import mutagen.flac
 import requests
 
+from cadence.fetch.cancel import Cancelled, check, is_cancelled, nap  # noqa: F401  (Cancelled is re-exported here)
 from cadence.fetch.plan import FetchItem
 from cadence.gate.bucket import Gate
 from cadence.identity.normalize import VARIANT_WORDS, fold, norm_artist, norm_title
 
 DURATION_TOLERANCE_S = 3
+TITLE_RATIO_MIN = 0.8      # a file name this close to the planned title (difflib ratio, see _title_ratio) is the title
+TAG_TITLE_RATIO_MIN = 0.6  # a downloaded file whose title TAG is less like the planned title than this is another song
+SPEED_BUCKET = 650 * 1024  # upload speeds are compared in steps of this many bytes/s (sockseek): faster only when clearly so
+PEER_MAX_FAILURES = 2      # a peer that failed this many times in a run is no longer a candidate in it
 HTTP_TIMEOUT = (10, 30)
 SEARCH_CAP_S = 60
 LOCATE_CAP_S = 30
@@ -233,29 +241,210 @@ def _strip_number(text: str) -> str:
     return re.sub(r"^\s*\d{1,3}(?:\s*[-.]\s*\d{1,3})?\s*[-._)]*\s*", "", text)
 
 
-def _usable(item: FetchItem, f: dict, want_t: list[str], want_a: list[str]) -> bool:
-    """An unlocked FLAC whose length is within tolerance, whose file name is the title and nothing more (bar a track
-    number and the artist), whose folder or file prefix is the artist, and whose whole path has no variant word (live, remix ...) the
-    plan lacks."""
+_LEAD_NUMBER = re.compile(r"^(?:(?:[0-9][-\.])?\d{2,3}[. -]|\b\d\.\s|\b\d\s-\s)(?=.+\S)")  # "01 ", "1-03 ", "7. ", "5 - "
+_MID_NUMBER = re.compile(r"(?<= - )((\d-)?\d{2,3}|\d{2,3}\.?)\s+")  # "Artist - 05 Title"
+_JOINERS = frozenset({"and", "feat", "ft", "featuring", "with", "vs", "x"})
+
+
+def _stems(stem: str) -> set[str]:
+    """The file name (no extension) as it is and with a leading and/or a middle track number cut off."""
+    lead = _LEAD_NUMBER.sub("", stem, count=1)
+    return {stem, lead, _MID_NUMBER.sub("", stem, count=1), _MID_NUMBER.sub("", lead, count=1)}
+
+
+def _swap_ok(x: str, y: str) -> bool:
+    """May word `x` stand where the other side has `y` as a spelling slip? Not when either is under 4 letters, either is a
+    Roman numeral (II / III), they differ only by a plural ending (song / songs) or they differ in digits (Part 1 / Part 2):
+    those are other titles, however high the ratio."""
+    if x == y:
+        return True
+    if min(len(x), len(y)) < 4 or any(set(w) <= set("ivxlcdm") for w in (x, y)):
+        return False
+    if any(m == n + end for m, n in ((x, y), (y, x)) for end in ("s", "es")):
+        return False
+    return re.sub(r"\D", "", x) == re.sub(r"\D", "", y)
+
+
+def _close(a: tuple, b: tuple) -> float:
+    """1.0 for the same words, else the difflib ratio of the two phrases when it is at least TITLE_RATIO_MIN AND every
+    difference is a spelling difference inside a word (or a run of words written together or apart): a word one side has
+    and the other lacks, or a different word, is another title ("Love Me" / "Love Me Do", "Hold On" / "Hold Up", "Part 1" /
+    "Part 2", "Part I" / "Part II"), however high the ratio. A replaced word must also pass _swap_ok (no short words, Roman
+    numerals, plurals or other digits: "Interlude II" / "Interlude III", "Song" / "Songs"). 0.0 when not close."""
+    if a == b:
+        return 1.0
+    if not a or not b:
+        return 0.0
+    sm = SequenceMatcher(None, " ".join(a), " ".join(b), autojunk=False)
+    if sm.real_quick_ratio() < TITLE_RATIO_MIN or sm.quick_ratio() < TITLE_RATIO_MIN:  # cheap upper bounds of ratio()
+        return 0.0
+    ratio = sm.ratio()
+    if ratio < TITLE_RATIO_MIN:
+        return 0.0
+    for tag, i1, i2, j1, j2 in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag == "equal":
+            continue
+        x, y = "".join(a[i1:i2]), "".join(b[j1:j2])
+        if tag != "replace" or not _swap_ok(x, y) or SequenceMatcher(None, x, y, autojunk=False).ratio() < TITLE_RATIO_MIN:
+            return 0.0
+    return ratio
+
+
+def _title_ratio(item: FetchItem, stem: str, want_t: list[str], want_a: list[str]) -> float:
+    """How well a file name (no extension) says the planned title, 0.0 (no) to 1.0 (exactly). The exact forms (_title_forms,
+    the rule before ratios) are tried first. Then, on the name with its track number(s) and "<artist> - " taken off in every
+    combination: the whole of it against the title, and against "<album> <title>" (a name that carries the album), and its
+    last words (as many as the title has) when the words before them are only the artist's, the album's, numbers or "and" /
+    "feat": a ratio match counts under 1.0, and one that needed the album or the last-words step under 0.99."""
+    if tuple(want_t) in _title_forms(stem, want_a):
+        return 1.0
+    album = _tokens(norm_title(item.release)) if item.release else []
+    targets = [(tuple(want_t), 1.0)] + ([(tuple(album + want_t), 0.99)] if album else [])
+    known = {*want_a, *album, *_JOINERS}
+    best = 0.0
+    for form in {f for s in _stems(stem) for f in _title_forms(s, want_a)}:
+        for target, cap in targets:
+            best = max(best, min(_close(form, target), cap))
+            n = len(target)
+            if len(form) > n and all(w.isdigit() or w in known for w in form[:-n]):
+                best = max(best, min(_close(form[-n:], target), 0.99))
+    return best if best >= TITLE_RATIO_MIN else 0.0
+
+
+def _match_ratio(item: FetchItem, f: dict, want_t: list[str], want_a: list[str]) -> float | None:
+    """None unless `f` is usable (see _usable); else how well its name says the title (_title_ratio: 1.0 is exact)."""
     name = f.get("filename") or ""
     if f.get("isLocked") or not name.lower().endswith(".flac") or f.get("length") is None:
-        return False
+        return None
     if abs(f["length"] - item.duration_s) > DURATION_TOLERANCE_S:
-        return False
+        return None
     if not _names_artist(name, want_a) or _variants(_tokens(name)) - _allowed_variants(item):
-        return False
-    return tuple(want_t) in _title_forms(_basename(name)[:-5], want_a)
+        return None
+    return _title_ratio(item, _basename(name)[:-5], want_t, want_a) or None
+
+
+def _usable(item: FetchItem, f: dict, want_t: list[str], want_a: list[str]) -> bool:
+    """An unlocked FLAC whose length is within tolerance, whose file name is the title (bar a track number and the artist,
+    and spelling differences up to TITLE_RATIO_MIN, see _title_ratio), whose folder or file prefix is the artist, and whose
+    whole path has no variant word (live, remix ...) the plan lacks."""
+    return _match_ratio(item, f, want_t, want_a) is not None
+
+
+# A peer that let two downloads fail, or sent two files that failed the checks, in this run is not asked a third time. Module
+# level so the run's per-item acquire() calls share it; fetch_items clears it at the start of a run.
+_peer_failures: dict[str, int] = {}
+_peer_lock = threading.Lock()
+
+
+def note_peer_failure(user: str | None) -> int:
+    """Count one failure of this peer (a download that did not complete, or a file that failed verification); its total."""
+    if not user:
+        return 0
+    with _peer_lock:
+        _peer_failures[user] = _peer_failures.get(user, 0) + 1
+        return _peer_failures[user]
+
+
+def forget_peer_failures(user: str | None) -> None:
+    """A peer that delivered a file that was placed starts again from zero."""
+    with _peer_lock:
+        _peer_failures.pop(user, None)
+
+
+def peer_dropped(user: str | None) -> bool:
+    with _peer_lock:
+        return bool(user) and _peer_failures.get(user, 0) >= PEER_MAX_FAILURES
+
+
+def reset_peer_failures() -> None:
+    with _peer_lock:
+        _peer_failures.clear()
 
 
 def rank_candidates(item: FetchItem, responses: list[dict]) -> list[tuple[dict, dict]]:
-    """(response, file) pairs that pass the filters, best first: free upload slot, short queue, higher bit depth, speed.
-    A planned title or artist with no words in it, or no planned duration, matches nothing."""
+    """(response, file) pairs that pass the filters, best first, compared in this order (sockseek's): how well the file name
+    says the title (exact before a ratio match, then the higher ratio), a free upload slot, the shorter queue, bit depth, sample
+    rate, upload speed in SPEED_BUCKET steps (availability before quality: a few queued 24-bit peers must not crowd out an idle
+    16-bit one when only the first few candidates are tried); ties keep the order slskd answered in. Locked files and peers that failed
+    PEER_MAX_FAILURES times in this run are left out. A planned title or artist with no words in it, or no planned duration,
+    matches nothing."""
     want_t, want_a = _planned(item)
     if item.duration_s is None or not want_t or not want_a:
         return []
-    pairs = [(r, f) for r in responses for f in r.get("files", []) if _usable(item, f, want_t, want_a)]
-    return sorted(pairs, key=lambda p: (not p[0].get("hasFreeUploadSlot"), p[0].get("queueLength") or 0,
-                                        -(p[1].get("bitDepth") or 0), -(p[0].get("uploadSpeed") or 0)))
+    scored = []
+    for r in responses:
+        if peer_dropped(r.get("username")):
+            continue
+        for f in r.get("files", []):
+            if (ratio := _match_ratio(item, f, want_t, want_a)) is not None:
+                scored.append((ratio, r, f))
+    scored.sort(key=lambda t: (-t[0], not t[1].get("hasFreeUploadSlot"), t[1].get("queueLength") or 0,
+                               -(t[2].get("bitDepth") or 0), -(t[2].get("sampleRate") or 0),
+                               -((t[1].get("uploadSpeed") or 0) // SPEED_BUCKET)))
+    return [(r, f) for _, r, f in scored]
+
+
+def _shown(text: str, limit: int = 60) -> str:
+    return "".join(ch for ch in text if ch.isprintable())[:limit]
+
+
+_FEAT_TAIL = re.compile(r"(?:\s*[(\[]\s*(?:feat|ft|featuring)\b[^)\]]*[)\]]|\s+[-\u2013\u2014]?\s*(?:feat|ft|featuring)\b.*)\s*$", re.I)
+
+
+def _strip_feat(title: str) -> str:
+    """The title without a trailing "feat. X" / "(ft. X)" / "[featuring X]" credit (as it is when that is all there is)."""
+    return _FEAT_TAIL.sub("", title).strip() or title
+
+
+def _scripts(text: str) -> set[str]:
+    """The writing systems of a text's letters (LATIN, CYRILLIC, CJK, HIRAGANA ...); empty when it has no letters."""
+    out = set()
+    for ch in text:
+        if ch.isalpha():
+            name = unicodedata.name(ch, "")
+            out.add("LATIN" if "LATIN" in name else (name.split(" ")[0] or "?"))
+    return out
+
+
+def _word_swapped(a: list[str], b: list[str]) -> bool:
+    """Do these two word lists differ by a replaced word that is another word, not a spelling slip (see _swap_ok)?"""
+    return any(tag == "replace" and not _swap_ok("".join(a[i1:i2]), "".join(b[j1:j2]))
+               for tag, i1, i2, j1, j2 in SequenceMatcher(None, a, b, autojunk=False).get_opcodes())
+
+
+def soulseek_tag_problem(item: FetchItem, tags: dict, aliases=(), remote: str = "") -> str | None:
+    """Why a downloaded Soulseek file's own tags say it is another song (None when they do not, or when there is nothing to
+    compare: a file with no title or no artist tag is fine). The title tag (with its version) against the planned title,
+    with the same tolerant ratio as the file name but a lower bar: below TAG_TITLE_RATIO_MIN is another song. A title that is
+    only so-so (below TITLE_RATIO_MIN) also needs the artist tags to name the planned artist or one of `aliases`, or the
+    remote path (`remote`) to; with a good title match the artist tag is not held against the file (compilations, credits).
+    A trailing "feat. X" is ignored on both sides; a title tag and a planned title that share no writing system (Japanese
+    against a romanised title) cannot be compared and are fine; and between two Latin titles a replaced whole word that
+    fails _swap_ok ("Hold On" / "Hold Up") is another song."""
+    title = ((tags.get("title") or [""])[0] or "").strip()
+    credited = [v for v in (*tags.get("artist", []), *tags.get("albumartist", []), *tags.get("artists", [])) if v.strip()]
+    if not title or not credited:
+        return None
+    version = ((tags.get("version") or [""])[0] or "").strip() or None
+    shown, planned = title, _strip_feat(item.title)
+    title = _strip_feat(title)
+    have, want = _scripts(title), _scripts(planned)
+    if have and want and have.isdisjoint(want):
+        return None
+    scored = [(SequenceMatcher(None, a, b, autojunk=False).ratio(), a, b)
+              for a in (norm_title(title, version), norm_title(title), fold(title)) for b in (norm_title(planned), fold(planned))]
+    got = max(r for r, _, _ in scored)
+    if got < TAG_TITLE_RATIO_MIN:
+        return f"title tag '{_shown(shown)}' is not '{_shown(item.title)}' (similarity {got:.2f})"
+    if have == want == {"LATIN"}:  # a replaced word is another song, as in _close
+        if (got := max((r for r, a, b in scored if not _word_swapped(_tokens(a), _tokens(b))), default=0.0)) < TAG_TITLE_RATIO_MIN:
+            return f"title tag '{_shown(shown)}' is not '{_shown(item.title)}' (a whole word differs)"
+    names = [w for w in (_tokens(norm_artist(n)) for n in (item.artist, *aliases) if n) if w]
+    named = any(_tokens(norm_artist(part)) in names for v in credited for part in (v, *_ARTIST_SPLIT.split(v)))
+    if got < TITLE_RATIO_MIN and not named and not any(_names_artist(remote, w) for w in names if remote):
+        return (f"title tag '{_shown(shown)}' only resembles '{_shown(item.title)}' ({got:.2f}) and the artist tag "
+                f"'{_shown(credited[0])}' is not the planned artist")
+    return None
 
 
 class SoulseekFallback:
@@ -275,6 +464,7 @@ class SoulseekFallback:
         self.gluetun_url, self._gkey = (gluetun_url or "").rstrip("/") or None, gluetun_key
         self.public_ip: str | None = None
         self.disabled: str | None = None  # why Soulseek is off for this run (the VPN is down), else None
+        self.last_search_capped = False  # the last search_text hit SEARCH_CAP_S before slskd said it was complete
         self._vpn_down: str | None = None
 
     # -- the VPN gate --
@@ -371,23 +561,62 @@ class SoulseekFallback:
                          "SLSKD_SLSK_PASSWORD in the environment the slskd container really runs with, then restart slskd")
         return None
 
-    def _search(self, item: FetchItem) -> list[dict]:
-        return self.search_text(f"{item.artist} {item.title}")
+    def _search(self, item: FetchItem, cancel=None) -> list[dict]:
+        return self.search_text_fb(f"{item.artist} {item.title}", cancel=cancel)
 
-    def search_text(self, text: str) -> list[dict]:
+    last_search_fallback: str | None = None
+
+    def search_text_fb(self, text: str, cancel=None) -> list[dict]:
+        """search_text, and when the Soulseek network answers NOTHING for a query of three or more words, once more without
+        the first word. Live case (2026-11-11): every query containing "agnes" got 0 responses ("agnes obel aventine"),
+        while "obel aventine" got 205. Results of the wider search are judged by the same artist/album/title checks later,
+        so noise from other artists is filtered. `last_search_fallback` is the text of the retry that was used, or None."""
+        self.last_search_fallback = None
+        found = self.search_text(text, cancel=cancel)
+        words = text.split()
+        if found or len(words) < 3:
+            return found
+        retry = " ".join(words[1:])
+        again = self.search_text(retry, cancel=cancel)
+        if again:
+            self.last_search_fallback = retry
+        return again or found
+
+    def search_text(self, text: str, cancel=None) -> list[dict]:
         """slskd's responses for one search (each: username, files, hasFreeUploadSlot, queueLength, uploadSpeed).
-        The caller checks the VPN first (`_require_vpn`)."""
+        The caller checks the VPN first (`_require_vpn`). `cancel` (see cancel.py): checked before the search starts and at
+        every poll; a cancelled search is stopped and deleted in slskd (the cleanup below) and raises Cancelled."""
+        check(cancel)
         sid = str(uuid.uuid4())
         self._call("post", "/searches", json={"id": sid, "searchText": text,
                                               "searchTimeout": 15000, "filterResponses": True, "responseLimit": 100,
                                               "fileLimit": 10000})
-        deadline = self.clock() + SEARCH_CAP_S
-        while not self._call("get", f"/searches/{sid}").json().get("isComplete") and self.clock() < deadline:
-            self.sleep(1)
-        found = self._call("get", f"/searches/{sid}/responses").json()
-        if not isinstance(found, list):
-            raise FallbackMiss("malformed slskd search response")
-        return found
+        complete = False
+        self.last_search_capped = False
+        try:
+            deadline = self.clock() + SEARCH_CAP_S
+            while not (complete := bool(self._call("get", f"/searches/{sid}").json().get("isComplete"))):
+                check(cancel)
+                if self.clock() >= deadline:
+                    self.last_search_capped = True  # the answers below are what had arrived by then
+                    break
+                nap(cancel, 1, self.sleep)
+            check(cancel)
+            found = self._call("get", f"/searches/{sid}/responses").json()
+            if not isinstance(found, list):
+                raise FallbackMiss("malformed slskd search response")
+            return found
+        finally:
+            self._end_search(sid, stop=not complete)
+
+    def _end_search(self, sid: str, stop: bool) -> None:
+        """Best effort and silent: stop a search that did not finish (PUT) and delete it (DELETE), so slskd does not keep
+        every search of every run."""
+        for method in (("put",) if stop else ()) + ("delete",):
+            try:
+                self._call(method, f"/searches/{sid}")
+            except Exception:
+                pass
 
     def _records(self, base: str) -> list[dict]:
         return [t for d in self._call("get", base).json().get("directories", []) for t in d.get("files", [])]
@@ -401,8 +630,30 @@ class SoulseekFallback:
         fresh = [t for t in records if t.get("filename") == filename and str(t.get("id")) not in before]
         return fresh[-1] if fresh else None
 
-    def _download(self, user: str, f: dict) -> str | None:
-        """Enqueue and wait. None when the transfer succeeded, else why it did not (a timed-out one is cancelled)."""
+    def _abort(self, base: str, filename: str, ids: set[str], before: set[str]) -> None:
+        """Cancel our transfer in slskd and remove it from its list (DELETE .../{id}?remove=true; slskd's `remove` flag also
+        drops the record, and slskd discards the partial file in its own incomplete directory). The ids are the ones the enqueue
+        answer named plus any record of this file that was not there before our POST (the answer may have named none or a wrong
+        one). Best effort and silent: a 404 (already gone or finished) or any other failure is ignored."""
+        found = set(ids)
+        try:
+            fresh = self._ours(self._records(base), filename, set(), before)
+            if fresh and fresh.get("id") is not None:
+                found.add(str(fresh["id"]))
+        except FallbackMiss:
+            pass
+        for tid in sorted(found):
+            try:
+                self._call("delete", f"{base}/{tid}?remove=true")
+            except FallbackMiss:
+                pass
+
+    def _download(self, user: str, f: dict, cancel=None) -> str | None:
+        """Enqueue and wait. None when the transfer succeeded, else why it did not (a timed-out one is cancelled). `cancel`
+        (see cancel.py): checked before the file is enqueued and at every poll (the wait is at most POLL_S long, and ends
+        the moment an Event is set); when set, the transfer is cancelled and removed in slskd (`_abort`) and Cancelled is
+        raised. A file slskd had already finished stays in its downloads directory: it is slskd's, not ours."""
+        check(cancel)
         base = f"/transfers/downloads/{quote(user, safe='')}"
         try:  # slskd answers 404 for a user it has no transfers with yet: nothing was there before
             before = {str(t.get("id")) for t in self._records(base) if t.get("filename") == f["filename"]}
@@ -420,12 +671,22 @@ class SoulseekFallback:
             return "slskd refused to enqueue the file"
         deadline = self.clock() + self.timeout
         while True:
+            if is_cancelled(cancel):
+                self._abort(base, f["filename"], ids, before)
+                raise Cancelled()
             t = self._ours(self._records(base), f["filename"], ids, before)
             state = (t or {}).get("state", "")
             if state == "Completed, Succeeded":
                 return None
             if state.startswith("Completed"):
                 return state
+            cap, got = f.get("max_bytes"), (t or {}).get("bytesTransferred")
+            if cap and isinstance(got, int) and not isinstance(got, bool) and got > cap and t.get("id"):
+                try:  # more bytes than the peer advertised (and than the size limit allows): stop it, never fill the disk
+                    self._call("delete", f"{base}/{t['id']}")
+                except FallbackMiss:
+                    pass
+                return f"transfer passed the size limit ({cap} bytes)"
             if self.clock() >= deadline:
                 if t is None:  # never matched: look once more, by new id whatever the enqueue answer said
                     t = self._ours(self._records(base), f["filename"], set(), before)
@@ -435,12 +696,14 @@ class SoulseekFallback:
                     except FallbackMiss:
                         pass  # best effort: the next candidate goes ahead either way
                 return f"timed out after {self.timeout}s"
-            self.sleep(POLL_S)
+            nap(cancel, POLL_S, self.sleep)
 
-    def _locate(self, filename: str, size: int) -> Path:
-        """slskd can report Succeeded before it moves the file out of its incomplete dir, so look again for a while."""
+    def _locate(self, filename: str, size: int, cancel=None) -> Path:
+        """slskd can report Succeeded before it moves the file out of its incomplete dir, so look again for a while.
+        `cancel`: checked at every look; Cancelled leaves the file where slskd put it."""
         base, deadline = _basename(filename), self.clock() + LOCATE_CAP_S
         while True:
+            check(cancel)
             hits = [Path(root) / base for root, _, names in os.walk(self.downloads) if base in names
                     and (Path(root) / base).stat().st_size == size]
             if len(hits) > 1:
@@ -449,30 +712,40 @@ class SoulseekFallback:
                 return hits[0]
             if self.clock() >= deadline:
                 raise FallbackMiss("completed but not found in downloads dir")
-            self.sleep(1)
+            nap(cancel, 1, self.sleep)
 
-    def acquire(self, item: FetchItem, workdir: Path, gate: Gate) -> Acquired:
+    def acquire(self, item: FetchItem, workdir: Path, gate: Gate, cancel=None) -> Acquired:
+        """`cancel` (see cancel.py): checked before the search, at every poll of it and of each download, and before each
+        candidate; Cancelled is raised after the slskd search and transfer are cancelled/removed. Nothing is written to
+        `workdir` here, so there is nothing of ours to delete."""
+        check(cancel)
         want_t, want_a = _planned(item)
         if not want_t or not want_a:
             raise FallbackMiss("planned title or artist has no searchable words")
         self._require_vpn()
         try:
-            cands = rank_candidates(item, self._search(item))[:self.max_candidates]
+            cands = rank_candidates(item, self._search(item, cancel))[:self.max_candidates]
         except (KeyError, TypeError, AttributeError):
             raise FallbackMiss("malformed slskd search response") from None
         if not cands:
             raise FallbackMiss("no matching FLAC on Soulseek")
         why: list[str] = []
         for n, (resp, f) in enumerate(cands):
+            check(cancel)
             if n:
                 self._require_vpn()  # the tunnel can drop while an earlier candidate was being waited for
             user = resp.get("username", "?")
+            if peer_dropped(resp.get("username")):  # another item's grab may have used up this peer since the search
+                why.append(f"{user}: dropped, it failed earlier in this run")
+                continue
             try:
-                failed = self._download(resp["username"], f)
+                failed = self._download(resp["username"], f, cancel)
                 if not failed:
-                    path = self._locate(f["filename"], f["size"])
+                    path = self._locate(f["filename"], f["size"], cancel)
                     return Acquired(path, f"{user}:{f['filename']}",
                                     {"username": user, "filename": f["filename"], "size": f["size"]})
+                if failed != "Completed, Cancelled":  # a cancel (ours, from the user) says nothing about the peer
+                    note_peer_failure(user)  # the peer's transfer was refused, errored or timed out (not an slskd API problem)
             except FallbackMiss as exc:  # this candidate only: the next one may still work
                 failed = str(exc)
             except (KeyError, TypeError, AttributeError, ValueError):

@@ -51,7 +51,7 @@
       {% set t = status.tidal %}
       <span class="row"><span>Tidal gate</span><span class="led {{ 'ok' if t == 'ok' else 'warn' if t == 'cooling' else 'off' }}">{{ 'OK' if t == 'ok' else 'COOLING' if t == 'cooling' else '—' }}</span></span>
       <span class="row"><span>Mullvad VPN</span><span class="led off">—</span></span>
-      <span class="row"><span>FiiO card</span>{% if status.card %}<span class="led off" title="{{ status.card.label or 'Card' }}: Cadence can tell when it last saw the card, not whether it is plugged in">{{ 'SEEN ' ~ (status.card.seen_s|short_ago) if status.card.seen_s is not none else 'ON FILE' }}</span>{% else %}<span class="led off">—</span>{% endif %}</span>
+      <span class="row"><span>Player card</span>{% if status.card %}<span class="led off" title="{{ status.card.label or 'Card' }}: Cadence can tell when it last saw the card, not whether it is plugged in">{{ 'SEEN ' ~ (status.card.seen_s|short_ago) if status.card.seen_s is not none else 'ON FILE' }}</span>{% else %}<span class="led off">—</span>{% endif %}</span>
     </div>
   </nav>
   <main id="main">
@@ -100,7 +100,7 @@
       <dt><kbd>g</kbd> then <kbd>l</kbd></dt><dd>Library</dd>
       <dt><kbd>g</kbd> then <kbd>a</kbd></dt><dd>Add</dd>
       <dt><kbd>g</kbd> then <kbd>t</kbd></dt><dd>Activity</dd>
-      <dt><kbd>g</kbd> then <kbd>f</kbd></dt><dd>Player (FiiO card)</dd>
+      <dt><kbd>g</kbd> then <kbd>f</kbd></dt><dd>Player card</dd>
       <dt><kbd>g</kbd> then <kbd>h</kbd></dt><dd>Held as lossy</dd>
       <dt><kbd>g</kbd> then <kbd>n</kbd></dt><dd>New releases</dd>
       <dt><kbd>g</kbd> then <kbd>d</kbd></dt><dd>Diagnostics</dd>

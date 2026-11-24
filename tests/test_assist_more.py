@@ -3,6 +3,8 @@
 import pytest
 
 from cadence import cli
+
+HEAD = __import__("cadence.ledger.db", fromlist=["head"]).head()  # newest migration; no number to bump
 from cadence.assist import digest, library
 from cadence.assist.llm import LLMError
 from cadence.assist.requests import interpret
@@ -213,7 +215,7 @@ def test_011_keeps_link_suggestions_made_under_010(tmp_path):
     conn.execute("INSERT INTO file(path, artist_id) VALUES ('x.flac', 1)")
     conn.execute("INSERT INTO assist_suggestion(kind, file_id, reason, model) VALUES ('link', 1, 'r', 'm')")
     conn.commit()
-    assert db.migrate(conn) == [11, 12, 13, 14, 15]
+    assert db.migrate(conn) == list(range(11, HEAD + 1))
     row = conn.execute("SELECT kind, file_id, reason, state FROM assist_suggestion").fetchone()
     assert tuple(row) == ("link", 1, "r", "pending")
     conn.execute("INSERT INTO assist_suggestion(kind, release_id, reason, model) VALUES ('variant', NULL, 'r', 'm')")

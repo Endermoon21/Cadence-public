@@ -4,6 +4,7 @@
 {% block title %}Player · Cadence{% endblock %}
 {% block body %}
 <script src="/static/player.js" defer></script>
+<script src="/static/card-session.js" defer></script>
 <div class="content player" data-player>
   <div class="row-between">
     <h1 style="font-size:36px;text-shadow:4px 4px 0 var(--pond-deep)">Player</h1>
@@ -13,7 +14,8 @@
       <button class="chip notch" type="button" data-shelf="cadence card build">Add to shelf</button>
     </div>
   </div>
-  <p class="label" style="text-transform:none;letter-spacing:.3px;font-size:15px;margin:0 0 4px">Tick what goes on the player's card and watch the meter. Nothing is copied to the card from here: the build command is a dry run you run yourself.</p>
+  <p class="label" style="text-transform:none;letter-spacing:.3px;font-size:15px;margin:0 0 4px">Tick what goes on the player's card and watch the meter. With the card plugged into the Mac, press Sync to card to build the files and copy them. The build command below is a dry run you run yourself.</p>
+  {% set ctx = 'player' %}{% include "_card_session.html" %}
   {% if not ledger %}
     {% call empty("The pond is empty", "pond") %}<p>No ledger yet. Run <code>cadence init</code> first.</p>{% endcall %}
   {% elif not pl or not pl.albums_total %}

@@ -1,0 +1,159 @@
+"""Read-only YouTube Music metadata (ytmusicapi, unauthenticated), used by `cadence ytm-match`.
+
+Only album search and album listings are asked for: no login, no streams, no downloads, no Tidal. `ytmusicapi` is
+imported on first use (it is an optional extra), and the client object is injectable so tests never need it.
+Responses are cached in `catalog_cache` (`ytm:search:{norm query}`, `ytm:album:{browseId}`, 30 days), so a re-run
+makes no network calls. Real calls are spaced `pause` seconds apart; a failed call is retried once after a backoff
+and then raises `YtmError`."""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import sqlite3
+import time
+from collections.abc import Callable
+
+from cadence.identity.normalize import fold
+
+PAUSE = 1.2
+BACKOFF = 5.0
+SEARCH_LIMIT = 6
+
+
+class YtmError(RuntimeError):
+    """A YouTube Music call failed twice (or the answer was unusable)."""
+
+
+class YtmUnavailable(YtmError):
+    """ytmusicapi is not installed; nothing can be asked, so a run stops instead of failing album by album."""
+
+
+def _seconds(v) -> int | None:
+    """Whole seconds from an int, a float or a 'm:ss' / 'h:mm:ss' string; None when it is none of those."""
+    try:
+        if v is None or isinstance(v, bool):
+            return None
+        if isinstance(v, str):
+            parts = [int(x) for x in v.strip().split(":")]
+            if not 1 <= len(parts) <= 3 or any(x < 0 for x in parts):
+                return None
+            n = 0
+            for x in parts:
+                n = n * 60 + x
+            return n
+        if isinstance(v, (int, float)) and math.isfinite(v) and v >= 0:
+            return int(v)
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return None
+
+
+def _tracks(raw) -> list[dict]:
+    """Tracks as plain dicts; anything that is not a track is skipped and a bad length becomes None."""
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for t in raw:
+        if not isinstance(t, dict):
+            continue
+        no = t.get("trackNumber")
+        out.append({"title": t.get("title") if isinstance(t.get("title"), str) else "",
+                    "duration_seconds": _seconds(t.get("duration_seconds")),
+                    "trackNumber": no if isinstance(no, int) and not isinstance(no, bool) else None,
+                    "isAvailable": t.get("isAvailable"),
+                    "videoId": t.get("videoId") if isinstance(t.get("videoId"), str) else None})
+    return out
+
+
+def _artists(raw) -> list[dict]:
+    if not isinstance(raw, list):
+        return []
+    return [{"name": a.get("name") if isinstance(a.get("name"), str) else ""} for a in raw if isinstance(a, dict)]
+
+
+def _key(query: str) -> str:
+    """Cache key of a query: its folded text, or (for a query with no letters or digits at all) a hash of the raw
+    text, so '!!! ???' and '### @@@' do not share one entry."""
+    f = fold(query)
+    return f if f else "raw:" + hashlib.sha1(query.strip().casefold().encode("utf-8")).hexdigest()[:16]
+
+
+class YtmClient:
+    def __init__(self, yt=None, pause: float = PAUSE, conn: sqlite3.Connection | None = None, *,
+                 sleep: Callable[[float], None] = time.sleep, backoff: float = BACKOFF, max_age_days: int = 30):
+        self._yt = yt
+        self.pause, self.backoff, self.max_age_days = pause, backoff, max_age_days
+        self.conn = conn
+        self._sleep = sleep
+        self.requests = 0          # real calls made (cache hits are not counted)
+
+    def _api(self):
+        if self._yt is None:
+            try:
+                from ytmusicapi import YTMusic
+            except ImportError as exc:
+                raise YtmUnavailable("ytmusicapi is not installed (pip install 'ytmusicapi>=1.12,<2')") from exc
+            self._yt = YTMusic()
+        return self._yt
+
+    def _call(self, what: str, fn: Callable):
+        """`fn(api)` with the pause before every real call but the first, and one retry after a backoff."""
+        api = self._api()
+        last: Exception | None = None
+        for attempt in (1, 2):
+            if self.requests:
+                self._sleep(self.pause if attempt == 1 else self.backoff)
+            self.requests += 1
+            try:
+                return fn(api)
+            except Exception as exc:  # ytmusicapi raises its own, requests' and parsing errors alike
+                last = exc
+        raise YtmError(f"YouTube Music {what} failed: {type(last).__name__}: {str(last)[:160]}") from last
+
+    def _cached(self, key: str):
+        if self.conn is None:
+            return None
+        row = self.conn.execute("SELECT body FROM catalog_cache WHERE key = ? AND fetched_at >= datetime('now', ?)",
+                                (key, f"-{self.max_age_days} days")).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def _store(self, key: str, obj) -> None:
+        if self.conn is None:
+            return
+        self.conn.execute(
+            "INSERT INTO catalog_cache(key, fetched_at, body) VALUES (?, datetime('now'), ?) "
+            "ON CONFLICT(key) DO UPDATE SET fetched_at = excluded.fetched_at, body = excluded.body",
+            (key, json.dumps(obj, default=str)))
+        self.conn.commit()
+
+    def search_albums(self, query: str, limit: int = SEARCH_LIMIT) -> list[dict]:
+        """[{browseId, title, year, type, artists: [{name}]}] in YouTube's order. The cache key has no limit; the
+        list is cut to `limit` on the way out."""
+        key = f"ytm:search:{_key(query)}"
+        hit = self._cached(key)
+        if hit is not None:
+            return hit[:limit]
+        found = self._call(f"album search '{query}'", lambda yt: yt.search(query, filter="albums", limit=limit))
+        out = [{"browseId": h.get("browseId"), "title": h.get("title") or "", "year": h.get("year"),
+                "type": h.get("type"), "artists": _artists(h.get("artists"))}
+               for h in (found if isinstance(found, list) else []) if isinstance(h, dict) and h.get("browseId")]
+        if out:                  # an empty answer may be a hiccup: never keep it for 30 days
+            self._store(key, out)
+        return out[:limit]
+
+    def get_album(self, browse_id: str) -> dict:
+        """{browseId, title, year, type, artists: [{name}], tracks: [{title, duration_seconds, trackNumber,
+        isAvailable, videoId}]}"""
+        key = f"ytm:album:{browse_id}"
+        hit = self._cached(key)
+        if hit is not None:
+            return hit
+        raw = self._call(f"album {browse_id}", lambda yt: yt.get_album(browse_id))
+        if not isinstance(raw, dict):
+            raise YtmError(f"YouTube Music album {browse_id}: unexpected answer")
+        out = {"browseId": browse_id, "title": raw.get("title") or "", "year": raw.get("year"),
+               "type": raw.get("type"), "artists": _artists(raw.get("artists")), "tracks": _tracks(raw.get("tracks"))}
+        if out["tracks"]:        # likewise an album that came back without tracks
+            self._store(key, out)
+        return out

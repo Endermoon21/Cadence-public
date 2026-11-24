@@ -6,6 +6,8 @@ import pytest
 
 from cadence.ledger import db
 
+HEAD = __import__("cadence.ledger.db", fromlist=["head"]).head()  # newest migration; no number to bump
+
 
 def at_v6(tmp_path):
     for f in db.MIGRATIONS_DIR.glob("00[1-6]_*.sql"):
@@ -36,7 +38,7 @@ def test_007_keeps_file_and_link_review_rows_and_the_column_layout(tmp_path):
     conn = at_v6(tmp_path)
     seed(conn)
     before, cols = snapshot(conn), [tuple(r) for r in conn.execute("PRAGMA table_info(file)")]
-    assert db.migrate(conn) == [7, 8, 9, 10, 11, 12, 13, 14, 15]
+    assert db.migrate(conn) == list(range(7, HEAD + 1))
     n = len(cols)  # later migrations (009: dr) only append columns
     after = snapshot(conn)
     assert ([r[:n] for r in after[0]], after[1]) == before

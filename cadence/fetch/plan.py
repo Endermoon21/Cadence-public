@@ -40,6 +40,7 @@ R_APPEARS_ON = "appears-on release (name it with --release)"
 R_NOT_IN_RELEASE = "release not in --release"
 R_ARTIST_UNMATCHED = "artist not matched to Tidal (set it with cadence artist set-tidal)"
 R_SHARED = "shared recording, planned under"  # followed by the artist's name
+R_TYPE = "release type not selected"  # plan_missing(types=...): no release of the cluster is of a selected type
 
 # every track of the artist, whatever its release's role or visibility: the classification happens in Python
 _ROWS = (
@@ -71,6 +72,7 @@ class FetchItem:
     dest: str                  # 'server' | 'fiio' | 'both'
     target_rel: str            # library-relative path for the expected extension (.flac unless planned otherwise)
     discs: int = 1             # number of discs on the release; more than one adds the disc prefix to the file name
+    extra_tags: tuple = ()     # (KEY, value) pairs written to a FLAC as they are (get-album: ARTIST, DATE); plan never sets any
 
     def target(self, ext: str) -> str:
         return f"{self.album_dir}/{naming.track_file(self.number, self.title, ext, self.disc, self.discs)}"
@@ -187,12 +189,16 @@ def _own_visible(r) -> bool:
 
 def plan_missing(conn: sqlite3.Connection, artist_id: int | None = None, release_id: int | None = None,
                  include_variants: bool = False, ext: str = ".flac", scope: str = "partial",
-                 upgrade_lossy: bool = False) -> Plan:
+                 upgrade_lossy: bool = False, types=None) -> Plan:
     """Ledger ids in, a `Plan` out. `upgrade_lossy` plans instead the clusters whose only files are lossy (a lossless
     copy goes beside the lossy file; `cadence upgrade`): owned then means a file not known to be lossy, variants are
     included (the owner has the file), scope is ignored, and clusters with no file at all are left out of every bucket. `release_id` limits the plan to the clusters on that release (an explicit request,
     so `scope` does not apply; the chosen track may still sit on another edition). Only artists with tidal_match
     auto/manual are planned; the clusters of any other artist are owned or skipped (R_ARTIST_UNMATCHED).
+    `types` (release types, e.g. {"album", "ep"}; None = all): only the rows of these release types are candidates for a
+    cluster (chosen before the canonical-recording pick, so a song whose canonical recording sits on a compilation is
+    still planned on the album when only albums are asked for); a cluster with no row of these types skips with R_TYPE.
+    Among the chosen types the usual order applies (album over ep over single over compilation).
     Ownership is the ledger's links and nothing else (see the module docstring)."""
     if scope not in ("partial", "all"):
         raise ValueError("scope must be 'partial' or 'all'")
@@ -257,6 +263,12 @@ def plan_missing(conn: sqlite3.Connection, artist_id: int | None = None, release
                 hidden = [r for r in usable if r["hidden_reason"] is not None]
                 skip(hidden or usable, R_HIDDEN if hidden else R_APPEARS_ON)
                 continue
+            if types is not None:  # only rows of the selected types are candidates (before _pick: the canonical recording may sit elsewhere)
+                typed = [r for r in shown if r["type"] in types]
+                if not typed:
+                    skip(shown, R_TYPE)
+                    continue
+                shown = typed
             if only is None and scope == "partial":
                 in_scope = [r for r in shown if r["gk"] in partial]
                 if not in_scope:
@@ -300,3 +312,15 @@ def plan_missing(conn: sqlite3.Connection, artist_id: int | None = None, release
     plan.collisions = sorted([*(Collision(i.tidal_track_id, i.target_rel, i.target_rel) for i in plan.items
                                 if i.target_rel.casefold() in linked), *dups], key=lambda c: (c.target, c.tidal_track_id, c.kind))
     return plan
+
+
+def discography_items(conn: sqlite3.Connection, artist_id: int, types, lossless: bool = True) -> tuple[list[FetchItem], int]:
+    """(items a whole-discography download fetches now, fiio-only items left out): what the server's /artist/preview, /artist/queue and
+    the run itself all use, so their counts agree. `plan_missing` over every release ('all' scope) cut to `types`, then, as `cadence fetch`
+    does for a lossless quality, without the tracks parked by the lossless-wait backoff (fetch/wait.py); items whose destination is
+    'fiio' (the executor skips them) are not counted or fetched."""
+    from cadence.fetch import wait
+    items = plan_missing(conn, artist_id=artist_id, scope="all", types=set(types)).items
+    if lossless:
+        items, _ = wait.split_due(conn, items)
+    return [i for i in items if i.dest != "fiio"], sum(i.dest == "fiio" for i in items)

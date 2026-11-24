@@ -2,6 +2,8 @@
 import shutil
 
 from cadence import cli, report
+
+HEAD = __import__("cadence.ledger.db", fromlist=["head"]).head()  # newest migration; no number to bump
 from cadence.catalog.groups import regroup_all, regroup_artist
 from cadence.catalog.link import link_files
 from cadence.catalog.sync import sync_artist
@@ -70,7 +72,7 @@ def test_migration_002_applies_to_a_database_that_already_has_data(tmp_path):
     conn.execute("INSERT INTO recording(artist_id, title, norm_title, duration_s) VALUES (1, 't', 't', 100)")
     conn.execute("INSERT INTO release(artist_id, title, norm_title, type) VALUES (1, 'T', 't', 'album')")
     conn.commit()
-    assert db.migrate(conn) == [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    assert db.migrate(conn) == list(range(2, HEAD + 1))
     assert conn.execute("SELECT canon_id FROM recording").fetchone()[0] is None
     assert report.artist_report(conn, 1)["recordings_total"] == 0          # NULL canon_id / group_key are fine
     regroup_all(conn)

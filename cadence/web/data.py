@@ -3,6 +3,7 @@ templates never touch SQL. Nothing here writes to the ledger (the one write the 
 through cadence.card.picks from app.py)."""
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from pathlib import Path
@@ -121,6 +122,86 @@ def _release_facts(conn: sqlite3.Connection, ids: list[int]) -> dict[int, dict]:
             o["owned"] += 1
             o["q"] = best[cid] if o["q"] is None else max(o["q"], best[cid])
     return out
+
+
+def album(conn: sqlite3.Connection | None, release_id: int) -> dict | None:
+    """One release with its tracks and what you own of each. Ownership is the same cluster rule as _release_facts
+    (a cluster is owned when any of its recordings has a file); a cluster with a lossy and a lossless file is lossless.
+    Four queries, none per track. Each track carries `files` (the ledger files of its cluster that belong to THIS release:
+    id, codec, lossy, size) and `lossy_ids`, so the page can delete a track; `file_ids` is every such file id on the release.
+    A file belongs here when it sits in this album's own folder, or when it is recorded against one of this release's own
+    tracks and is not in another release's folder. The rest of the cluster (the deluxe / compilation copy, say) is not
+    deletable by default: it is in the track's `elsewhere` ({id, album}) and still counts for ownership. The same files are in
+    `elsewhere_files` ({id, path, album, codec, lossy, size}) so a track owned ONLY that way can still be deleted, labelled
+    with where it lives. When the release has no files of its own at all, `file_ids` falls back to those cluster files
+    and `file_where` lists the albums they are in (empty when `file_ids` are the release's own). None when the release does not exist."""
+    import os
+    from cadence.fetch.plan import strip_markers
+    from cadence.ledger import naming, quality
+    if conn is None:
+        return None
+    rel = conn.execute("SELECT r.id, r.title, r.release_date AS date, r.num_tracks, a.id AS artist_id, a.name AS artist "
+                       "FROM release r JOIN artist a ON a.id = r.artist_id WHERE r.id = ?", (release_id,)).fetchone()
+    if rel is None:
+        return None
+    rows = conn.execute(f"SELECT t.disc, t.number, t.title, t.duration_s, t.recording_id AS rid, {_CID.format('rec')} AS cid FROM track t "
+                        "JOIN recording rec ON rec.id = t.recording_id WHERE t.release_id = ? ORDER BY t.disc, t.number, t.id",
+                        (release_id,)).fetchall()
+    cids = sorted({r["cid"] for r in rows})
+    best: dict[int, tuple] = {}                      # cluster -> (score, bit_depth, sample_rate, bitrate, codec) of its best file
+    files: dict[int, list[dict]] = {}                # cluster -> every file in it that belongs to this release
+    elsewhere: dict[int, list[dict]] = {}            # cluster -> files in it that belong to another release
+    elsewhere_files: dict[int, list[dict]] = {}      # same files with enough detail to delete them
+    own_dir = naming.album_dir(rel["artist"], strip_markers(rel["title"], release=True))
+    mine = {r["rid"] for r in rows}                  # recordings of this release's own tracks
+    other_dirs: dict[int, dict[str, str]] = {}       # cluster -> {folder: title} of the OTHER releases that hold it
+    for i in range(0, len(cids), 500):
+        chunk = cids[i:i + 500]
+        marks = ",".join("?" * len(chunk))
+        for o in conn.execute(                       # the other releases that hold these clusters, as the folder each one writes to
+                f"SELECT {_CID.format('r2')} AS cid, rl.title, ar.name FROM recording r2 JOIN track t2 ON t2.recording_id = r2.id "
+                f"JOIN release rl ON rl.id = t2.release_id JOIN artist ar ON ar.id = rl.artist_id "
+                f"WHERE t2.release_id != ? AND (r2.canon_id IN ({marks}) OR (r2.id IN ({marks}) AND r2.canon_id IS NULL))",
+                [release_id] + chunk + chunk):
+            other_dirs.setdefault(o["cid"], {})[naming.album_dir(o["name"], strip_markers(o["title"], release=True))] = o["title"]
+        for f in conn.execute(
+                f"SELECT {_CID.format('r2')} AS cid, f.id AS fid, f.path, f.recording_id AS rid, {_QSCORE} AS q, f.codec, f.bit_depth, f.sample_rate, f.bitrate, f.size "
+                f"FROM recording r2 JOIN file f ON f.recording_id = r2.id "
+                f"WHERE r2.canon_id IN ({marks}) OR (r2.id IN ({marks}) AND r2.canon_id IS NULL) ORDER BY f.id", chunk + chunk):
+            key = (f["q"], f["bit_depth"] or 0, f["sample_rate"] or 0, f["bitrate"] or 0, f["codec"])
+            folder = f["path"].rsplit("/", 1)[0] if "/" in f["path"] else ""
+            if folder == own_dir or (f["rid"] in mine and folder not in other_dirs.get(f["cid"], {})):
+                files.setdefault(f["cid"], []).append({"id": f["fid"], "codec": f["codec"], "lossy": f["q"] == 1, "size": f["size"] or 0})
+            else:
+                where = other_dirs.get(f["cid"], {}).get(folder) or (folder.rsplit("/", 1)[-1] if folder else None)
+                elsewhere.setdefault(f["cid"], []).append({"id": f["fid"], "album": where})
+                elsewhere_files.setdefault(f["cid"], []).append({"id": f["fid"], "path": f["path"], "album": where, "codec": f["codec"],
+                                                                 "lossy": f["q"] == 1, "size": f["size"] or 0})
+            if f["cid"] not in best or key[:4] > best[f["cid"]][:4]:
+                best[f["cid"]] = key
+    tracks = []
+    for r in rows:
+        b = best.get(r["cid"])
+        if b is None:
+            state, label = "missing", "Missing"
+        else:
+            state = "lossy" if b[0] == 1 else "lossless"
+            label = quality.describe(b[4], b[2] or None, b[1] or None, b[3] or None) or QUALITY[b[0]][1]
+        tracks.append({"disc": r["disc"], "number": r["number"], "title": r["title"], "duration_s": r["duration_s"],
+                       "cluster": r["cid"], "state": state, "q_label": label,
+                       "files": files.get(r["cid"], []), "lossy_ids": [f["id"] for f in files.get(r["cid"], []) if f["lossy"]],
+                       "elsewhere": elsewhere.get(r["cid"], []), "elsewhere_files": elsewhere_files.get(r["cid"], [])})
+    own_ids = list(dict.fromkeys(f["id"] for t in tracks for f in t["files"]))
+    far = list({f["id"]: f for t in tracks for f in t["elsewhere_files"]}.values())
+    file_ids, file_where = own_ids, []
+    if not own_ids and far:                          # owned only through other editions: deleting the album means those files
+        file_ids = [f["id"] for f in far]
+        file_where = list(dict.fromkeys(f["album"] or "another album" for f in far))
+    total, owned = len(cids), sum(1 for c in cids if c in best)
+    return {"release": rel["id"], "title": rel["title"], "artist": {"id": rel["artist_id"], "name": rel["artist"]},
+            "date": rel["date"], "num_tracks": rel["num_tracks"], "total": total, "owned": owned,
+            "own": "none" if not owned else "all" if owned >= total else "some", "tracks": tracks,
+            "file_ids": file_ids, "file_where": file_where}
 
 
 def _dot(facts: dict) -> dict:
@@ -344,9 +425,20 @@ STAGES = ("queued", "search", "download", "verify", "tag", "place")
 _AGE = "CAST((julianday('now') - julianday({c})) * 86400 AS INTEGER)"
 
 
+_QUEUE_PLACE = re.compile(r"#(\d+)")  # a queued download's stage: "waiting in line (#3)"
+_STAGE_COUNT = re.compile(r"(\d+)\s*(?:/|of)\s*(\d+)")  # "downloading 3/12 - file": a manual download says how far it is
+
+
 def _job_extras(j: dict) -> dict:
     j["step"] = STAGES.index(j["stage"]) if j["stage"] in STAGES else None
+    # a stage that is free text (not one of STAGES) may carry done/total: then a real bar, else the bar is indeterminate
+    m = _STAGE_COUNT.search(j["stage"] or "") if j["step"] is None else None
+    j["done"], j["total"] = (int(m.group(1)), int(m.group(2))) if m and int(m.group(2)) > 0 else (None, None)
+    j["pct"] = min(100, j["done"] * 100 // j["total"]) if j["total"] else None
     j["stalled"] = j["state"] == "running" and j["idle"] > 600
+    j["cancellable"] = j["kind"] == "fetch" and j["state"] in ("running", "queued")  # a manual download of `serve` (see inbox/server.py)
+    j["cancelling"] = j["cancellable"] and (j["stage"] or "").startswith("cancelling")
+    j["place"] = None  # 1-based place in the queue (queued downloads only; activity() fills it in)
     # "Artist - Title" targets: the part before the dash is the artist, which is what a dry run is scoped by
     j["artist"] = j["target"].split(" - ", 1)[0].strip() if " - " in j["target"] else ""
     return j
@@ -360,6 +452,12 @@ def activity(conn: sqlite3.Connection | None, limit: int = 40) -> dict:
     jobs = [_job_extras(dict(r)) for r in conn.execute(
         f"SELECT {cols} FROM job WHERE state IN ('running', 'queued') ORDER BY CASE state WHEN 'running' THEN 0 ELSE 1 END, id LIMIT ?",
         (limit,))]
+    rank = 0
+    for j in jobs:  # the place in line: the "#N" of the stage text when it has one, else the rank among the queued downloads by id
+        if j["state"] == "queued" and j["kind"] == "fetch":
+            rank += 1
+            m = _QUEUE_PLACE.search(j["stage"] or "")
+            j["place"] = int(m.group(1)) if m else rank
     recent = [_job_extras(dict(r)) for r in conn.execute(
         f"SELECT {cols} FROM job WHERE state IN ('done', 'failed', 'cancelled') ORDER BY updated_at DESC, id DESC LIMIT 12")]
     for j in recent:                                     # what was asked for next to what the ledger says arrived
@@ -500,9 +598,34 @@ def missing_text(conn: sqlite3.Connection | None, ids: list[int]) -> str:
 
 
 def card(conn: sqlite3.Connection | None) -> list[dict]:
+    """Each registered card, newest first: when it was last seen, how its last sync went (from the event log) and what
+    the picks would put on it (read-only: the same plan `cadence card plan` prints)."""
     if conn is None:
         return []
-    return [dict(r) for r in conn.execute("SELECT uuid, label, capacity, budget, last_seen FROM card ORDER BY last_seen DESC")]
+    from cadence.card import picks
+    try:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT uuid, label, capacity, budget, last_seen, "
+            "CAST((julianday('now') - julianday(last_seen)) * 86400 AS INTEGER) AS seen_s FROM card "
+            "ORDER BY last_seen DESC")]
+        for r in rows:
+            ev = conn.execute("SELECT at, data_json FROM event_log WHERE kind = 'card.sync' AND subject = ? "
+                              "ORDER BY id DESC LIMIT 1", (r["uuid"],)).fetchone()
+            try:
+                d = json.loads(ev["data_json"] or "{}") if ev else None
+            except ValueError:
+                d = {}
+            r["sync"] = ({**{k: d.get(k) for k in ("result", "free", "copied", "removed", "left", "legacy")}, "at": ev["at"]}
+                         if d is not None else None)
+            r["chosen"] = None
+        if rows:
+            p = picks.plan(conn)
+            if p["budget"] and p["fits"]:
+                for r in rows:
+                    r["chosen"] = {"albums": len(p["fits"]), "bytes": p["bytes"], "budget": p["budget"]}
+    except sqlite3.Error:
+        return []
+    return rows
 
 
 def player(conn: sqlite3.Connection | None) -> dict | None:
@@ -541,6 +664,66 @@ def player(conn: sqlite3.Connection | None) -> dict | None:
             "default": p["default"]}
 
 
+CARD_RECENT_S = 6 * 3600  # a finished, failed or removed card stays on the page this long, then the panel goes quiet
+_CARD_TAGS = {"waiting": "NEEDS YOU", "requested": "WORKING", "ready": "WORKING", "copying": "COPYING", "done": "DONE",
+              "failed": "FAILED", "gone": "REMOVED"}
+
+
+def card_session(conn: sqlite3.Connection | None) -> dict | None:
+    """The card plugged into the Mac and how far its sync is, as plain words for the "Copying to the card" panel.
+    None without a ledger or when the card tables cannot be read; state "none" (and show False) when there is nothing to
+    say. Read-only: the answer comes from cadence.card.session.current()."""
+    if conn is None:
+        return None
+    from cadence.card import picks, session
+    try:
+        c = session.current(conn)
+    except sqlite3.Error:
+        return None
+    out = {"state": "none", "show": False, "active": False, "can_sync": False, "tag": "", "title": "", "status": "",
+           "note": "", "label": "", "free": None, "capacity": None, "wait_min": None, "progress": None}
+    if not c or (c["state"] in ("done", "failed", "gone") and (c["age"] or 0) > CARD_RECENT_S):
+        return out
+    st, msg = c["state"], (c["message"] or "").strip()
+    out.update(state=st, show=True, active=bool(c["plugged"]), can_sync=st == "waiting", tag=_CARD_TAGS.get(st, ""),
+               label=c["label"] or "Card", free=picks.human(c["free"]) if c["free"] is not None else None,
+               capacity=picks.human(c["capacity"]) if c["capacity"] else None)
+    if st == "waiting":
+        out["title"] = "Card plugged in"
+        out["status"] = "Press Sync to card and Cadence will build the files, then copy."
+        left = c["wait_left"] or 0
+        out["wait_min"] = max(1, -(-left // 60)) if left else 0
+        # what a failed or restarted build left behind (the server's own words), not the helper's default silence
+        out["note"] = msg if msg and msg != "preparing the files on the server" else ""
+    elif st == "requested":
+        out["title"] = "Getting the card ready"
+        out["status"] = "Building the files on the server…"
+    elif st == "ready":
+        out["title"] = "Getting the card ready"
+        out["status"] = "The files are ready. Copying starts in a moment."
+    elif st == "copying":
+        out["title"] = "Copying to the card"
+        out["status"] = "Keep the card plugged in until this finishes."
+        p = c["progress"]
+        if p:
+            done, total, bd, bt = p["done"] or 0, p["total"] or 0, p["bytes"] or 0, p["bytes_total"] or 0
+            pct = min(100, round(100 * bd / bt)) if bt else min(100, round(100 * done / total)) if total else 0
+            out["progress"] = {"done": done, "total": total, "pct": pct, "bytes": picks.human(bd),
+                               "bytes_total": picks.human(bt) if bt else None,
+                               "file": (p["file"] or "").replace("\\", "/").rsplit("/", 1)[-1],
+                               "stale": (p["age_s"] or 0) > 90}  # the helper sends one every ~2 s: silence means it stopped
+    elif st == "done":
+        out["title"] = "Card synced"
+        out["status"] = (msg.rstrip(".") + ". " if msg else "") + "Run Update media library on the player."
+    elif st == "failed":
+        out["title"] = "The copy did not finish"
+        out["status"] = (msg.rstrip(".") + ". " if msg else "") + "Plug the card in again to retry."
+    else:  # gone
+        out["title"] = "The card was removed"
+        out["status"] = (msg.rstrip(".") + ". " if msg else "") + "Plug it in again to sync."
+    return out
+
+
 def artist_index(conn: sqlite3.Connection | None) -> list[dict]:
     """Small list for the command palette: id, name, and how much is missing."""
     if conn is None:
@@ -555,89 +738,3 @@ def random_artist(conn: sqlite3.Connection | None) -> int | None:
     rows = artist_index(conn)
     pool = [r for r in rows if r["missing"]] or rows
     return random.choice(pool)["id"] if pool else None
-
-
-# ---- the Add page ---------------------------------------------------------------------------------------------------
-_URL = re.compile(r"https?://\S+", re.I)
-_TIDAL = re.compile(r"tidal\.com/(?:browse/)?(artist|album|track)/(\d+)", re.I)
-_LINK_SERVICES = (("tidal.com", "Tidal"), ("spotify.com", "Spotify"), ("musicbrainz.org", "MusicBrainz"),
-                  ("bandcamp.com", "Bandcamp"), ("youtube.com", "YouTube"), ("youtu.be", "YouTube"),
-                  ("apple.com", "Apple Music"), ("deezer.com", "Deezer"), ("rateyourmusic.com", "RYM"))
-
-
-def add_steps(name: str) -> list[dict]:
-    """The three commands that bring an artist Cadence has never seen into the pond, in order. Dry runs stay dry."""
-    return [{"n": 1, "title": "Pull their Tidal catalogue", "cmd": f"cadence sync-catalog --artist {shq(name)}",
-             "why": "Reads Tidal (network). Nothing is downloaded."},
-            {"n": 2, "title": "Match files you already have", "cmd": "cadence link --rematch",
-             "why": "Links any files of theirs already in your library."},
-            {"n": 3, "title": "See what would be fetched", "cmd": fetch_command(name),
-             "why": "A dry run: it prints the plan and touches nothing."}]
-
-
-def _release_hits(conn: sqlite3.Connection, q: str, limit: int = 12) -> list[dict]:
-    like = f"%{q}%"
-    return [dict(r) for r in conn.execute(
-        "SELECT rel.id, rel.title, rel.type, rel.release_date, a.id AS artist_id, a.name AS artist FROM release rel "
-        "JOIN artist a ON a.id = rel.artist_id WHERE rel.role = 'own' AND rel.hidden_reason IS NULL "
-        "AND (rel.title LIKE ? OR (a.name || ' ' || rel.title) LIKE ?) ORDER BY rel.release_date DESC LIMIT ?",
-        (like, like, limit))]
-
-
-def _read_link(conn: sqlite3.Connection, url: str) -> dict:
-    """What a pasted link is, and whether the ledger already knows it. Only Tidal links can be matched."""
-    host = url.split("/")[2].lower() if url.count("/") >= 2 else ""
-    service = next((label for dom, label in _LINK_SERVICES if host.endswith(dom)), "an unknown site")
-    out = {"url": url, "service": service, "known": None, "kind": None}
-    m = _TIDAL.search(url)
-    if not m:
-        return out
-    kind, ref = m.group(1), int(m.group(2))
-    out["kind"] = kind
-    if kind == "artist":
-        row = conn.execute("SELECT id, name FROM artist WHERE tidal_id = ?", (ref,)).fetchone()
-        if row:
-            out["known"] = {"artist_id": row["id"], "artist": row["name"]}
-    elif kind == "album":
-        row = conn.execute("SELECT rel.title, a.id, a.name FROM release_source rs JOIN release rel ON rel.id = rs.release_id "
-                           "JOIN artist a ON a.id = rel.artist_id WHERE rs.provider = 'tidal' AND rs.provider_ref = ?",
-                           (str(ref),)).fetchone()
-        if row:
-            out["known"] = {"artist_id": row["id"], "artist": row["name"], "release": row["title"]}
-    return out
-
-
-def _read_request(conn: sqlite3.Connection, text: str) -> dict | None:
-    """'get the new Will Paquin album' in plain words, read by the strict parser (never a guess). None if it is not a
-    request the ledger can pin down."""
-    from cadence.inbox.parse import RequestError, parse_request
-    try:
-        it = parse_request(conn, text)
-    except RequestError:
-        return None
-    if it.scope == "release":
-        ref = conn.execute("SELECT provider_ref FROM release_source WHERE release_id = ? AND provider = 'tidal'",
-                           (it.release_id,)).fetchone()
-        cmd = f"cadence fetch --release {ref[0]}" if ref else fetch_command(it.artist)
-    else:
-        cmd = fetch_command(it.artist, "--scope", it.scope)
-    return {"label": it.label(), "artist_id": it.artist_id, "artist": it.artist, "cmd": cmd}
-
-
-def add_lookup(conn: sqlite3.Connection | None, text: str) -> dict:
-    """Everything the Add page shows for one box of text: a name, a pasted link, or a request in plain words."""
-    text = (text or "").strip()
-    out = {"q": text, "link": None, "request": None, "artists": [], "releases": [], "steps": [], "searched": bool(text)}
-    if conn is None or not text:
-        return out
-    m = _URL.search(text)
-    if m:
-        out["link"] = _read_link(conn, m.group(0).rstrip(".,)"))
-        return out
-    out["artists"] = library(conn, text)[:12]
-    out["releases"] = _release_hits(conn, text)
-    if len(text.split()) >= 2:
-        out["request"] = _read_request(conn, text)
-    if not out["artists"] and not out["request"]:
-        out["steps"] = add_steps(text)
-    return out

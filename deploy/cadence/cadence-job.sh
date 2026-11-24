@@ -2,7 +2,9 @@
 # Run one Cadence command on a schedule (Unraid User Scripts), in a throw-away container with the same user, mounts
 # and environment as cadence-serve, so it works even when serve is down. A failure is logged and alerted:
 # `cadence health --record-failure JOB:EXIT --send` (exit 3 = Tidal gate paused and 4 = another fetch running are
-# normal and not alerted).
+# normal and not alerted). `card progress` (the Mac card helper's live progress, every few seconds) is best effort: it is
+# never recorded or alerted whatever its exit code, and it goes through `docker exec cadence-serve` when serve is running
+# (no new container for each call), else through the throw-away container like everything else.
 #
 #   cadence-job.sh backup                    daily   (keeps the newest 14 in /app/data/backups)
 #   cadence-job.sh scan --execute            nightly (records files added by hand; the library is mounted read-only)
@@ -23,15 +25,20 @@ DB=${DB:-/app/data/cadence.db}
 
 case "$1" in  # only fetch-like commands get the library writable
   fetch|upgrade|grab|requests) LIB_MODE=rw ;;
-  *) LIB_MODE=ro ;;
+  *) LIB_MODE=ro; case "$1 ${2:-}" in "artist merge"|"get-album "*|"trash move"|"trash restore") LIB_MODE=rw ;; esac ;;  # these write files (dry run by default); trash list|show|empty keep it ro
 esac
 
 SLSKD_DOWNLOADS=${CADENCE_HOST_SLSKD_DOWNLOADS:-/mnt/user/Movies_TV/_slskd/downloads}
+TRASH=${CADENCE_HOST_TRASH:-/mnt/user/Movies_TV/_quarantine/cadence-trash}
 extra=()
+[ "$1" = trash ] && [ -d "$TRASH" ] && extra+=(-v "$TRASH:/trash" -e CADENCE_TRASH=/trash)  # only `cadence trash ...` gets the quarantine folder, read-write
 [ -d "$SLSKD_DOWNLOADS" ] && extra+=(-v "$SLSKD_DOWNLOADS:/slskd-downloads:ro")  # CADENCE_SLSKD_DOWNLOADS=/slskd-downloads
+case "$1 ${2:-}" in  # the Mac card helper sends the albums on the card on stdin
+  "card plugged"|"card albums") extra+=(-i) ;;
+esac
 
 job() {
-  docker run --rm --user 99:100 -e HOME=/tmp -e PYTHONPATH=/app/.pydeps:/app -e PYTHONUNBUFFERED=1 \
+  docker run --rm --entrypoint "" --user 99:100 -e HOME=/tmp -e PYTHONPATH=/app/.pydeps:/app -e PYTHONUNBUFFERED=1 \
     -e CADENCE_TIDAL_TOKEN=/app/secrets/token.json -e CADENCE_DB="$DB" \
     -e CADENCE_LIBRARY=/library -e CADENCE_STAGING=/staging \
     --env-file "$APPDATA/cadence.env" \
@@ -39,10 +46,20 @@ job() {
     "$IMAGE" python3 -m cadence "$@"
 }
 
-job "$@"
-code=$?
+progress=0
+[ "$1 ${2:-}" = "card progress" ] && progress=1
+if [ $progress = 1 ] && [ -n "$(docker ps -q --filter name='^cadence-serve$' --filter status=running 2>/dev/null)" ]; then
+  docker exec cadence-serve python3 -m cadence "$@"
+  code=$?
+else
+  job "$@"
+  code=$?
+fi
 if [ "$1" = health ]; then
   exit $code  # health reports its own problems
+fi
+if [ $progress = 1 ]; then
+  exit $code  # a lost progress figure is not worth a failure event or a notification
 fi
 case $code in
   0|3|4) exit $code ;;

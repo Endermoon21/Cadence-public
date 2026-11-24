@@ -49,8 +49,7 @@ real ffmpeg. Nothing has run against the real services or the real library yet.
 - **Scheduled jobs** (`deploy/cadence/cadence-job.sh`). Runs a command in a throw-away container (so it works while
   serve is down), with the library read-only unless the command downloads; a failed job is recorded and alerted.
 - **Card copy on the Mac** (`deploy/mac/cadence-card-sync.sh` + launchd plist). When the marked Echo Mini card is
-  mounted it rsyncs the card copy from Unraid, never deletes, and lists files of albums no longer chosen to remove by
-  hand. Any other drive is ignored. Tested on Linux with fake volumes, not yet on the Mac.
+  mounted it rsyncs the card copy from Unraid into `Music/`, keeps files it did not make, and removes only files it made for albums no longer chosen. Any other drive is ignored. It also reports the card to Cadence over ssh (`card seen`). Exercised with fake volumes on macOS against macOS's own rsync (openrsync), not Homebrew rsync 3.x and not the real card.
 - **Fallback readiness** (`cadence fallbacks`). Runs the Soulseek and OrpheusDL preflights (VPN up and its public IP,
   slskd reachable, OrpheusDL installed); downloads nothing.
 
@@ -111,16 +110,46 @@ launchctl load ~/Library/LaunchAgents/com.cadence.card-sync.plist
 ```
 
 The ssh key to Unraid must work without a prompt (launchd cannot answer one). Homebrew's rsync is used when present
-(macOS's own may lack `--modify-window`). Set `CADENCE_CARD_DIR=/app/card` in `cadence.env` so `card build` writes
-where the Mac reads.
+(macOS's own rsync worked in the tests too). Set `CADENCE_CARD_DIR=/app/card` in `cadence.env` so `card build` writes
+where the Mac reads. The FiiO card page's **Sync to card** button runs that build from `serve`
+(`--execute --prune`, one at a time), so `serve` needs `CADENCE_LIBRARY`, `CADENCE_CARD_DIR` and ffmpeg too.
+
+**Plug in first.** When the card is plugged in, the helper sends the albums on it to Cadence (`card plugged`, which
+needs the updated `cadence-job.sh`: it passes stdin through for that command) and waits up to `WAIT_MIN` minutes
+(default 30) for Sync to card on the FiiO page before syncing the saved ticks. Deploy the server side (schema v16)
+before the new helper on the Mac; an old server makes the helper log the failure and copy at once, as before.
+
+**Where it copies, and what it never touches.** The copy goes into `Music/` on the card (`CARD_DEST` in the config;
+`CARD_DEST=""` means the card root). A normal pass never overwrites a file that is already there and that Cadence did
+not make (yours); it keeps it and logs it. It also checks first that the new bytes fit the card's free space (plus
+`RESERVE_MB`, default 256) and copies nothing if they do not. That check runs after the removal of no-longer-chosen
+Cadence files, so when it refuses, those removals have already happened (they stay removed). Files under `Music/` that Cadence does not manage are
+listed in `~/.config/cadence-card/legacy-not-chosen.txt` and never removed.
+
+**Taking over an existing `Music/` (once).** `cadence-card-sync.sh --migrate` is a report only: how many of your files
+Cadence's copy would replace, the space change, the legacy list. `--migrate --execute` then replaces exactly those
+files with Cadence's version (each one is written to `~/.config/cadence-card/migrated.log` first) and deletes nothing.
+Run it only after reading the report and building the card copy on Unraid (`card build --execute`).
+If the log says "state from an older version of this script", the helper treats every file already on the card as yours
+until you run `--migrate` and then `--migrate --execute`.
+
+After each real pass the helper also reports the card to Cadence (`ssh $CARD_HOST $CARD_JOB card seen ...`), so the
+FiiO page shows it. Optional lines in the same config: `CARD_HOST` (default: the host part of `CARD_SRC`), `CARD_JOB`
+(default `/mnt/cache/appdata/cadence/deploy/cadence/cadence-job.sh`) and `REPORT=0` to turn reporting off. A report that
+fails is logged (`could not report the card to Cadence`) and never stops the copy.
 
 ## Not verified (needs the real thing)
 
 - The `ytdlp-fallback:local` image's Python version, and that ffmpeg/ffprobe are on its PATH (step 3 tells).
 - Real Tidal, slskd behind gluetun, OrpheusDL, ntfy buttons from the phone, Home Assistant's request call.
+- The `/add` page of `serve` (add an artist from Tidal): tested with fakes only. The first real add makes real Tidal
+  calls (one search, then about 10 to 60 for the catalogue, through the gate): do it once with the owner watching.
 - The Echo Mini open questions in `docs/FIIO.md` (BOM in `.lrc`, track limit on firmware 4.0.0).
 - A card build of the full ~139 GB library (time and the transcode load on the server).
 - The hook calls against your Music Assistant, Jellyfin and Navidrome versions (endpoints follow their documented
   APIs; the old `ma-sync.sh` / `jellyfin-sync.sh` scripts were not available to compare). `cadence hooks --send`
   is the test.
-- The Mac card helper on macOS itself (launchd, Homebrew rsync, the card's exFAT mount).
+- The Mac card helper on the real card and under launchd: so far it ran on macOS's openrsync with fake volumes, and on
+  Linux with GNU rsync 3.2.7 and a real exFAT image through exfat-fuse; never with a remote ssh source, Unicode
+  normalisation as macOS does it, or the card's own exFAT mount. Whether macOS openrsync accepts `--out-format` is
+  unknown; if not, the log says "cannot list sizes in a dry run" and the free-space check uses the state's sizes.

@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from cadence.web import create_app  # noqa: E402
 from tests import ledger_gen  # noqa: E402
 
-PAGES = ["/", "/library", "/add", "/activity", "/player", "/fiio"]
+PAGES = ["/", "/library", "/add", "/activity", "/fiio"]
 
 
 @pytest.fixture
@@ -170,28 +170,6 @@ def test_library_sorts_aligns_and_adds_chips(seeded):
     assert "Already swimming here" in c.get("/add").text and "Already swimming here" not in c.get("/add?q=a").text
 
 
-def test_add_page_name_link_request_and_new_artist(seeded):
-    from cadence.web import data
-    c = TestClient(create_app(seeded))
-    hit = c.get("/add?q=Artist 1").text
-    assert "Already in your pond" in hit and "/artist/" in hit and "data-copy" not in hit.split("Already in your pond")[0]
-    new = c.get("/add?q=Zzyzx Nobody").text
-    assert "not in your pond yet" in new and "cadence sync-catalog --artist &#39;Zzyzx Nobody&#39;" in new
-    assert "cadence link --rematch" in new and "cadence fetch --artist" in new
-    link = c.get("/add?q=https://tidal.com/browse/artist/900").text
-    assert "TIDAL" in link and "Already in your ledger" in link
-    assert "Not in your ledger yet" in c.get("/add?q=https://tidal.com/artist/123456789").text
-    assert "cannot read this page" in c.get("/add?q=https://example.com/x").text
-    conn = data.open_ro(seeded)
-    try:
-        assert data.add_lookup(conn, "")["searched"] is False
-        assert data.add_lookup(conn, "get the rest of Artist 1")["request"]["cmd"].endswith("--scope partial")
-        assert data.add_steps("O'Brien")[0]["cmd"] == "cadence sync-catalog --artist 'O'\"'\"'Brien'"
-    finally:
-        conn.close()
-    assert c.get("/add?q=%3Cscript%3E").status_code == 200 and "<script>alert" not in c.get("/add?q=<script>alert(1)</script>").text
-
-
 def test_activity_stages_held_page_and_helpers(tmp_path):
     from cadence.web import data
     path = _pond_ledger(tmp_path / "q.db", [("tidal", 1, "-2 days")])
@@ -278,50 +256,45 @@ def test_server_errors_show_a_friendly_page_without_details(seeded, monkeypatch)
     assert "RuntimeError" in r.text
 
 
-# ---- the Player page (the card picker and the card list in one) ----
-
-def _first_album(db_path):
+def _seed_card(path, label="NO NAME"):
     import sqlite3
-    row = sqlite3.connect(db_path).execute("SELECT path FROM file ORDER BY path LIMIT 1").fetchone()
-    parts = row[0].replace("\\", "/").strip("/").split("/")
-    return parts[0], "/".join(parts[:2]) if len(parts) > 2 else parts[0]
+    conn = sqlite3.connect(path)
+    conn.execute("INSERT INTO card(uuid, label, capacity, last_seen) VALUES ('AB-12', ?, ?, datetime('now', '-2 hours'))",
+                 (label, 128 * 1024**3))
+    conn.execute("INSERT INTO event_log(kind, subject, message, data_json) VALUES ('card.sync', 'AB-12', 'x', ?)",
+                 ('{"result": "ok", "free": %d, "copied": 12, "removed": 3, "left": 1}' % (40 * 1024**3),))
+    conn.commit()
+    conn.close()
 
 
-def test_old_fiio_address_leads_to_the_player_page(seeded):
+def test_fiio_page_shows_a_registered_card(seeded):
+    _seed_card(seeded)
     c = TestClient(create_app(seeded))
-    r = c.get("/fiio", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/player"
-    page = c.get("/player").text
-    assert 'role="meter"' in page and "Player" in page and "data-picks" in page
-
-
-def test_player_pick_saves_a_rule_and_answers_with_the_new_state(seeded):
-    artist, album = _first_album(seeded)
-    c = TestClient(create_app(seeded))
-    r = c.post("/player/pick", json={"scope": "album", "key": album, "mode": "include"})
+    r = c.get("/fiio")
     assert r.status_code == 200
-    state = r.json()
-    rows = [al for a in state["artists"] for al in a["albums"] if al["key"] == album]
-    assert rows and rows[0]["state"] in ("on", "wont") and state["albums_on"] + state["albums_wont"] >= 1
-    assert album in c.get("/player").text
-    r = c.post("/player/pick", json={"scope": "artist", "key": artist, "mode": "exclude"})
-    assert r.status_code == 200 and r.json()["albums_on"] == 0
+    assert "NO NAME" in r.text and "128.0 GiB card, 40.0 GiB free" in r.text
+    assert "last seen 2 h ago" in r.text
+    assert "last sync: ok, 12 copied, 3 removed, 1 left alone" in r.text
+    assert ":8765/card" in r.text and "Choose what goes on the card" in r.text
+    assert "No card in the pond" not in r.text
+    assert "NO NAME" in c.get("/").text  # the rail
+    assert c.get("/api/status").json()["card"]["label"] == "NO NAME"
 
 
-def test_player_pick_refuses_what_is_not_a_same_site_json_request(seeded):
-    _, album = _first_album(seeded)
+def test_fiio_page_without_a_card_and_with_an_unsafe_label(seeded):
     c = TestClient(create_app(seeded))
-    body = {"scope": "album", "key": album, "mode": "include"}
-    assert c.post("/player/pick", data=body).status_code == 415                        # a plain form
-    assert c.post("/player/pick", json=body, headers={"Origin": "https://evil.example"}).status_code == 403
-    assert c.post("/player/pick", json={"scope": "album", "key": "No/Such", "mode": "include"}).status_code == 400
-    assert c.post("/player/pick", content=b"[1]", headers={"Content-Type": "application/json"}).status_code == 400
-    assert c.get("/player/pick").status_code == 405
+    assert "No card in the pond" in c.get("/fiio").text and "not built yet" not in c.get("/fiio").text
+    assert c.get("/api/status").json()["card"] is None
+    _seed_card(seeded, "<script>alert(1)</script>")
+    r = c.get("/fiio")
+    assert "<script>alert(1)" not in r.text and "&lt;script&gt;alert(1)" in r.text
 
 
-def test_player_pick_needs_a_ledger_and_does_not_create_one(tmp_path):
-    path = tmp_path / "nope.db"
-    c = TestClient(create_app(str(path)))
-    assert c.post("/player/pick", json={"scope": "album", "key": "A/B", "mode": "include"}).status_code == 409
-    assert not path.exists()
-    assert "Player" in c.get("/player").text
+def test_fiio_page_card_never_seen(seeded):
+    import sqlite3
+    conn = sqlite3.connect(seeded)
+    conn.execute("INSERT INTO card(uuid, label, capacity, last_seen) VALUES ('NV-1', 'Fresh', NULL, NULL)")
+    conn.commit()
+    conn.close()
+    r = TestClient(create_app(seeded)).get("/fiio")
+    assert r.status_code == 200 and "Fresh" in r.text and "under a minute" not in r.text and "never seen" in r.text

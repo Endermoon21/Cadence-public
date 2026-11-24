@@ -1,25 +1,48 @@
 """Read-only MusicBrainz client (stdlib only), used by `cadence candidates --musicbrainz` as a tiebreaker.
 
-MusicBrainz asks for a contact User-Agent and at most one request per second; both are enforced here.
-Responses are cached in `catalog_cache` (`mb:artist:{norm}`, `mb:rg:{mbid}`). The opener, sleep and clock
+MusicBrainz asks for an identifying User-Agent and at most one request per second; both are enforced here (the agent
+names the program only: no personal address is sent).
+Responses are cached in `catalog_cache` (`mb:artist:{norm}`, `mb:artistsrch:{norm}`, `mb:aliases:{mbid}`, `mb:rg:{mbid}`,
+`mb:relsearch:...`, `mb:reltracks:{mbid}`). The opener, sleep and clock
 are injectable so tests never touch the network."""
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
 
 from cadence.identity.normalize import norm_artist
 
-USER_AGENT = "Cadence/0.1 (personal use; contact@example.com)"
+USER_AGENT = "Cadence/0.1 (personal music library tool)"
+_MBID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_LUCENE_SPECIAL = re.compile(r'([+\-&|!(){}\[\]^"~*?:\\/])')
+_LUCENE_WORDS = {"AND", "OR", "NOT"}
+
+
+def _lucene(text: str) -> str:
+    """Plain text made safe for a Lucene query: every special character escaped, and the operator words AND / OR / NOT
+    (which break the query when they stand first or last, and change it anywhere) made ordinary lower-case words."""
+    words = [w.lower() if w in _LUCENE_WORDS else w for w in text.split()]
+    return _LUCENE_SPECIAL.sub(r"\\\1", " ".join(words))
+
+
+def _key(text: str) -> str:
+    """A cache key for a text: its normalised form, or (when that is empty, e.g. "!!!") the raw lower-cased text, so two
+    texts that normalise to nothing do not share an entry."""
+    return norm_artist(text) or "raw:" + text.strip().casefold()
 BASE_URL = "https://musicbrainz.org/ws/2"
 MIN_INTERVAL = 1.1
 TIMEOUT = 20
 PAGE_SIZE = 100
 MAX_PAGES = 10
+TRANSIENT = (429, 502, 503, 504)  # worth one more try; anything else is a real answer
+RETRIES = 1
+RETRY_WAIT = 1.5  # seconds
 
 
 class MusicBrainz:
@@ -40,9 +63,16 @@ class MusicBrainz:
                 self._sleep(wait)
         url = f"{BASE_URL}/{path}?{urllib.parse.urlencode({**params, 'fmt': 'json'})}"
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-        self._last = self._clock()
-        self.requests += 1
-        resp = self._opener(req, timeout=TIMEOUT)
+        for attempt in range(RETRIES + 1):
+            self._last = self._clock()
+            self.requests += 1
+            try:
+                resp = self._opener(req, timeout=TIMEOUT)
+                break
+            except urllib.error.HTTPError as e:  # MusicBrainz sheds load with short 503s: wait a moment and ask once more
+                if e.code not in TRANSIENT or attempt == RETRIES:
+                    raise
+                self._sleep(RETRY_WAIT * (attempt + 1))
         try:
             return json.loads(resp.read().decode("utf-8"))
         finally:
@@ -77,6 +107,95 @@ class MusicBrainz:
         out = [{"mbid": a["id"], "name": a.get("name", ""), "disambiguation": a.get("disambiguation", ""),
                 "score": int(a.get("score", 0))} for a in data.get("artists", [])]
         self._store(key, out)
+        return out
+
+    def lookup_artists(self, name: str) -> list[dict]:
+        """[{mbid, name, sort_name, score, disambiguation, type, country}] best score first, for `artist:"X" OR alias:"X"`.
+        `search_artists` (name only) finds nothing for a name that is only an alias: `artist:"Tatsuro Yamashita"` is empty
+        while `alias:"Tatsuro Yamashita"` finds 山下達郎. An empty answer is not cached (it may be a hiccup)."""
+        q = _lucene(name)
+        if not q:
+            return []
+        key = f"mb:artistsrch:{_key(name)}"
+        if hit := self._cached(key):
+            return hit
+        data = self._get("artist/", {"query": f'artist:"{q}" OR alias:"{q}"', "limit": 10})
+        out = []
+        for a in data.get("artists", []):
+            if not isinstance(a, dict) or not _MBID.fullmatch(str(a.get("id", ""))):
+                continue
+            out.append({"mbid": a["id"], "name": a.get("name") or "", "sort_name": a.get("sort-name") or "",
+                        "score": int(a.get("score", 0)), "disambiguation": a.get("disambiguation") or "",
+                        "type": a.get("type") or "", "country": a.get("country") or ""})
+        if out:
+            self._store(key, out)
+        return out
+
+    def artist_aliases(self, mbid: str) -> dict:
+        """{mbid, name, sort_name, aliases: [{name, locale, primary, type}]} of one artist (the lookup with inc=aliases):
+        the other names MusicBrainz knows, e.g. "Tatsuro Yamashita" (en, primary) for 山下達郎."""
+        if not _MBID.fullmatch(mbid or ""):
+            raise ValueError("not a MusicBrainz artist id")
+        key = f"mb:aliases:{mbid}"
+        if hit := self._cached(key):
+            return hit
+        data = self._get(f"artist/{mbid}", {"inc": "aliases"})
+        out = {"mbid": mbid, "name": data.get("name") or "", "sort_name": data.get("sort-name") or "",
+               "aliases": [{"name": a["name"], "locale": a.get("locale") or "", "primary": bool(a.get("primary")),
+                            "type": a.get("type") or ""}
+                           for a in data.get("aliases") or [] if isinstance(a, dict) and isinstance(a.get("name"), str) and a["name"].strip()]}
+        self._store(key, out)
+        return out
+
+    def search_releases(self, query: str, *, artist: str | None = None, album: str | None = None) -> list[dict]:
+        """[{mbid, title, artist, date, type, score, track_count}] in MusicBrainz's own order (best first). With both an
+        artist and an album the search is `release:(album) AND artist:(artist)`; with free text it is `release:(text) OR
+        artist:(text)`, so "neil young harvest" can match the artist as well as the title. Specials are escaped and operator
+        words made plain. An empty answer is not cached (it may be a hiccup)."""
+        if artist and album:
+            a, b = _lucene(album), _lucene(artist)
+            q = f"release:({a}) AND artist:({b})" if a and b else ""
+            key = f"mb:relsearch:{_key(artist)}|{_key(album)}"
+        else:
+            t = _lucene(query)
+            q = f"release:({t}) OR artist:({t})" if t else ""
+            key = f"mb:relsearch:{_key(query)}"
+        if not q:
+            return []
+        if hit := self._cached(key):
+            return hit
+        data = self._get("release/", {"query": q, "limit": 10})
+        out = []
+        for r in data.get("releases", []):
+            if not isinstance(r, dict) or not _MBID.fullmatch(str(r.get("id", ""))):
+                continue
+            credit = [c for c in (r.get("artist-credit") or []) if isinstance(c, dict)]
+            out.append({"mbid": r["id"], "title": r.get("title") or "", "date": r.get("date") or "",
+                        "artist": "".join((c.get("name") or "") + (c.get("joinphrase") or "") for c in credit),
+                        "artists": [(c.get("artist") or {}).get("name") or c.get("name") or "" for c in credit],
+                        "type": (r.get("release-group") or {}).get("primary-type") or "",
+                        "score": int(r.get("score", 0)), "track_count": r.get("track-count")})
+        if out:
+            self._store(key, out)
+        return out
+
+    def release_tracks(self, mbid: str) -> list[dict]:
+        """[{title, duration_seconds, trackNumber, disc}] of one release, discs in order."""
+        if not _MBID.fullmatch(mbid or ""):
+            raise ValueError("not a MusicBrainz release id")
+        key = f"mb:reltracks:{mbid}"
+        if hit := self._cached(key):
+            return hit
+        data = self._get(f"release/{mbid}", {"inc": "recordings"})
+        out = []
+        for m in data.get("media", []):
+            for t in m.get("tracks", []) if isinstance(m, dict) else []:
+                length = t.get("length")
+                out.append({"title": t.get("title") or "", "disc": m.get("position") or 1,
+                            "duration_seconds": length // 1000 if isinstance(length, int) and length >= 0 else None,
+                            "trackNumber": t.get("position") if isinstance(t.get("position"), int) else None})
+        if out:
+            self._store(key, out)
         return out
 
     def release_group_titles(self, mbid: str) -> set[str]:

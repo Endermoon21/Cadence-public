@@ -1,108 +1,37 @@
 {% extends "base.html" %}
 {% from "_pond.html" import empty with context %}
 {% block title %}Add · Cadence{% endblock %}
-
-{# One action row: copy the command, or park it on the shelf (the same buttons the artist and lossy pages use). #}
-{% macro cmdrow(cmd) %}
-<div class="chips"><button class="chip notch" type="button" data-copy="{{ cmd }}">Copy</button><button class="chip notch" type="button" data-shelf="{{ cmd }}">Add to shelf</button></div>
-{% endmacro %}
-
 {% block body %}
 <div class="content">
   <h1 style="font-size:36px;text-shadow:4px 4px 0 var(--pond-deep)">Add</h1>
-  <p class="label" style="text-transform:none;letter-spacing:.3px;font-size:15px;margin:0 0 4px">Type an artist or album, paste a link, or say what you want in plain words.</p>
   <form class="searchbar" role="search" action="/add" style="max-width:none">
-    <label class="sr-only" for="q">Artist, album, link or request</label>
-    <input id="q" name="q" type="search" value="{{ q }}" placeholder="Artist, album, a link, or “get the new Will Paquin album”" autocomplete="off" autofocus>
-    <button class="btn notch bevel press" type="submit">Look</button>
+    <label class="sr-only" for="q">Search your library</label>
+    <input id="q" name="q" type="search" value="{{ q }}" placeholder="Artist already in your library" autocomplete="off" autofocus>
+    <button class="btn notch bevel press" type="submit">Search my library</button>
   </form>
-
-  {% if not look.searched %}
-    <section class="grid" aria-label="Ways to add">
-      <div class="card notch bevel"><span class="tag">1 · NAME</span><h3>Search by name</h3>
-        <p>An artist or an album. Anything already in your ledger opens straight away; anything new gets the steps to bring it in.</p>
-        <div class="chips"><a class="chip notch" href="/add?q=Radiohead">Try “Radiohead”</a></div></div>
-      <div class="card notch bevel"><span class="tag">2 · LINK</span><h3>Paste a link</h3>
-        <p>Tidal artist and album links are matched against your ledger. Other sites are recognised, then you are pointed at the artist's name.</p></div>
-      <div class="card notch bevel"><span class="tag">3 · WORDS</span><h3>Say it plainly</h3>
-        <p>“Get the new <i>Artist</i> album”, “the rest of <i>Artist</i>”, or “<i>Album</i> by <i>Artist</i>”. Cadence shows what it understood before you copy anything.</p></div>
+  <p><a class="btn notch bevel press" href="http://{{ request.url.hostname }}:8765/add" title="Find a new artist on Tidal and add them to your library">+ Add a new artist from Tidal</a></p>
+  <p style="font-size:14px;opacity:.85;margin-top:-6px">For artists not in your library yet. Downloads come from Tidal, with Soulseek and OrpheusDL as backups.</p>
+  {% if q %}
+    {% if hits %}
+    <section class="grid" aria-label="Results">
+      {% for r in hits %}
+      <a class="card notch bevel" href="/artist/{{ r.artist_id }}" style="text-decoration:none;color:var(--foam)">
+        <span class="tag">ARTIST</span><h3>{{ r.artist }}</h3>
+        <p>{{ r.recordings_owned }} of {{ r.recordings_total }} recordings owned</p>
+      </a>
+      {% endfor %}
     </section>
+    {% else %}
+      {% call empty("Nothing by that name", "pond") %}<p>No artist called “{{ q }}” is in your library yet. Add them with “Add a new artist from Tidal” above.</p>{% endcall %}
+    {% endif %}
+  {% else %}
+    {% call empty("Cast a line", "reeds") %}
+      <p>Search the artists already in your ledger. To bring in a new artist, use “Add a new artist from Tidal”: it asks for your Cadence key once, adds the artist from Tidal and syncs their catalogue. Nothing is downloaded until you grab or request it.</p>
+    {% endcall %}
     {% if pond_artists %}
     <section aria-labelledby="inpond"><h2 id="inpond" style="font-size:20px;margin:6px 0 10px">Already swimming here</h2>
       <div class="chips">{% for a in pond_artists %}<a class="chip notch" href="/artist/{{ a.id }}">{{ a.name }}{% if a.missing %} &middot; {{ a.missing }} missing{% endif %}</a>{% endfor %}</div>
     </section>
-    {% endif %}
-    <p class="label" style="text-transform:none;letter-spacing:.3px;font-size:13px">Nothing is downloaded from here. Add copies the exact command, and you run it when you are ready.</p>
-
-  {% else %}
-
-    {% if look.link %}
-    {% set l = look.link %}
-    <section class="card notch bevel" aria-label="Link">
-      <span class="tag">{{ l.service|upper }}{% if l.kind %} · {{ l.kind|upper }}{% endif %}</span>
-      {% if l.known %}
-        <h3>{{ l.known.release or l.known.artist }}</h3>
-        <p>{% if l.known.release %}An album by {{ l.known.artist }}. {% endif %}Already in your ledger.</p>
-        <div class="chips"><a class="chip notch" href="/artist/{{ l.known.artist_id }}">Open {{ l.known.artist }}</a></div>
-      {% elif l.kind %}
-        <h3>Not in your ledger yet</h3>
-        <p>That is a Tidal {{ l.kind }} Cadence has not seen. The catalogue sync works from a name, so open the link, copy the artist's name, and search it here.</p>
-      {% else %}
-        <h3>{% if l.service == 'an unknown site' %}A link, but not one Cadence reads{% else %}A {{ l.service }} link{% endif %}</h3>
-        <p>Cadence adds music from Tidal's catalogue, so it cannot read this page. Open it, copy the artist's name, and search that here.</p>
-      {% endif %}
-    </section>
-    {% endif %}
-
-    {% if look.request %}
-    <section class="card notch bevel gold" aria-label="What Cadence understood">
-      <span class="tag">I UNDERSTOOD</span>
-      <h3>{{ look.request.label }}</h3>
-      <p>This is the dry run for it. It prints the plan and downloads nothing; you approve before anything is fetched.</p>
-      <code style="font-family:var(--font-label);font-size:12px;background:var(--pond-deep);padding:8px 10px;color:var(--teal-light);overflow-wrap:anywhere">{{ look.request.cmd }}</code>
-      <div class="chips"><button class="chip notch" type="button" data-copy="{{ look.request.cmd }}">Copy dry-run command</button><button class="chip notch" type="button" data-shelf="{{ look.request.cmd }}">Add to shelf</button><a class="chip notch" href="/artist/{{ look.request.artist_id }}">Open {{ look.request.artist }}</a></div>
-    </section>
-    {% endif %}
-
-    {% if look.artists %}
-    <section aria-labelledby="art"><h2 id="art" style="font-size:20px;margin:6px 0 10px">Already in your pond</h2>
-    <div class="grid">
-      {% for r in look.artists %}
-      <a class="card notch bevel" href="/artist/{{ r.artist_id }}" style="text-decoration:none;color:var(--foam)">
-        <span class="tag">ARTIST</span><h3>{{ r.artist }}</h3>
-        <p>{{ r.recordings_owned }} of {{ r.recordings_total }} recordings owned{% if r.missing %} &middot; {{ r.missing }} missing{% endif %}</p>
-      </a>
-      {% endfor %}
-    </div></section>
-    {% endif %}
-
-    {% if look.releases %}
-    <section aria-labelledby="rel"><h2 id="rel" style="font-size:20px;margin:6px 0 10px">Albums and singles in your ledger</h2>
-    <div class="grid">
-      {% for r in look.releases %}
-      <a class="card notch bevel" href="/artist/{{ r.artist_id }}" style="text-decoration:none;color:var(--foam)">
-        <span class="tag">{{ r.type|upper }}{% if r.release_date %} · {{ r.release_date[:4] }}{% endif %}</span><h3>{{ r.title }}</h3><p>{{ r.artist }}</p>
-      </a>
-      {% endfor %}
-    </div></section>
-    {% endif %}
-
-    {% if look.steps %}
-    <section aria-labelledby="new"><h2 id="new" style="font-size:20px;margin:6px 0 10px">“{{ q }}” is not in your pond yet</h2>
-      <p class="label" style="text-transform:none;letter-spacing:.3px;font-size:14px;margin:0 0 10px">Three steps bring a new artist in. Run them in order; only the last one is about downloading, and it is a dry run.</p>
-      <div class="grid">
-        {% for s in look.steps %}
-        <div class="card notch bevel"><span class="tag">STEP {{ s.n }}</span><h3>{{ s.title }}</h3><p>{{ s.why }}</p>
-          <code style="font-family:var(--font-label);font-size:12px;background:var(--pond-deep);padding:8px 10px;color:var(--teal-light);overflow-wrap:anywhere">{{ s.cmd }}</code>
-          {{ cmdrow(s.cmd) }}</div>
-        {% endfor %}
-      </div>
-      <div class="chips" style="margin-top:12px"><button class="chip notch" type="button" data-copy="{% for s in look.steps %}{{ s.cmd }}{{ '&#10;'|safe if not loop.last }}{% endfor %}">Copy all three</button></div>
-    </section>
-    {% endif %}
-
-    {% if not (look.link or look.request or look.artists or look.releases or look.steps) %}
-      {% call empty("Nothing here yet", "pond") %}<p>Nothing in your ledger matches that.</p>{% endcall %}
     {% endif %}
   {% endif %}
 </div>

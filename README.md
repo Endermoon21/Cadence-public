@@ -13,7 +13,7 @@ The library is **lossless-only**. When Tidal serves a track as lossy AAC, Cadenc
 | Ledger, legacy import, catalogue sync, identity (`link`) | built |
 | Fetch planner and executor, lossless gate, edition fallback | built, deployed |
 | OrpheusDL + Soulseek fallbacks, Mullvad VPN gate | built, tested against fakes only, **not deployed** |
-| Web UI (koi pond) | read-only apart from card picks: Inbox, Library, Artist, Add, Activity, Player (card picks and the card meter; `/fiio` redirects); run `python -m cadence.web` (`pip install -e '.[web]'`) |
+| Web UI (koi pond) | read-only first cut: Inbox, Library, Artist, Add, Activity, FiiO; run `python -m cadence.web` (`pip install -e '.[web]'`) |
 | FiiO card sync, scheduler, notifications, library hooks | not built |
 
 ## Quick start

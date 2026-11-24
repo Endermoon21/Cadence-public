@@ -38,7 +38,7 @@ def new_releases(conn: sqlite3.Connection, since: str, now: datetime, recent_day
     rows = conn.execute(
         "SELECT rel.*, a.name AS artist FROM release rel JOIN artist a ON a.id = rel.artist_id "
         "WHERE a.followed = 1 AND a.tidal_match IN ('auto', 'manual') AND rel.role = 'own' "
-        "AND rel.hidden_reason IS NULL AND rel.created_at > ? AND (rel.release_date IS NULL OR rel.release_date >= ?) "
+        "AND rel.hidden_reason IS NULL AND rel.available IS NOT 0 AND rel.created_at > ? AND (rel.release_date IS NULL OR rel.release_date >= ?) "
         "AND NOT EXISTS (SELECT 1 FROM request q WHERE q.release_id = rel.id) "
         "ORDER BY rel.release_date, rel.id", (since, oldest)).fetchall()
     return [r for r in rows if include_variants or split_title(r["title"], r["version"], release=True).variant is None]

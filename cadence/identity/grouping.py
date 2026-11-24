@@ -17,7 +17,8 @@ from typing import NamedTuple
 
 from cadence.identity.normalize import remaster_year, split_title
 
-CLUSTER_TOLERANCE_S = 3
+CLUSTER_TOLERANCE_S = 3                              # the album-prefix and remaster-year passes (titles only match after a cut)
+TITLE_TOLERANCE_S = 10                               # same norm_title: one song across editions/masters often differs by a few seconds
 ALBUM_TITLE_TOLERANCE_S = 1                          # tighter: the titles only match after the album prefix is cut
 ALBUM_TITLE_MIN_DURATION_S = 60                      # intros / skits: a few seconds of equal length mean nothing
 _NO_DATE = "9999-99-99"  # sorts after every real date
@@ -97,7 +98,8 @@ def cluster_recordings(items: Sequence[RecordingItem]) -> list[list[int]]:
     """Clusters of ids; the canonical (see module docstring) is first in each list, the other members follow
     by earliest first_release_date then id, and the lists are ordered by canonical id.
 
-    Same norm_title (which carries the variant label) and duration within CLUSTER_TOLERANCE_S of the cluster's
+    Same norm_title (which carries the variant label) and duration within TITLE_TOLERANCE_S (10 s, widened from 3 s on
+    2026-11-10: the live ledger showed the same song on other editions a few seconds apart) of the cluster's
     first member by duration. Unknown duration or a different title never clusters, except identical ISRCs.
     A variant recording (live, remix...) additionally needs a release group in common: the same live song
     from two different concerts must not merge on duration alone.
@@ -132,7 +134,7 @@ def cluster_recordings(items: Sequence[RecordingItem]) -> list[list[int]]:
         members.sort()
         head_dur, head = members[0]
         for dur, rid in members[1:]:
-            if dur - head_dur <= CLUSTER_TOLERANCE_S:
+            if dur - head_dur <= TITLE_TOLERANCE_S:
                 _union(parent, head, rid)
             else:
                 head_dur, head = dur, rid

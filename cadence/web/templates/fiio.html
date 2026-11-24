@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% from "_pond.html" import empty with context %}
+{% from "_sprites.html" import tape with context %}
+{% block title %}Player · Cadence{% endblock %}
+{% block body %}
+<div class="content">
+  <h1 style="font-size:36px;text-shadow:4px 4px 0 var(--pond-deep)">Player card</h1>
+  {% if cards %}
+  <section class="stack">
+    {% for c in cards %}
+    <article class="card notch bevel">
+      <div class="row-between"><span class="tag">REGISTERED CARD</span><span aria-hidden="true">{{ tape(1, playing=False) }}</span></div>
+      <h3>{{ c.label or 'Unnamed card' }}</h3>
+      <p>{% if c.capacity %}{{ (c.capacity / 1024**3)|round(1) }} GiB card{% if c.sync and c.sync.free is not none %}, {{ (c.sync.free / 1024**3)|round(1) }} GiB free{% endif %} &middot; {% endif %}{% if c.seen_s is none %}never seen{% else %}last seen {{ c.seen_s|ago }} ago{% endif %}{% if c.seen_s is not none and c.seen_s > 7 * 86400 %} <span class="label">not seen lately</span>{% endif %}</p>
+      {% if c.sync %}
+      <p>last sync: {% if c.sync.result == 'ok' %}ok, {{ c.sync.copied or 0 }} copied, {{ c.sync.removed or 0 }} removed, {{ c.sync.left or 0 }} left alone{% else %}failed{% endif %}</p>
+      {% endif %}
+      {% if c.sync and c.sync.legacy %}
+      <p>{{ (c.sync.legacy / 1024**3)|round(1) }} GiB in Music is not managed by Cadence yet; it is left as it is and uses card space.</p>
+      {% endif %}
+      {% if c.chosen %}
+      <p>{{ c.chosen.albums }} album{{ '' if c.chosen.albums == 1 else 's' }}, {{ (c.chosen.bytes / 1024**3)|round(1) }} GiB chosen of a {{ (c.chosen.budget / 1024**3)|round(0)|int }} GiB budget</p>
+      {% endif %}
+      <p><a class="btn notch bevel press" href="http://{{ request.url.hostname }}:8765/card" title="Opens the page where you tick artists and albums for this card">Choose what goes on the card</a></p>
+      <p style="font-size:14px;opacity:.85">Ticked music is copied the next time this card is plugged into your Mac.</p>
+    </article>
+    {% endfor %}
+  </section>
+  {% else %}
+    {% call empty("No card in the pond", "tape") %}
+      <p>The Mac helper reports the card here when it is plugged in. Nothing on a card is removed except files Cadence copied there.</p>
+    {% endcall %}
+  {% endif %}
+</div>
+{% endblock %}

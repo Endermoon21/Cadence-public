@@ -38,8 +38,11 @@ def _repoint_files(conn: sqlite3.Connection, alias_norm: str, artist_id: int) ->
     return moved, reset
 
 
-def add_alias(conn: sqlite3.Connection, alias_name: str, target_name: str, note: str | None = None) -> dict:
-    """Make files tagged `alias_name` belong to the existing artist `target_name`. {'error': ...} on refusal."""
+def add_alias(conn: sqlite3.Connection, alias_name: str, target_name: str, note: str | None = None,
+              repoint_files: bool = True) -> dict:
+    """Make files tagged `alias_name` belong to the existing artist `target_name`. {'error': ...} on refusal.
+    `repoint_files=False` records the alias only and leaves every file alone (an artist merge, which has moved the files that
+    were the old artist's itself, must not take other artists' files by tag)."""
     alias_norm = norm_artist(alias_name)
     target = _artist(conn, target_name)
     if not alias_norm:
@@ -56,7 +59,7 @@ def add_alias(conn: sqlite3.Connection, alias_name: str, target_name: str, note:
     conn.execute("INSERT INTO artist_alias(alias_norm, artist_id, note) VALUES (?, ?, ?) "
                  "ON CONFLICT(alias_norm) DO UPDATE SET artist_id = excluded.artist_id, note = excluded.note",
                  (alias_norm, target["id"], note))
-    moved, reset = _repoint_files(conn, alias_norm, target["id"])
+    moved, reset = _repoint_files(conn, alias_norm, target["id"]) if repoint_files else (0, 0)
     db.log_event(conn, "alias.add", target["name"],
                  f"'{alias_name}' is now an alias of '{target['name']}': {moved} file(s) pointed at it, "
                  f"{reset} link(s) reset", {"alias_norm": alias_norm, "artist_id": target["id"],

@@ -43,6 +43,7 @@ class ReleaseDTO:
     available: bool | None
     artists: tuple[ArtistRef, ...]
     num_volumes: int | None = None  # Tidal's numberOfVolumes (disc count); None when absent
+    cover: str | None = None  # Tidal's image uuid (validated by the source); None when absent
 
 
 class BudgetExceeded(Exception):
@@ -60,6 +61,7 @@ class CatalogSource(Protocol):
     gate: Gate
     max_calls: int | None  # set by sync_all for the run; sources enforce it via gated_call
     use_cache: bool  # set by sync_all (False with --force): fetch fresh, still write the cache
+    write_cache: bool  # set False by sync_covers: do not touch the cache at all
 
     def search_artists(self, name: str) -> list[ArtistRef]: ...
     def artist_releases(self, tidal_artist_id: int) -> list[ReleaseDTO]: ...

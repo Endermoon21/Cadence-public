@@ -13,7 +13,7 @@ import requests  # transitive dependency of tidalapi; only used to recognise a d
 from cadence.catalog.groups import regroup_artist
 from cadence.gate.bucket import GatePaused
 from cadence.identity.normalize import norm_artist, norm_title, split_title
-from cadence.ledger.db import log_event
+from cadence.ledger.db import log_event, set_setting
 from cadence.sources import base
 from cadence.sources.base import BudgetExceeded, CatalogSource, ReleaseDTO, TrackDTO
 
@@ -108,7 +108,7 @@ def _upsert_track(conn: sqlite3.Connection, release_id: int, recording_id: int, 
 def _upsert_release(conn: sqlite3.Connection, artist_id: int, r: ReleaseDTO, role: str) -> int | None:
     """Release id, or None when another artist already owns this Tidal release."""
     values = (r.title, norm_title(r.title, r.version), r.version, r.type, r.release_date,
-              _b(r.explicit), r.num_tracks, r.upc, _b(r.available), r.num_volumes)
+              _b(r.explicit), r.num_tracks, r.upc, _b(r.available), r.num_volumes, r.cover)
     ref = str(r.tidal_id)
     row = conn.execute("SELECT r.id, r.artist_id, r.role FROM release_source s JOIN release r "
                        "ON r.id = s.release_id WHERE s.provider = 'tidal' AND s.provider_ref = ?",
@@ -116,7 +116,7 @@ def _upsert_release(conn: sqlite3.Connection, artist_id: int, r: ReleaseDTO, rol
     if row is None:
         rid = conn.execute(
             "INSERT INTO release(artist_id, role, title, norm_title, version, type, release_date, "
-            "explicit, num_tracks, upc, available, num_volumes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "explicit, num_tracks, upc, available, num_volumes, cover) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (artist_id, role, *values)).lastrowid
         conn.execute("INSERT INTO release_source(release_id, provider, provider_ref) "
                      "VALUES (?, 'tidal', ?)", (rid, ref))
@@ -126,7 +126,7 @@ def _upsert_release(conn: sqlite3.Connection, artist_id: int, r: ReleaseDTO, rol
     conn.execute(
         "UPDATE release SET artist_id = ?, role = ?, title = ?, norm_title = ?, version = ?, type = ?, "
         "release_date = ?, explicit = ?, num_tracks = ?, upc = ?, available = ?, "
-        "num_volumes = COALESCE(?, num_volumes), "
+        "num_volumes = COALESCE(?, num_volumes), cover = COALESCE(?, cover), "
         "hidden_reason = CASE WHEN hidden_reason = ? THEN NULL ELSE hidden_reason END, "
         "updated_at = datetime('now') WHERE id = ?", (artist_id, role, *values, NOT_IN_LISTING, row["id"]))
     conn.execute("UPDATE release_source SET seen_at = datetime('now') "
@@ -371,6 +371,83 @@ def sync_all(conn: sqlite3.Connection, catalog: CatalogSource, names: list[str] 
                 result["stopped"] = "network"
                 break
             backoff = NETWORK_BACKOFF_S[min(network_failures, len(NETWORK_BACKOFF_S)) - 1]
+    result["calls"] = catalog.gate.calls
+    return result
+
+
+COVERS_RECHECK = timedelta(days=30)
+
+
+def covers_due(conn: sqlite3.Connection, name: str | None = None) -> tuple[list, bool]:
+    """(artists whose listing `sync_covers` would fetch, whether `name` is in the ledger). Trusted Tidal artists with a
+    tidal release that still has no cover and that were not checked in the last 30 days (`covers_checked:<id>` in
+    `setting`), so a second run carries on instead of starting over and an artist whose releases Tidal lists without
+    a cover is not asked again and again. Releases Tidal no longer lists do not count. A named artist is refreshed
+    whenever it has a Tidal id."""
+    rows, unknown = select_artists(conn, None if name is None else [name])
+    if name is not None:
+        return [r for r in rows if r["tidal_id"] is not None], not unknown
+    lacking = {r[0] for r in conn.execute(
+        "SELECT DISTINCT rel.artist_id FROM release rel JOIN release_source s ON s.release_id = rel.id "
+        "AND s.provider = 'tidal' WHERE rel.cover IS NULL AND (rel.hidden_reason IS NULL OR rel.hidden_reason != ?)",
+        (NOT_IN_LISTING,))}
+    recent = set()
+    for r in conn.execute("SELECT key, value FROM setting WHERE key LIKE 'covers_checked:%'"):
+        try:
+            at = datetime.fromisoformat(r["value"])
+        except ValueError:
+            continue
+        if _now() - (at if at.tzinfo else at.replace(tzinfo=timezone.utc)) < COVERS_RECHECK:
+            recent.add(int(r["key"].split(":", 1)[1]))
+    return [r for r in rows if r["tidal_id"] is not None and r["tidal_match"] in ("auto", "manual")
+            and r["id"] in lacking and r["id"] not in recent], True
+
+
+def sync_covers(conn: sqlite3.Connection, catalog: CatalogSource, rows: list, max_calls: int = 800,
+                progress: Callable[[dict], None] | None = None) -> dict:
+    """Re-list each artist's releases from Tidal (never from the cache) and store the cover id of every release the
+    ledger already has. Writes only release.cover and the artist's `covers_checked:<id>` mark, one commit per
+    artist; no track calls and no cache writes.
+
+    Stops cleanly when the gate pauses ('paused'), the call budget is spent ('budget') or Tidal rejects our login
+    ('auth'); a dead connection ends the run too ('network'). Any other error is reported against that artist."""
+    catalog.max_calls = max_calls
+    catalog.use_cache = False
+    catalog.write_cache = False                   # nothing but release.cover (and the checked marks) is written
+    result: dict = {"done": 0, "covers": 0, "errors": 0, "left": len(rows), "stopped": None, "until": None}
+    for i, row in enumerate(rows, 1):
+        try:
+            listing = catalog.artist_releases(row["tidal_id"])
+        except GatePaused as p:
+            result["stopped"], result["until"] = "paused", p.until.isoformat()
+            break
+        except BudgetExceeded:
+            result["stopped"] = "budget"
+            break
+        except Exception as exc:
+            result["errors"] += 1
+            if progress:
+                progress({"i": i, "total": len(rows), "artist": row["name"],
+                          "error": f"{type(exc).__name__}: {_safe_message(exc)}"})
+            if _is_auth_failure(exc):
+                result["stopped"] = "auth"
+                break
+            if _is_dead_connection(exc):
+                result["stopped"] = "network"
+                break
+            result["left"] -= 1
+            continue
+        n = sum(conn.execute(
+            "UPDATE release SET cover = ? WHERE id = (SELECT release_id FROM release_source "
+            "WHERE provider = 'tidal' AND provider_ref = ?)", (r.cover, str(r.tidal_id))).rowcount
+            for r in listing if r.cover)
+        set_setting(conn, f"covers_checked:{row['id']}", _now().isoformat(timespec="seconds"))
+        conn.commit()
+        result["done"] += 1
+        result["covers"] += n
+        result["left"] -= 1
+        if progress:
+            progress({"i": i, "total": len(rows), "artist": row["name"], "covers": n})
     result["calls"] = catalog.gate.calls
     return result
 

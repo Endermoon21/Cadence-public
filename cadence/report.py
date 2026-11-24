@@ -101,7 +101,7 @@ def _release_rows(own: _Own, owned: set[int]) -> list[dict]:
         others = set().union(*(e.clusters for e in eds if e is not best)) - best.clusters
         n = len(best.clusters & owned)
         ranked.append(((best.date is None, best.date or "", best.id),
-                       {"title": best.title, "type": best.type, "date": best.date,
+                       {"id": best.id, "title": best.title, "type": best.type, "date": best.date,
                         "total": len(best.clusters), "owned": n, "state": _state(n, len(best.clusters)),
                         "editions": len(eds), "extras_missing": len(others - owned)}))
     return [row for _, row in sorted(ranked, key=lambda x: x[0])]

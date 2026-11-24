@@ -1,5 +1,8 @@
 # FiiO Snowsky Echo Mini: what goes on the card, and how
 
+> The current card player is the HiBy R3 Pro II: see [HIBY.md](HIBY.md). The FiiO is kept as a profile
+> (`cadence card device fiio`); its settings are `card.fiio.*`, and everything below applies when it is selected.
+
 Researched 2026-11-03 for the owner's player: an Echo Mini with a 128 GB microSD card. The code is
 `cadence/card/picks.py` (what is chosen) and `cadence/card/fiio.py` (what each file becomes).
 
@@ -43,8 +46,23 @@ Researched 2026-11-03 for the owner's player: an Echo Mini with a 128 GB microSD
 
 ## Using it
 
+On the website (plug in first):
+
+1. Plug the card into the Mac. The card helper reads the albums under `Music/` and sends them to Cadence, then waits.
+2. Open the FiiO card page (`serve`'s /card). It shows "Card plugged in", the free space, and next to every album
+   whether it is *on card*, *will be added*, *will be removed* or *yours, stays* (music Cadence did not put there).
+   Albums on the card that are not in the library are listed under "Also on the card" and never touched. Your ticks
+   are kept between syncs; "Tick what's already on the card" ticks every library album that is on the card now.
+3. Press **Sync to card**. The server builds the card copy (`card build --execute --prune`), the Mac copies it, and the
+   page says when it is done. Then eject the card and choose "Update media library" on the player.
+
+If nobody presses Sync within `WAIT_MIN` minutes (default 30, in the helper's config), the helper syncs the saved
+ticks on its own; `WAIT_MIN=0` turns the waiting off.
+
+Same thing from the command line:
+
 ```sh
-cadence card pick "Will Paquin"                  # or tick boxes on the Player page (/player in the koi UI; /card on `cadence serve`)
+cadence card pick "Will Paquin"                  # or tick boxes at /card
 cadence card plan                                # what fits: card size and track count
 CADENCE_CARD_DIR=/mnt/user/appdata/cadence/card cadence card build            # dry run
 CADENCE_CARD_DIR=/mnt/user/appdata/cadence/card cadence card build --execute  # write the card copy
