@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import shutil
 import signal
 import sqlite3
 import sys
+import threading
 from pathlib import Path
 
 from cadence import report
@@ -877,19 +879,21 @@ class ManualSources:
     def __init__(self, quality: str, tidal: bool = True, soulseek: bool = True):
         self.quality, self.want_tidal, self.want_soulseek = quality, tidal, soulseek
         self._session, self.notes = None, []
+        self._login_lock = threading.Lock()  # a search and a grab run on different server threads
 
     def session(self, conn, force: bool = False):
-        if self._session is None and (self.want_tidal or force):
-            gate = _gate(conn)
-            if until := gate.paused_until():
-                self.notes.append(f"Tidal gate paused until {until.isoformat()}: editions not probed")
-                return None
-            token = os.path.expanduser(os.environ.get("CADENCE_TIDAL_TOKEN", "~/.config/tidal_dl_ng/token.json"))
-            try:
-                self._session = _login(gate, token)
-            except Exception as exc:
-                self.notes.append(f"no Tidal session ({type(exc).__name__}): editions not probed")
-        return self._session
+        with self._login_lock:
+            if self._session is None and (self.want_tidal or force):
+                gate = _gate(conn)
+                if until := gate.paused_until():
+                    self.notes.append(f"Tidal gate paused until {until.isoformat()}: editions not probed")
+                    return None
+                token = os.path.expanduser(os.environ.get("CADENCE_TIDAL_TOKEN", "~/.config/tidal_dl_ng/token.json"))
+                try:
+                    self._session = _login(gate, token)
+                except Exception as exc:
+                    self.notes.append(f"no Tidal session ({type(exc).__name__}): editions not probed")
+            return self._session
 
     def soulseek(self, force: bool = False):
         """A fresh one each time: it remembers a VPN outage for its own lifetime only."""
@@ -912,18 +916,22 @@ class ManualSources:
         self.notes = []
         return res
 
-    def grab(self, conn, result_id: int, out=print) -> dict:
+    def grab(self, conn, result_id: int, out=print, found=None) -> dict:
+        """`found` is (release id, result) from a queued job; without it the stored result is looked up."""
         from cadence.fetch import manual
         library, staging = os.environ.get("CADENCE_LIBRARY"), os.environ.get("CADENCE_STAGING")
         if not library or not staging:
             raise manual.SearchError("set CADENCE_LIBRARY and CADENCE_STAGING")
         from cadence.fetch import lock
-        _, r = manual.get(conn, result_id)
-        self.notes = []
-        with lock.held(conn, wait=True, on_wait=lambda: out("grab: waiting for another fetch to finish")):
+        _, r = found or manual.get(conn, result_id)
+        # A Tidal grab shares the fetch lock (one Tidal downloader at a time, one rate gate). A Soulseek grab does not
+        # use Tidal, so it runs beside a Tidal fetch; two Soulseek grabs are kept apart by the server's lane.
+        guard = contextlib.nullcontext() if r.source == "soulseek" else lock.held(
+            conn, wait=True, on_wait=lambda: out("grab: waiting for another fetch to finish"))
+        with guard:
             res = manual.grab(conn, result_id, quality=self.quality, staging=staging, library=library,
                               gate=_gate(conn), session=self.session(conn, True) if r.source == "tidal" else None,
-                              soulseek=self.soulseek(True) if r.source == "soulseek" else None, out=out)
+                              soulseek=self.soulseek(True) if r.source == "soulseek" else None, out=out, found=found)
         _announce(conn, res.get("placed_dirs"), out=out)
         return {k: v for k, v in res.items() if k in _COUNTS and v}
 

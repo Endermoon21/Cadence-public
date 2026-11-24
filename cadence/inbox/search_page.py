@@ -1,15 +1,16 @@
 """The /search pages of `cadence serve`: find a release in the ledger, run a manual search, grab a result.
 
 Self-contained HTML in the card page's style. "Search" asks the sources (Tidal stream lookups, one Soulseek search)
-and can take up to a minute; "Grab" only queues the fetch on the server's worker, and the result arrives as an ntfy
-notification and in the event log."""
+and can take up to a minute; it never waits for a download. "Grab" adds the result to the grab queue (shown on every
+search page and refreshed every few seconds, so another release can be searched meanwhile); the finished result also
+arrives as an ntfy notification and in the event log."""
 from __future__ import annotations
 
 from html import escape
 
 from cadence.card.page import STYLE
 from cadence.card.picks import human
-from cadence.fetch import manual
+from cadence.fetch import grabq, manual
 
 _EXTRA = """
 table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:8px 6px;border-top:1px solid var(--reed);
@@ -20,6 +21,7 @@ button[disabled]{background:var(--reed);color:var(--label);cursor:default}a{colo
 .list a{display:flex;justify-content:space-between;gap:8px;padding:12px 10px;background:var(--shallow);margin:6px 0;
 color:var(--foam);text-decoration:none;min-height:44px}form{display:flex;gap:8px}form #q{margin:0}
 td{overflow-wrap:anywhere}button{white-space:nowrap;overflow-wrap:normal}.m{white-space:normal}.show-s{display:none}
+.q{margin:8px 0;padding:8px 10px;background:var(--shallow);font-size:14px}.q div{padding:2px 0}.q small{color:var(--label)}
 @media (max-width:600px){.hide-s{display:none}.show-s{display:inline}}
 """
 
@@ -28,6 +30,38 @@ def _page(title: str, body: str, script: str = "") -> str:
     return (f"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' "
             f"content='width=device-width, initial-scale=1'><title>{escape(title)}</title><style>{STYLE}{_EXTRA}"
             f"</style></head><body>{body}<script>{script}</script></body></html>")
+
+
+_STATE_WORDS = {"queued": "waiting", "running": "downloading", "done": "done", "failed": "failed"}
+
+
+def queue_box(conn) -> str:
+    """The queue's container: data-busy tells the page to keep refreshing while a grab waits or runs."""
+    busy = conn.execute("SELECT 1 FROM grab_job WHERE state IN ('queued', 'running') LIMIT 1").fetchone()
+    return f"<div id='queue'{' data-busy=1' if busy else ''}>{queue_html(conn)}</div>"
+
+
+def queue_html(conn) -> str:
+    """The grab queue as a small panel (empty string when there is nothing to show); the page refreshes it."""
+    rows = grabq.recent(conn, 6)
+    if not rows:
+        return ""
+    lines = "".join(
+        f"<div><b>{escape(_STATE_WORDS[r['state']])}</b> · {escape(r['source'])} · {escape(r['label'])}"
+        + (f" <small>{escape(r['summary'])}</small>" if r["summary"] else "") + "</div>" for r in rows)
+    return f"<div class='q'>{lines}</div>"
+
+
+QUEUE_SCRIPT = """
+const WORDS={queued:'waiting',running:'downloading',done:'done',failed:'failed'};
+function esc(t){const d=document.createElement('div');d.textContent=t==null?'':String(t);return d.innerHTML;}
+async function refreshQueue(){const box=document.getElementById('queue');if(!box)return;
+  try{const j=await (await fetch('/search/queue')).json();const rows=(j.jobs||[]).slice(0,6);
+    box.innerHTML=rows.length?"<div class='q'>"+rows.map(r=>'<div><b>'+WORDS[r.state]+'</b> · '+esc(r.source)+' · '+
+      esc(r.label)+(r.summary?' <small>'+esc(r.summary)+'</small>':'')+'</div>').join('')+'</div>':'';
+    box.dataset.busy=(j.jobs||[]).some(r=>r.state==='queued'||r.state==='running')?'1':'';}catch(e){}}
+setInterval(()=>{const b=document.getElementById('queue');if(b&&b.dataset.busy)refreshQueue();},4000);
+"""
 
 
 def find_page(conn, q: str) -> str:
@@ -48,8 +82,8 @@ def find_page(conn, q: str) -> str:
         else ""
     body = (f"<header><h1>Manual search</h1><form method='get' action='/search'><input id='q' name='q' type='search' "
             f"placeholder='Artist or album' value='{escape(q, True)}' autofocus><button>Find</button></form></header>"
-            f"<main class='list'>{items}{empty}</main>")
-    return _page("Manual search", body)
+            f"{queue_box(conn)}<main class='list'>{items}{empty}</main>")
+    return _page("Manual search", body, QUEUE_SCRIPT)
 
 
 def release_page(conn, release_id: int) -> str | None:
@@ -72,8 +106,8 @@ def release_page(conn, release_id: int) -> str | None:
     body = (f"<header><h1>{escape(rel['title'])}</h1><div id='sum'>{escape(rel['artist'])} · {len(missing)} missing "
             f"track(s) · <a href='/search?q={escape(rel['artist'], True)}'>other releases</a></div>"
             f"<div style='margin-top:8px'><button id='run'{'' if missing else ' disabled'}>Search</button></div>"
-            f"<div id='err'></div></header><main>{table}</main>")
-    script = """
+            f"<div id='err'></div>{queue_box(conn)}</header><main>{table}</main>")
+    script = QUEUE_SCRIPT + """
 const err=document.getElementById('err');
 document.getElementById('run').addEventListener('click',async e=>{e.target.disabled=true;
   e.target.textContent='Searching… (up to a minute)';
@@ -82,10 +116,10 @@ document.getElementById('run').addEventListener('click',async e=>{e.target.disab
   if(r.ok)location.reload();else{err.textContent=j.error||'search failed';e.target.disabled=false;
   e.target.textContent='Search';}});
 for(const b of document.querySelectorAll('[data-grab]'))b.addEventListener('click',async()=>{
-  if(!confirm('Download these tracks now?'))return;b.disabled=true;
+  if(!confirm('Queue this download? It runs in the background.'))return;b.disabled=true;
   const r=await fetch('/search/grab/'+b.dataset.grab,{method:'POST',headers:{'Content-Type':'application/json'},
     body:'{}'});const j=await r.json().catch(()=>({error:'no answer'}));
-  b.textContent=r.ok?'Queued':'Failed';err.textContent=r.ok?'Queued: the result comes as a notification.':
-    (j.error||'grab failed');});
+  b.textContent=r.ok?'Queued':'Failed';err.textContent=r.ok?'Queued: it runs in the background, so you can search '+
+    'again. Progress shows below.':(j.error||'grab failed');if(r.ok)refreshQueue();else b.disabled=false;});
 """
     return _page(rel["title"], body, script)

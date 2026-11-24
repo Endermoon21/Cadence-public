@@ -198,9 +198,18 @@ class FakeManual:
     def search(self, conn, release_id):
         return manual.search(conn, release_id, quality="LOSSLESS", soulseek=FakeSoulseek())
 
-    def grab(self, conn, result_id, out=print):
+    def grab(self, conn, result_id, out=print, found=None):
         self.grabbed.append(result_id)
         return {"placed": 2}
+
+
+def c_ids(path):
+    """Ids of the stored search results (the page's search ran before this)."""
+    c = db.connect(path)
+    try:
+        return [r[0] for r in c.execute("SELECT id FROM manual_search ORDER BY id")]
+    finally:
+        c.close()
 
 
 def test_search_pages(tmp_path):
@@ -228,12 +237,19 @@ def test_search_pages(tmp_path):
         page = s.get(f"{base}/search/{main}").text
         assert "alice: Will Paquin - Wonderful Life" in page and "lossy only" in page
         assert requests.post(f"{base}/search/grab/1", json={}).status_code == 401
-        assert s.post(f"{base}/search/grab/7", json={}).status_code == 202
+        rid = c_ids(path)[0]
+        r = s.post(f"{base}/search/grab/{rid}", json={})
+        assert r.status_code == 202 and r.json()["new"] is True
+        assert s.post(f"{base}/search/grab/{rid}", json={}).json()["new"] is False  # already queued: same job
+        assert s.post(f"{base}/search/grab/999", json={}).status_code == 400  # no such result
         for _ in range(50):
             if notes:
                 break
             time.sleep(0.05)
-        assert fm.grabbed == [7] and notes[0][0] == "Manual grab finished" and "2 placed" in notes[0][1]
+        assert fm.grabbed == [rid] and notes[0][0] == "Manual grab finished" and "2 placed" in notes[0][1]
+        jobs = s.get(f"{base}/search/queue").json()["jobs"]
+        assert jobs[0]["state"] == "done" and jobs[0]["result_id"] == rid
+        assert "done" in s.get(f"{base}/search/{main}").text
     finally:
         httpd.shutdown()
         inbox.stop()
