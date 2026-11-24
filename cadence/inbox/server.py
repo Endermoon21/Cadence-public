@@ -10,7 +10,8 @@
   GET  /api/card/manifest       Bearer -> the files of every chosen album that fits the budget (for a card agent)
   GET  /search?q=...            manual search: find a release (cookie, as for /card)
   GET  /search/<release id>     its last results; POST .../run searches the sources again
-  POST /search/grab/<result id> queue the fetch of one result on the worker (the owner's go-ahead)
+  POST /search/grab/<result id> queue the fetch of one result (the owner's go-ahead); answers at once with the job
+  GET  /search/queue            the grab queue as JSON (queued, running, recently finished)
 
 Approve / reject need no API key: the single-use token in the body is the authority, and it only ever decides its own
 pending request. Approved requests run one at a time on a single worker thread, each with its own ledger connection.
@@ -32,6 +33,7 @@ from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
 from cadence.card import page, picks
+from cadence.fetch import grabq, manual as manual_mod
 from cadence.inbox import flow, search_page, store
 
 MAX_BODY = 4096
@@ -53,9 +55,14 @@ class Inbox:
         self.connect, self._key, self.run_fetch, self.notifier, self.llm = connect, api_key, run_fetch, notifier, llm
         self.manual = manual  # cli.ManualSources (search / grab), or None: the search pages then only read the ledger
         self.public_url, self.quality, self.include_variants, self.log = public_url, quality, include_variants, log
-        self.jobs: queue.Queue = queue.Queue()  # request ids, or ('grab', result id)
-        self.worker = threading.Thread(target=self._work, name="cadence-requests", daemon=True)
+        # Two lanes, so a Soulseek grab runs beside a Tidal fetch and a search never waits for either:
+        self.jobs: queue.Queue = queue.Queue()  # request ids, or ('grab', job id) for a Tidal grab; one at a time
+        self.soulseek_jobs: queue.Queue = queue.Queue()  # ('grab', job id) for Soulseek; one at a time
+        self.worker = threading.Thread(target=self._work, args=(self.jobs,), name="cadence-requests", daemon=True)
+        self.soulseek_worker = threading.Thread(target=self._work, args=(self.soulseek_jobs,),
+                                                name="cadence-soulseek", daemon=True)
         self.worker.start()
+        self.soulseek_worker.start()
 
     def resume(self) -> list[int]:
         """Queue the approved requests a previous server did not finish (a restart loses the in-memory queue)."""
@@ -67,7 +74,25 @@ class Inbox:
         for rid in ids:
             self.log(f"request {rid}: approved before a restart; queued again")
             self.jobs.put(rid)
+        conn = self.connect()
+        try:
+            grabs = grabq.unfinished(conn)
+        finally:
+            conn.close()
+        for row in grabs:
+            self.log(f"grab {row['id']}: queued before a restart; queued again")
+            self._lane(row["source"]).put(("grab", row["id"]))
         return ids
+
+    def _lane(self, source: str) -> queue.Queue:
+        return self.soulseek_jobs if grabq.lane(source) == "soulseek" else self.jobs
+
+    def enqueue_grab(self, conn, result_id: int) -> tuple[int, bool]:
+        """Store the grab as a job and hand it to its lane: (job id, newly queued)."""
+        jid, new = grabq.enqueue(conn, result_id)
+        if new:
+            self._lane(grabq.get(conn, jid)["source"]).put(("grab", jid))
+        return jid, new
 
     def authorized(self, header: str | None) -> bool:
         given = (header or "").removeprefix("Bearer ").strip()
@@ -85,8 +110,8 @@ class Inbox:
             return False
         return morsel is not None and hmac.compare_digest(morsel.value.encode(), self.ui_token().encode())
 
-    def _work(self) -> None:
-        while (rid := self.jobs.get()) is not None:
+    def _work(self, jobs: queue.Queue) -> None:
+        while (rid := jobs.get()) is not None:
             conn = self.connect()
             try:
                 if isinstance(rid, tuple):
@@ -99,23 +124,29 @@ class Inbox:
                 self.log(f"request {rid}: {type(exc).__name__}: {exc}")
             finally:
                 conn.close()
-                self.jobs.task_done()
+                jobs.task_done()
 
-    def _grab(self, conn, result_id: int) -> None:
+    def _grab(self, conn, job_id: int) -> None:
+        row = grabq.get(conn, job_id)
+        if row is None or not grabq.start(conn, job_id):
+            return  # gone, or already taken
+        ok = True
         try:
-            res = self.manual.grab(conn, result_id, out=self.log)
+            res = self.manual.grab(conn, row["result_id"], out=self.log, found=grabq.found(row))
             text, tags = ", ".join(f"{v} {k}" for k, v in res.items()) or "nothing to do", ["tada"]
         except Exception as exc:
-            text, tags = f"{type(exc).__name__}: {exc}", ["warning"]
-        self.log(f"grab {result_id}: {text}")
+            ok, text, tags = False, f"{type(exc).__name__}: {exc}", ["warning"]
+        grabq.finish(conn, job_id, ok, text)
+        self.log(f"grab {job_id}: {text}")
         if self.notifier:
             try:
-                self.notifier.send("Manual grab finished", text, [], tags)
+                self.notifier.send("Manual grab finished", f"{row['label']}: {text}", [], tags)
             except Exception as exc:
-                self.log(f"grab {result_id}: notification not sent: {exc}")
+                self.log(f"grab {job_id}: notification not sent: {exc}")
 
     def stop(self) -> None:
         self.jobs.put(None)
+        self.soulseek_jobs.put(None)
 
 
 def make_handler(inbox: Inbox):
@@ -220,6 +251,14 @@ def make_handler(inbox: Inbox):
                 return self._send(200, {"ok": True})
             if url.path == "/card":
                 return self._card(url)
+            if url.path == "/search/queue":
+                if not self._ui_ok():
+                    return self._send(401, {"error": "open /card?key=... once in this browser"})
+                conn = inbox.connect()
+                try:
+                    return self._send(200, {"jobs": [grabq.as_dict(r) for r in grabq.recent(conn)]})
+                finally:
+                    conn.close()
             if url.path == "/search" or _SEARCH.match(url.path):
                 if not self._ui_ok():
                     return self._html(401, _LOCKED)
@@ -265,8 +304,14 @@ def make_handler(inbox: Inbox):
                 if inbox.manual is None:
                     return self._send(503, {"error": "manual search is not set up on this server"})
                 if not m:
-                    inbox.jobs.put(("grab", int(g.group(1))))
-                    return self._send(202, {"queued": int(g.group(1))})
+                    conn = inbox.connect()
+                    try:
+                        jid, new = inbox.enqueue_grab(conn, int(g.group(1)))
+                        return self._send(202, {"queued": jid, "new": new})
+                    except manual_mod.SearchError as exc:
+                        return self._send(400, {"error": str(exc)})
+                    finally:
+                        conn.close()
                 conn = inbox.connect()
                 try:
                     res = inbox.manual.search(conn, int(m.group(1)))

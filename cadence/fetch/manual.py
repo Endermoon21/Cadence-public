@@ -216,10 +216,12 @@ def get(conn: sqlite3.Connection, result_id: int) -> tuple[int, Result]:
     return row["release_id"], _load(row)
 
 
-def grab_items(conn: sqlite3.Connection, result_id: int, quality: str) -> tuple[Result, list[FetchItem]]:
+def grab_items(conn: sqlite3.Connection, result_id: int, quality: str, found: tuple[int, Result] | None = None
+               ) -> tuple[Result, list[FetchItem]]:
     """The missing items this result covers, pointed at its Tidal edition when it is one. The plan is made again now,
-    so a track owned since the search is not fetched twice."""
-    release_id, r = get(conn, result_id)
+    so a track owned since the search is not fetched twice. `found` is (release id, result) as a queued job kept it,
+    for when the stored results have since been replaced by a new search."""
+    release_id, r = found or get(conn, result_id)
     if not r.grabbable:
         raise SearchError("this result has nothing to grab: " + "; ".join(r.rejections or ["no usable files"]))
     picks = r.picks if r.source == "tidal" else r.picks["files"]
@@ -264,10 +266,11 @@ class PinnedSoulseek:
 
 
 def grab(conn: sqlite3.Connection, result_id: int, *, quality: str, staging, library, gate, session=None,
-         soulseek=None, out=print, fetch_items=None, try_fallbacks=None, ffmpeg: str | None = None) -> dict:
+         soulseek=None, out=print, fetch_items=None, try_fallbacks=None, ffmpeg: str | None = None,
+         found: tuple[int, Result] | None = None) -> dict:
     """Fetch the chosen result's tracks. Returns counts. `fetch_items` / `try_fallbacks` are run.py's (injectable)."""
     from cadence.fetch import run as runmod
-    r, items = grab_items(conn, result_id, quality)
+    r, items = grab_items(conn, result_id, quality, found)
     log_event(conn, "search.grab", r.label, f"Grab {r.source} '{r.label}': {len(items)} track(s)",
               {"result_id": result_id, "source": r.source, "items": [i.tidal_track_id for i in items]})
     conn.commit()
