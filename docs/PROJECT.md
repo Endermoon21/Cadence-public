@@ -1,12 +1,12 @@
 # Cadence: complete project documentation
 
-Self-contained reference for putting Cadence into another Claude chat or project. Snapshot: **2026-10-27**, repo `~/music-manager` at commit `ab49bb5` on branch `fetch-ledger-planner`. Where this disagrees with the code, the code wins. No secrets are in this file; secrets are only ever named by variable.
+Self-contained reference for Cadence. Snapshot: **2026-10-27**, repo `~/music-manager` at commit `ab49bb5` on branch `fetch-ledger-planner`. Where this disagrees with the code, the code wins. No secrets are in this file; secrets are only ever named by variable.
 
 ---
 
 ## 0. TL;DR
 
-Cadence is a **private music ledger and fetcher for one person** (the owner, "the owner"). It replaces Lidarr + Aurral. Tidal's catalogue is the source of truth, a SQLite ledger records which recordings are owned, and a planner works out what is missing and downloads it. The library is **lossless-only**: when Tidal serves a track as lossy AAC, Cadence now tries other Tidal editions, then OrpheusDL and Soulseek (behind a Mullvad VPN), and only then holds the AAC in staging.
+Cadence is a **private music ledger and fetcher for one person** (the owner). It replaces Lidarr + Aurral. Tidal's catalogue is the source of truth, a SQLite ledger records which recordings are owned, and a planner works out what is missing and downloads it. The library is **lossless-only**: when Tidal serves a track as lossy AAC, Cadence now tries other Tidal editions, then OrpheusDL and Soulseek (behind a Mullvad VPN), and only then holds the AAC in staging.
 
 | Area | State |
 |---|---|
@@ -28,65 +28,35 @@ Cadence is a **private music ledger and fetcher for one person** (the owner, "th
 
 ---
 
-## 1. How to access the code
-
-### 1.1 Where it lives
-
-| What | Where | Notes |
-|---|---|---|
-| **Main repo (Mac)** | `~/music-manager` | The working copy. Python 3.13.9 venv at `.venv/`. |
-| **GitHub remote** | `https://github.com/Endermoon21/cadence` (`origin`) | **Private** (an unauthenticated API call returns 404). Branches on it: `main` and `fetch-ledger-planner`, both at the same commit (`main` was fast-forwarded from `d2a54e8` on 2026-10-27 at the owner's request) and in sync with the Mac. |
-| **Current branch** | `fetch-ledger-planner` (code `ab49bb5`, plus docs commits on top) | The branch to use. Also local only: `fetch-planner-wip` (`8fde791`, an abandoned WIP). |
-| **UI design repo** | `~/cadence-koi-ui` and `https://github.com/Endermoon21/cadence-koi-ui` | Private. One commit, `fd97a25`. Design source only. |
-| **Live design canvas** | https://claude.ai/artifact/6YfnW56BrZAwfcMyhB8yPh | Anyone-with-the-link. Same files as `cadence-koi-ui/design/`. |
-| **Production (Unraid)** | host `Tower`: LAN `192.168.1.10`, Tailscale `100.64.0.10` | Runs Cadence in containers. Code there is at `6968b87` (before the fallbacks). |
-
-> **Backup state:** the latest code is on GitHub on both `main` and `fetch-ledger-planner` (identical), and on the Mac. Day-to-day work still happens on `fetch-ledger-planner`.
-
-### 1.2 Get a working copy
+## 1. Getting the code
 
 ```bash
-# from GitHub (private repo: needs a login first)
-gh auth login -h github.com          # the saved gh token is currently invalid
-git clone https://github.com/Endermoon21/cadence.git && cd cadence   # main = fetch-ledger-planner
-
-# on the Mac, the real thing
-cd ~/music-manager
-git switch fetch-ledger-planner
-```
-
-### 1.3 Run it
-
-```bash
-cd ~/music-manager
-python3.13 -m venv .venv && .venv/bin/pip install -e '.[dev]'   # deps: tidalapi==0.8.11, mutagen; dev: pytest
-.venv/bin/python -m pytest -q                                   # 934 tests, ~75 s, zero live network
+git clone https://github.com/Endermoon21/cadence.git && cd cadence
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev,web]'   # deps: tidalapi==0.8.11, mutagen; dev: pytest, httpx
+.venv/bin/python -m pytest -q                                    # no live network
 .venv/bin/python -m cadence --help
 ```
 
-`pyproject.toml` requires Python >= 3.11 (the suite passes on 3.11 and 3.13) and exposes the console script `cadence = cadence.cli:main`. Pytest config: `testpaths = ["tests"]`, `pythonpath = ["."]`. External tools needed at runtime: **ffmpeg** (verify + DASH remux), and for fallbacks a separate OrpheusDL checkout and a slskd + gluetun stack.
+`pyproject.toml` requires Python >= 3.11 and exposes the console script `cadence = cadence.cli:main`. Pytest config: `testpaths = ["tests"]`, `pythonpath = ["."]`. External tools needed at runtime: **ffmpeg** (verify + DASH remux), and for fallbacks a separate OrpheusDL checkout and a slskd + gluetun stack.
 
-### 1.4 Reaching Unraid (production)
+### 1.1 Deployment shape (example)
 
-- SSH as `root` to `100.64.0.10` (Tailscale; it may ask for a browser check) or `192.168.1.10` (LAN). The password and all other secrets are in `~/.claude-secrets/credentials.env` (chmod 600) and referenced as `$VARIABLES`. **Never paste their values into chat or a file.** The owner's Obsidian vault `~/.claude/context/` (`unraid.md`, `infrastructure.md`) has the host reference.
-- Paths on Unraid: library `/mnt/user/Movies_TV/Music` (mounted as `/library`), staging `/mnt/user/Movies_TV/_fetch_staging` (`/staging`), app + DB + backups `/mnt/cache/appdata/cadence` (`/app`), Tidal token file `/app/secrets/token.json` (**never print it**).
-- Containers use image `ytdlp-fallback:local`, run `--user 99:100`, with `HOME=/tmp`, `PYTHONPATH=/app/.pydeps:/app`, `CADENCE_TIDAL_TOKEN=/app/secrets/token.json`. Staging and library are on different filesystems, so placement is cross-device (copy + link).
-- Reading the live DB safely (WAL mode): `scp` it to the Mac, then `sqlite3.connect("file:<path>?mode=ro&immutable=1", uri=True)`. Never open the live file for writing while a fetch runs.
+Cadence is built to run as containers on a home server (Unraid in the original deployment) with the library on the array:
 
-### 1.5 What to give another Claude chat
-
-Give: this file, `DESIGN.md`, `docs/FALLBACK_SPEC.md`, `cadence-koi-ui/HANDOFF.md`, `cadence-koi-ui/tokens.css`, and optionally `cadence/` + `tests/` (about 14k lines of Python, no secrets).
-Do **not** give: `data/` (copies of the library database and logs), `.venv/`, `~/.claude-secrets/`, any `token.json`, any `*.env`, `m1/data/`, `spikes/out/`. These are all in `.gitignore` except the secrets folder, which is outside the repo.
+- Library mounted as `/library`, fetch staging as `/staging`, app code + DB + backups under an appdata share mounted as `/app`, and the Tidal session file at `/app/secrets/token.json` (**never print it**).
+- Containers set `HOME=/tmp`, `PYTHONPATH=/app/.pydeps:/app` and `CADENCE_TIDAL_TOKEN=/app/secrets/token.json`. Staging and library may be on different filesystems, so placement is cross-device (copy + link).
+- Example addresses in these docs (`192.168.1.10` LAN, `100.64.0.10` Tailscale) are placeholders; use your own.
+- Reading a live DB safely (WAL mode): copy it elsewhere, then `sqlite3.connect("file:<path>?mode=ro&immutable=1", uri=True)`. Never open the live file for writing while a fetch runs.
+- Secrets live in environment files outside the repo (see `.env.example`), never in git.
 
 ### 1.6 Related documents
 
 | File | What it is | Status |
 |---|---|---|
 | `DESIGN.md` | Original design: goals, architecture, data model, FiiO card sync, backend plan (§11), UI plan (§12), milestones (§13) | Header says "no code yet" and §3 says Python 3.12 + tiddl: **both out of date**. The visual-direction decision (§12.4) is now settled: koi pond. |
-| `docs/CADENCE.md` | Earlier (2026-10-27) reference snapshot | **Untracked in git.** Predates the fallbacks and UI work. This file supersedes it. |
-| `docs/M1_SPEC.md`, `docs/M2_SPEC.md` | Milestone specs | Historical. |
+| `docs/archive/CADENCE.md` | Earlier (2026-10-27) reference snapshot | **Untracked in git.** Predates the fallbacks and UI work. This file supersedes it. |
+| `docs/archive/M1_SPEC.md`, `docs/archive/M2_SPEC.md` | Milestone specs | Historical. |
 | `docs/FALLBACK_SPEC.md` | Spec for the OrpheusDL/Soulseek/Mullvad work | Current, matches the code. |
-| `cadence-koi-ui/HANDOFF.md` | Full UI design handoff | Current. |
 
 ---
 
@@ -157,7 +127,7 @@ tests/                (~7.5k lines, 767 tests) plus fakes.py, fetch_fakes.py, le
 deploy/slskd/run-slskd.sh   slskd behind gluetun/Mullvad (Unraid)
 m1/scan_library.py          read-only library scan -> library_scan.jsonl
 spikes/                     throwaway M0 experiments
-docs/                       CADENCE.md, PROJECT.md, FALLBACK_SPEC.md, M1_SPEC.md, M2_SPEC.md
+docs/                       PROJECT.md, FALLBACK_SPEC.md, archive/ (older specs)
 ```
 
 **Design rule:** `sources/*` are the only modules allowed to import tidalapi (or any downloader). `cadence link` is the only thing that matches files to recordings; the planner never matches files.
@@ -474,7 +444,7 @@ Settled direction: a quiet koi pond at night, heavy teal/green highlights, laid-
 - Smoke leftovers on Unraid await the owner's OK to delete.
 
 **Repo hygiene**
-- `DESIGN.md` is partly historical (banner added); `docs/CADENCE.md` is superseded (banner added). The saved `gh` token is invalid; the sandbox also blocks writes to `.git/config`, so `git init`/`push -u` need the sandbox off.
+- `DESIGN.md` is partly historical (banner added); `docs/archive/CADENCE.md` is superseded (banner added).
 
 ---
 

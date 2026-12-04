@@ -15,7 +15,7 @@
 #     CADENCE_DB=/app/data/cadence.db   only if the ledger is not at that default
 #   $APPDATA/secrets/token.json   the Tidal session (mounted read-write: tidalapi refreshes it)
 #
-# Ports: CADENCE_PUBLISH lists host address:port pairs to publish 8765 on (default the LAN address). Add the
+# Ports: CADENCE_PUBLISH lists host address:port pairs to publish 8765 on (required: your LAN address). Add the
 # Tailscale address for the phone away from home, e.g. CADENCE_PUBLISH="192.168.1.10:8765 100.64.0.10:8765"; Docker
 # can only bind a Tailscale address once Tailscale is up, so after a reboot rerun this script if it is not.
 #
@@ -36,7 +36,7 @@ LIBRARY=${CADENCE_HOST_LIBRARY:-/mnt/user/Movies_TV/Music}
 STAGING=${CADENCE_HOST_STAGING:-/mnt/user/Movies_TV/_fetch_staging}
 SLSKD_DOWNLOADS=/mnt/user/Movies_TV/_slskd/downloads   # mounted read-only when it exists
 IMAGE=${CADENCE_IMAGE:-ytdlp-fallback:local}
-PUBLISH=${CADENCE_PUBLISH:-192.168.1.10:8765}
+PUBLISH=${CADENCE_PUBLISH:?set CADENCE_PUBLISH to the host address:port pairs to publish on, e.g. "192.168.1.10:8765"}
 NAME=cadence-serve
 LABEL=cadence.managed=serve
 

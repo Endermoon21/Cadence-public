@@ -1,9 +1,0 @@
-Metadata-Version: 2.4
-Name: cadence
-Version: 0.1.0
-Summary: Cadence: music library ledger and Tidal catalog gap finder
-Requires-Python: >=3.12
-Requires-Dist: tidalapi==0.8.11
-Requires-Dist: mutagen
-Provides-Extra: dev
-Requires-Dist: pytest; extra == "dev"
