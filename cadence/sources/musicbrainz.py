@@ -6,6 +6,7 @@ are injectable so tests never touch the network."""
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import time
 import urllib.parse
@@ -14,7 +15,9 @@ from collections.abc import Callable
 
 from cadence.identity.normalize import norm_artist
 
-USER_AGENT = "Cadence/0.1 (personal use; contact@example.com)"
+# MusicBrainz asks clients to identify themselves with a way to reach the operator. Set CADENCE_CONTACT to your own
+# email or URL; the default points at the project page.
+USER_AGENT = f"Cadence/0.1 ({os.environ.get('CADENCE_CONTACT') or 'https://github.com/Endermoon21/cadence'})"
 BASE_URL = "https://musicbrainz.org/ws/2"
 MIN_INTERVAL = 1.1
 TIMEOUT = 20
