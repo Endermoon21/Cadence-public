@@ -443,6 +443,36 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
     async def add_find_job(jid: int):
         return await _forward(f"/find/job/{jid}", None, 15, method="get")
 
+    @app.get("/add/dsd/{release_id:int}")
+    async def add_dsd(release_id: int):
+        """The DSD results serve keeps for one ledger release, and how many tracks still have no DSD copy."""
+        return await _forward(f"/search/{release_id}/data?kind=dsd", None, 15, method="get")
+
+    @app.post("/add/dsd/{release_id:int}/run")
+    async def add_dsd_run(request: Request, release_id: int):
+        """Ask Soulseek for DSD files of this release (serve answers when the search is done, up to a minute or two)."""
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+        return await _forward(f"/search/{release_id}/run", {"dsd": True}, 180)
+
+    @app.post("/add/grab/{result_id:int}")
+    async def add_grab(request: Request, result_id: int):
+        """Queue one stored result (all its tracks, or the ticked ones) in serve's download line."""
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+        tracks = body.get("tracks")
+        if tracks is not None and not (isinstance(tracks, list) and 0 < len(tracks) <= 200
+                                       and all(type(t) is int and t > 0 for t in tracks)):
+            return JSONResponse({"error": "tracks must be a list of track numbers"}, status_code=400)
+        return await _forward(f"/search/grab/{result_id}", {} if tracks is None else {"tracks": tracks}, 30)
+
+    @app.get("/add/jobs/{row:int}")
+    async def add_job_row(row: int):
+        """One download of serve's line: its state, stage and done/total."""
+        return await _forward(f"/jobs/{row}", None, 15, method="get")
+
     @app.post("/add/jobs/cancel")
     async def add_jobs_cancel(request: Request):
         """Cancel a download of serve's line (its job row), forwarded with the key: no :8765 sign-in needed."""

@@ -479,3 +479,35 @@ def test_album_forwards_carry_only_known_fields_and_refuse_other_sites(seeded):
     assert c.post("/add/jobs/cancel", json={"job": 12}).json() == {"cancelled": 12}
     off = TestClient(create_app(seeded, serve_link=None)).post("/add/find/search", json={"q": "x"})
     assert off.status_code == 503 and "CADENCE_SERVE_URL" in off.json()["error"]
+
+
+class _FakeServeDsd(_FakeServePost):
+    def get(self, path, params=None, timeout=10):
+        self.calls.append((path, params))
+        if path.startswith("/search/"):
+            return 200, {"release": {"id": 3}, "missing": 0, "dsd": {"enabled": True, "error": None, "wanted": 2}, "results": []}
+        return 200, {"id": 9, "state": "running", "done": 1, "total": 2}
+
+    def post(self, path, body, timeout=150):
+        self.posts.append((path, body))
+        if path.startswith("/search/grab/"):
+            return 202, {"queued": 4, "job_row": 9, "position": 0}
+        return 200, {"results": 1, "errors": []}
+
+
+def test_dsd_panel_on_the_album_page_and_its_forwards(seeded):
+    fake = _FakeServeDsd()
+    c = TestClient(create_app(seeded, serve_link=fake))
+    html = c.get("/add/album", params={"artist": "Artist 2", "album": "Gamma"}).text
+    assert "DSD copy for the HiBy" in html and 'data-release="' in html and "/static/add-dsd.js" in html
+    html = c.get("/add/album", params={"artist": "Nobody", "album": "Nothing"}).text
+    assert "Needs the album in your library" in html and "add-dsd.js" not in html
+    assert c.get("/add/dsd/3").json()["dsd"]["wanted"] == 2 and fake.calls[-1] == ("/search/3/data?kind=dsd", None)
+    assert c.post("/add/dsd/3/run", json={"x": 1}).json() == {"results": 1, "errors": []}
+    assert fake.posts[-1] == ("/search/3/run", {"dsd": True})
+    assert c.post("/add/grab/4", json={}).json()["job_row"] == 9 and fake.posts[-1] == ("/search/grab/4", {})
+    assert c.post("/add/grab/4", json={"tracks": [5, 6]}).status_code == 202 and fake.posts[-1][1] == {"tracks": [5, 6]}
+    assert c.post("/add/grab/4", json={"tracks": ["5"]}).status_code == 400
+    assert c.post("/add/grab/4", json={"tracks": []}).status_code == 400
+    assert c.get("/add/jobs/9").json()["done"] == 1 and fake.calls[-1] == ("/jobs/9", None)
+    assert c.post("/add/dsd/3/run", json={}, headers={"origin": "http://evil.example"}).status_code == 403

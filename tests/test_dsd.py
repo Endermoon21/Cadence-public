@@ -283,3 +283,21 @@ def test_the_search_page_offers_a_dsd_search_only_when_the_folder_is_set(conn, t
     assert "Look for DSD" in page and "2 tracks without a DSD copy" in page
     monkeypatch.setenv("CADENCE_DSD_DIR", str(tmp_path / "missing"))
     assert "does not exist" in search_page.release_page(conn, _main(conn))
+
+
+def test_release_data_lists_dsd_results_with_their_tracks_for_the_koi_page(conn, tmp_path, monkeypatch):
+    from cadence.inbox import search_page
+    root = tmp_path / "dsd"
+    root.mkdir()
+    main = _main(conn)
+    monkeypatch.delenv("CADENCE_DSD_DIR", raising=False)
+    out = search_page.release_data(conn, main)
+    assert out["dsd"] == {"enabled": False, "error": "DSD is not set up on this server (CADENCE_DSD_DIR)", "wanted": 0}
+    manual.search(conn, main, quality="LOSSLESS", soulseek=DsdSoulseek(tmp_path / "slskd"), dsd_dir=root)
+    monkeypatch.setenv("CADENCE_DSD_DIR", str(root))
+    out = search_page.release_data(conn, main, "dsd")
+    assert out["release"]["title"] == "Wonderful Life" and out["dsd"] == {"enabled": True, "error": None, "wanted": 2}
+    r = out["results"][0]
+    assert r["kind"] == "dsd" and r["grabbable"] and [t["title"] for t in r["tracks"]] == ["Wonderful Life", "Swimming"]
+    assert search_page.release_data(conn, main, "flac")["results"] == []
+    assert search_page.release_data(conn, 99999) is None

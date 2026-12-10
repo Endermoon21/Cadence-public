@@ -421,3 +421,33 @@ for(const b of document.querySelectorAll('[data-grab-sel]')){
     'Download the '+t.length+' ticked track(s) into your library now? You get a notification when it is done.');});}
 """)
     return _page(rel["title"], body, script)
+
+
+def release_data(conn, release_id: int, kind: str = "all") -> dict | None:
+    """The stored manual-search results of one release as JSON, for the koi Add page (GET /search/<id>/data): the release,
+    how many tracks it misses (FLAC) and how many have no DSD copy yet (with whether DSD is set up here), and each result
+    with the tracks it covers. `kind` "dsd" or "flac" keeps only those results. Read-only; nothing is searched."""
+    rel = conn.execute("SELECT rel.id, rel.title, a.name AS artist FROM release rel JOIN artist a ON a.id = rel.artist_id "
+                       "WHERE rel.id = ?", (release_id,)).fetchone()
+    if rel is None:
+        return None
+    missing = manual.missing_items(conn, release_id, "LOSSLESS")
+    dsd = {"enabled": False, "error": None, "wanted": 0}
+    dsd_items = []
+    if os.environ.get("CADENCE_DSD_DIR"):
+        from cadence.fetch import dsd_copy
+        try:
+            dsd_items = dsd_copy.wanted(conn, release_id, dsd_copy.dsd_dir())
+            dsd = {"enabled": True, "error": None, "wanted": len(dsd_items)}
+        except dsd_copy.DsdSetupError as exc:
+            dsd["error"] = str(exc)
+    else:
+        dsd["error"] = "DSD is not set up on this server (CADENCE_DSD_DIR)"
+    results = [r for r in manual.stored(conn, release_id) if kind == "all" or r.kind == kind]
+    cluster = lambda i: manual._cluster(conn, i.recording_id)  # noqa: E731
+    out = [{"id": r.id, "kind": r.kind, "source": r.source, "label": r.label, "quality": _quality(r.quality),
+            "covers": r.covers, "missing": r.missing, "size": r.size, "notes": r.notes[:4], "rejections": r.rejections,
+            "grabbable": r.grabbable,
+            "tracks": manual.result_tracks(r, dsd_items if r.kind == "dsd" else missing, cluster)} for r in results]
+    return {"release": {"id": rel["id"], "title": rel["title"], "artist": rel["artist"]}, "missing": len(missing),
+            "dsd": dsd, "results": out}
