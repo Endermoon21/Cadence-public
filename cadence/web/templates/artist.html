@@ -71,7 +71,7 @@
       <h3><a href="/album/{{ r.id }}">{{ r.title }}</a></h3>
       <span class="sub">{{ r.type|capitalize }}{% if r.date %} &middot; {{ r.date[:4] }}{% endif %}{% if r.editions > 1 %} &middot; {{ r.editions }} editions{% endif %}</span>
       {{ badge(r.state, r.owned, r.total) }}
-      {% if r.own == 'some' %}<a class="chip notch" data-grab href="http://{{ request.url.hostname }}:8765/find?artist={{ a.artist|urlencode }}&amp;album={{ r.title|urlencode }}&amp;popup=1" target="_blank" rel="noopener" title="Find the rest of this album on Tidal">Grab album</a>{% endif %}
+      {% if r.own == 'some' %}<a class="chip notch" href="/add/album?artist={{ a.artist|urlencode }}&amp;album={{ r.title|urlencode }}" title="Find copies of the rest of this album and get them">Grab album</a>{% endif %}
       <details class="why"><summary>Why?</summary>
         <p>{% if r.state == 'owned' %}Every recording on this release is linked to a file in your library.
         {% elif r.state == 'partial' %}{{ r.owned }} of {{ r.total }} recordings are linked to files. The rest have no file yet{% if r.extras_missing %}, and {{ r.extras_missing }} more appear only on other editions{% endif %}.

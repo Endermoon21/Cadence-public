@@ -393,8 +393,10 @@ def test_the_web_ui_add_page_links_to_serve(tmp_path):
     c = db.connect(p)
     db.migrate(c)
     c.close()
-    page = TestClient(create_app(p)).get("/add").text
-    assert ":8765/add" in page and "Add a new artist from Tidal" in page
+    client = TestClient(create_app(p, serve_link=None))
+    assert "Add an artist" in client.get("/add").text                 # the tab; adding itself is on serve until phase 4
+    page = client.get("/add/artist", params={"q": "Clairo"}).text
+    assert ":8765/add" in page and "Add Clairo from Tidal" in page
 
 
 

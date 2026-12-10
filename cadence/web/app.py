@@ -22,6 +22,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from cadence.web import artwork, cardsync, data, diagnostics
+from cadence.web.serve_link import ServeError, ServeLink
 from cadence.web.covers import cover
 
 HERE = Path(__file__).parent
@@ -64,12 +65,17 @@ def short_ago(seconds) -> str:
     return f"{s // 86400}D AGO"
 
 
+_FROM_ENV = object()
+
+
 def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | None = None,
-               covers_dir: str | Path | None = None, art_http=None) -> FastAPI:
+               covers_dir: str | Path | None = None, art_http=None, serve_link=_FROM_ENV) -> FastAPI:
     """covers_dir / art_http (a requests-like `get`) default to $CADENCE_COVERS and requests. Cover art is read from the
     library only when `library_dir` is given or $CADENCE_COVERS_LOCAL=1 names $CADENCE_LIBRARY: a page view must not spin
     up array disks, so by default a cover comes from the cache or Tidal's image server. The library is only ever read:
-    mount it read-only."""
+    mount it read-only. `serve_link` (a ServeLink, or None for none) defaults to CADENCE_SERVE_URL + CADENCE_API_KEY: the
+    Add page asks `cadence serve` through it for catalogue names (the key never reaches a browser)."""
+    link = ServeLink.from_env() if serve_link is _FROM_ENV else serve_link
     db_path = db_path or os.environ.get("CADENCE_DB") or DEFAULT_DB
     local_ok = os.environ.get("CADENCE_COVERS_LOCAL", "").strip().lower() in ("1", "true", "yes", "on")
     lib_root = library_dir or (os.environ.get("CADENCE_LIBRARY") if local_ok else None) or None
@@ -260,11 +266,204 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
             return render(request, "album.html", c, "library", al=d)
         return with_conn(go)
 
+    def _clip(v: str | None, n: int = 200) -> str:
+        return " ".join((v or "").split())[:n]
+
+    def _find_args(q: str, artist: str, album: str) -> tuple[str, str | None, str | None]:
+        """(q, artist, album) of an Add search: a picked suggestion sends artist (+ album); typed text sends q."""
+        q, artist, album = _clip(q), _clip(artist) or None, _clip(album) or None
+        if album and not artist:
+            q, album = q or album, None
+        return q, artist, album
+
     @app.get("/add", response_class=HTMLResponse)
-    def add(request: Request, q: str = ""):
+    def add(request: Request, q: str = "", artist: str = "", album: str = ""):
+        """Add, first tab: find an album. Library matches render here; the catalogue ones come from /add/catalog."""
+        q, artist, album = _find_args(q, artist, album)
+        asked = bool(q or artist)
+
         def go(c):
-            hits = data.library(c, q) if q.strip() else []
-            return render(request, "add.html", c, "add", q=q, hits=hits[:20], pond_artists=[] if q.strip() else data.artist_index(c)[:12])
+            releases = data.find_releases(c, q, artist, album) if asked else []
+            who = data.find_artists(c, artist, 1) if artist and not album else []
+            if who and data.fold_eq(who[0]["name"], artist):
+                who = who[:1]
+            else:
+                who = []
+            return render(request, "add.html", c, "add", tab="album", q=q, artist=artist, album=album, asked=asked,
+                          shown=(f"{artist} – {album}" if album else artist) if artist else q,
+                          owned=[r for r in releases if r["own"] != "none"], known=[r for r in releases if r["own"] == "none"],
+                          artist_hit=who[0] if who else None, serve_ok=link is not None, dl=data.add_downloads(c),
+                          pond_artists=[] if asked else [a for a in data.artist_index(c) if a["missing"]][:10])
+        return with_conn(go)
+
+    @app.get("/add/catalog", response_class=HTMLResponse)
+    def add_catalog(request: Request, q: str = "", artist: str = "", album: str = ""):
+        """HTMX fragment: albums Tidal, MusicBrainz and YouTube Music know for this search, minus the ones in the ledger."""
+        from cadence.catalog.suggest import album_key
+        from cadence.catalog.ytm_match import sim
+        from cadence.identity.normalize import fold, norm_artist
+        q, artist, album = _find_args(q, artist, album)
+        ctx = {"rows": [], "error": None, "sources": {}, "off": link is None, "artist": artist, "album": album}
+        if link is not None and (q or artist):
+            params = {"kind": "album", "limit": 24, "q": album or q or artist, "artist": artist if album else None}
+            try:
+                code, out = link.get("/suggest", params, timeout=15)
+            except ServeError as exc:
+                code, out = 502, {"error": str(exc)}
+            if code != 200:
+                ctx["error"] = _clip(str(out.get("error") or f"the search server answered HTTP {code}"), 200)
+            else:
+                have = {r["key"] for r in with_conn(lambda c: data.find_releases(c, q, artist, album, limit=500))}
+                rows = [r for r in out.get("results") or [] if isinstance(r, dict) and r.get("title") and r.get("artist")]
+                if artist and not album:  # an artist's albums: the catalogues also answer with other artists' albums
+                    rows = [r for r in rows if album_key(r["artist"], "")[0] == norm_artist(artist)]
+                elif artist and album:    # one album: other albums of that artist (from an "artist album" search) are noise
+                    words = fold(album).split()
+                    rows = [r for r in rows if all(w in fold(r["title"]).split() for w in words) or sim(album, r["title"]) >= 0.75]
+                for r in rows:
+                    r["key"] = "|".join(album_key(r["artist"], r["title"]))
+                ctx["rows"] = [r for r in rows if r["key"] not in have]
+                ctx["hidden"] = len(rows) - len(ctx["rows"])
+                ctx["sources"] = out.get("sources") or {}
+        resp = templates.TemplateResponse(request, "_add_catalog.html", ctx)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.get("/add/downloads", response_class=HTMLResponse)
+    def add_downloads(request: Request):
+        """HTMX fragment: the Add page's downloads strip, polled while something is downloading."""
+        resp = with_conn(lambda c: templates.TemplateResponse(request, "_add_downloads.html", {"dl": data.add_downloads(c)}))
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.get("/api/suggest/library")
+    def suggest_library(q: str = ""):
+        """The instant half of the type-ahead: albums and artists already in the ledger."""
+        q = _clip(q, 120)
+        return JSONResponse({"results": with_conn(lambda c: data.add_suggest_library(c, q)) if q else []},
+                            headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/suggest/catalog")
+    def suggest_catalog(q: str = "", kind: str = "album"):
+        """The slower half: names from Tidal, MusicBrainz and YouTube Music, asked through `cadence serve`. A failure is an
+        empty list with a reason (the library half still works), never an error page."""
+        from cadence.catalog.suggest import album_key
+        from cadence.catalog.ytm_match import sim
+        from cadence.identity.normalize import fold
+        q, kind = _clip(q, 120), kind if kind in ("album", "artist") else "album"
+        if link is None or len(q) < 3:
+            return JSONResponse({"results": [], "off": link is None}, headers={"Cache-Control": "no-store"})
+        try:
+            code, out = link.get("/suggest", {"kind": kind, "q": q, "limit": 8}, timeout=8)
+        except ServeError as exc:
+            return JSONResponse({"results": [], "error": str(exc)}, headers={"Cache-Control": "no-store"})
+        if code != 200:
+            return JSONResponse({"results": [], "error": _clip(str(out.get("error") or f"HTTP {code}"), 200)},
+                                headers={"Cache-Control": "no-store"})
+        rows = []
+        for r in out.get("results") or []:
+            if not isinstance(r, dict):
+                continue
+            if kind == "album" and r.get("title") and r.get("artist"):
+                rows.append({"kind": "album", "title": _clip(r["title"]), "artist": _clip(r["artist"]), "year": _clip(r.get("year"), 4) or None,
+                             "type": _clip(r.get("type"), 20) or None, "sources": [s for s in r.get("sources") or [] if isinstance(s, str)][:3],
+                             "key": "|".join(album_key(r["artist"], r["title"]))})
+            elif kind == "artist" and r.get("name"):
+                rows.append({"kind": "artist", "name": _clip(r["name"]), "detail": _clip(r.get("detail"), 120) or None,
+                             "sources": [s for s in r.get("sources") or [] if isinstance(s, str)][:3]})
+        if kind == "album":  # the album credits double as artist names: "neil yo" should offer Neil Young himself
+            seen: set[str] = set()
+            for r in list(rows):
+                name = r["artist"]
+                if fold(name) not in seen and (fold(name).startswith(fold(q)) or sim(q, name) >= 0.8):
+                    seen.add(fold(name))
+                    rows.append({"kind": "artist", "name": name, "detail": None, "sources": r["sources"]})
+                if len(seen) == 2:
+                    break
+        return JSONResponse({"results": rows, "sources": out.get("sources") or {}}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/add/album", response_class=HTMLResponse)
+    def add_album(request: Request, q: str = "", artist: str = "", album: str = ""):
+        """One album: copies on Soulseek scored against the catalogues' tracklists, a confirm panel, then the download's
+        progress (static/add-album.js, through the /add/find/* forwards below). What the ledger already has is on top."""
+        q, artist, album = _find_args(q, artist, album)
+        if not (artist and album) and not q:
+            return RedirectResponse("/add", status_code=303)
+
+        def go(c):
+            have = data.find_releases(c, q, artist, album, limit=3) if artist and album else []
+            return render(request, "add_album.html", c, "add", tab="album", q=q, artist=artist, album=album,
+                          shown=f"{artist} \u2013 {album}" if artist and album else q, have=have, serve_ok=link is not None,
+                          dl=data.add_downloads(c))
+        return with_conn(go)
+
+    async def _json_in(request: Request):
+        """(body, None) for a JSON object posted by this site, else (None, the refusal): the same guard as /player/pick."""
+        from urllib.parse import urlsplit
+        if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
+            return None, JSONResponse({"error": "a JSON body is expected"}, status_code=415)
+        origin = request.headers.get("origin")
+        if origin is not None and urlsplit(origin).netloc != (request.headers.get("host") or ""):
+            return None, JSONResponse({"error": "cross-site request refused"}, status_code=403)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            return None, JSONResponse({"error": "a JSON object is expected"}, status_code=400)
+        return body, None
+
+    # what each forward may carry to serve, and how long serve may take to answer (a search answers at once with a job)
+    _FORWARD = {"search": ("/find/search", ("q", "artist", "album", "fresh"), 20),
+                "preview": ("/find/preview", ("job", "folder", "candidate", "source", "override"), 90),
+                "get": ("/find/get", ("job", "folder", "candidate", "source", "override", "confirm"), 30)}
+
+    async def _forward(path: str, body: dict, timeout: float, method: str = "post") -> JSONResponse:
+        if link is None:
+            return JSONResponse({"error": "This web UI cannot reach Cadence's search server yet (CADENCE_SERVE_URL and "
+                                          "CADENCE_API_KEY are not set for it)."}, status_code=503)
+        try:
+            code, out = await run_in_threadpool(link.post if method == "post" else link.get, path, body, timeout)
+        except ServeError as exc:
+            code, out = exc.status, {"error": str(exc)}
+        return JSONResponse(out, status_code=code, headers={"Cache-Control": "no-store"})
+
+    @app.post("/add/find/{action}")
+    async def add_find(request: Request, action: str):
+        """Forward a search, a preview or a get to serve's /find/*: only the known fields go, with the key added here."""
+        if action not in _FORWARD:
+            return JSONResponse({"error": "not found"}, status_code=404)
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+        path, keys, timeout = _FORWARD[action]
+        return await _forward(path, {k: body[k] for k in keys if k in body}, timeout)
+
+    @app.get("/add/find/job/{jid:int}")
+    async def add_find_job(jid: int):
+        return await _forward(f"/find/job/{jid}", None, 15, method="get")
+
+    @app.post("/add/jobs/cancel")
+    async def add_jobs_cancel(request: Request):
+        """Cancel a download of serve's line (its job row), forwarded with the key: no :8765 sign-in needed."""
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+        job = body.get("job")
+        if type(job) is not int or not 0 < job <= 10**15:
+            return JSONResponse({"error": 'send {"job": <the number of the download>}'}, status_code=400)
+        return await _forward("/jobs/cancel", {"job": job}, 15)
+
+    @app.get("/add/artist", response_class=HTMLResponse)
+    def add_artist(request: Request, q: str = ""):
+        """Add, second tab: an artist. Library artists here; adding a new one still happens on serve's /add (phase 4
+        brings it here, with the discography box)."""
+        q = _clip(q)
+
+        def go(c):
+            hits = data.find_artists(c, q, 20) if q else []
+            return render(request, "add_artist.html", c, "add", tab="artist", q=q, hits=hits, serve_ok=link is not None,
+                          dl=data.add_downloads(c))
         return with_conn(go)
 
     @app.get("/activity", response_class=HTMLResponse)

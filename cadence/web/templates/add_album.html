@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% from "_add_parts.html" import tabs, finder, libcard with context %}
+{% block title %}{{ shown }} · Find an album · Cadence{% endblock %}
+{% block body %}
+<div class="content addpage">
+  <header class="addhead">
+    <h1>Add</h1>
+    {{ tabs('album') }}
+  </header>
+
+  {{ finder('/add', shown, 'album', 'An album or an artist, like Harvest or Neil Young', 'Find an album or an artist') }}
+
+  {% include "_add_downloads.html" %}
+
+  <nav class="crumbs label" aria-label="Back"><a href="/add?{{ ('artist=' ~ (artist|urlencode) ~ '&album=' ~ (album|urlencode)) if artist else ('q=' ~ (q|urlencode)) }}">&larr; All results for {{ shown }}</a></nav>
+
+  <section class="albumhead notch bevel" aria-labelledby="al-title">
+    <div class="cover notch unowned" aria-hidden="true">{{ ((artist or '') ~ ' ' ~ (album or q))|cover(0, 0) }}</div>
+    <div class="albumhead-text">
+      <span class="tag">GET AN ALBUM</span>
+      <h2 id="al-title">{{ album or q }}</h2>
+      {% if artist %}<p class="albumhead-artist">{{ artist }}</p>{% endif %}
+      {% if have %}{% set h = have[0] %}
+      <p class="albumhead-have">
+        {% if h.own == 'all' %}<span class="badge notch bevel b-owned">Owned</span> <span>You have every track of <a href="/album/{{ h.id }}">this album</a>. A copy below would only add what is missing.</span>
+        {% elif h.own == 'some' %}<span class="badge notch bevel b-partial">Partial {{ h.owned }}/{{ h.total }}</span> <span>You have part of <a href="/album/{{ h.id }}">this album</a>. Getting a copy fills in the rest; tracks you have stay as they are.</span>
+        {% else %}<span class="badge notch b-missing">Missing</span> <span>Cadence knows <a href="/album/{{ h.id }}">this album</a> but you own none of it.</span>{% endif %}
+      </p>
+      {% endif %}
+    </div>
+  </section>
+
+  {% if serve_ok %}
+  <div id="getbox" aria-live="polite"></div>
+  <section class="stack" aria-labelledby="copies-h" id="finder-out"
+           data-artist="{{ artist or '' }}" data-album="{{ album or '' }}" data-q="{{ q if not album else '' }}">
+    <div class="row-between">
+      <h2 id="copies-h" class="grouphead">Copies on Soulseek <span class="count" id="copies-n" hidden></span></h2>
+      <div class="chips" id="srcchips" role="status" aria-label="Sources"></div>
+    </div>
+    <p class="note notch" id="find-status" role="status"><span class="sg-dots" aria-hidden="true"></span>Looking on Soulseek and checking each folder against the album&rsquo;s real tracklist from Tidal, YouTube Music and MusicBrainz&hellip;</p>
+    <p class="note gold notch" id="find-err" role="alert" hidden></p>
+    <div id="folders" class="stack"></div>
+    <details class="catlists notch" id="catlists" hidden><summary class="grouphead">Tracklists from the catalogues <span class="count" id="cat-n"></span></summary><div id="catlist" class="stack"></div></details>
+    <p class="label srcnote" id="timings"></p>
+  </section>
+  <noscript><p class="note notch">Finding copies needs JavaScript.</p></noscript>
+  <script src="/static/add-album.js" defer></script>
+  {% else %}
+  <p class="note notch">This web UI cannot ask Cadence's search server yet: set <code>CADENCE_SERVE_URL</code> and <code>CADENCE_API_KEY</code> for it, the same as for Sync to card.</p>
+  {% endif %}
+</div>
+<script src="/static/add.js" defer></script>
+{% endblock %}

@@ -1,0 +1,16 @@
+{% from "_add_parts.html" import catcard with context %}
+{% set SRC = {'tidal': 'Tidal', 'musicbrainz': 'MusicBrainz', 'ytm': 'YouTube Music'} %}
+<section aria-labelledby="g-cat" class="stack" id="catalog">
+  <h2 id="g-cat" class="grouphead">From the catalogues{% if rows %} <span class="count">{{ rows|length }}</span>{% endif %}</h2>
+  {% if off %}
+    <p class="note notch">This web UI cannot ask the catalogues yet: set <code>CADENCE_SERVE_URL</code> and <code>CADENCE_API_KEY</code> for it, the same as for Sync to card.</p>
+  {% elif error %}
+    <p class="note gold notch" role="alert">{{ error }} <a class="chip notch" href="">Try again</a></p>
+  {% elif rows %}
+    <div class="grid fgrid">{% for r in rows %}{{ catcard(r) }}{% endfor %}</div>
+  {% else %}
+    <p class="note notch">No other albums by that name in the catalogues{% if hidden %}: the {{ hidden }} they know {{ 'is' if hidden == 1 else 'are' }} already above{% endif %}.</p>
+  {% endif %}
+  {% set slow = [] %}{% for k, v in sources.items() if v in ('late', 'busy', 'error', 'skipped') %}{% if slow.append(SRC.get(k, k) ~ (' was slow' if v in ('late', 'busy') else ' was skipped' if v == 'skipped' else ' did not answer')) %}{% endif %}{% endfor %}
+  {% if slow and not error %}<p class="label srcnote">{{ slow|join(', ') }}. <a href="">Search again</a> for a fuller list.</p>{% endif %}
+</section>

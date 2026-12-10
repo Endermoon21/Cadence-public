@@ -1918,7 +1918,7 @@ def cmd_serve(args, conn) -> int:
                   public_url=os.environ.get("CADENCE_PUBLIC_URL"), quality=args.quality,
                   include_variants=args.include_variants, log=lambda m: print(m, file=sys.stderr, flush=True), llm=llm,
                   manual=ManualSources(args.quality if args.quality in LOSSLESS else "LOSSLESS"), adder=tidal_add,
-                  card_builder=CardBuild(), finder=AlbumFinder(tidal_add),
+                  card_builder=CardBuild(), finder=AlbumFinder(tidal_add), suggester=_suggester(tidal_add),
                   trash_root=os.environ.get("CADENCE_TRASH") or None,
                   discography=functools.partial(fetch_discography, quality=args.quality if args.quality in LOSSLESS else "LOSSLESS"))
     httpd = serve(inbox, args.bind, args.port)
@@ -2134,6 +2134,35 @@ def _own_client(make):
             pass
         return client
     return albumsearch.Lazy(build, lambda c: getattr(c, "_owned_conn", None) and c._owned_conn.close())
+
+
+def _suggester(adder: "TidalAdd"):
+    """The Add page's type-ahead for `serve`: Tidal (through its gate), MusicBrainz and YouTube Music, each client opened in
+    the thread that asks it with a ledger connection of its own (for the catalogue caches) and closed after."""
+    from cadence.catalog import suggest
+    from cadence.sources.musicbrainz import MusicBrainz
+    from cadence.sources.ytm import YtmClient
+
+    def own(make):
+        def open_client():
+            conn = db.connect(_db_path())
+            try:
+                return make(conn), conn.close
+            except BaseException:
+                conn.close()
+                raise
+        return open_client
+
+    def tidal():
+        t = _LazyTidal(adder, None)
+        try:
+            return t._cat(), t.close
+        except BaseException:
+            t.close()
+            raise
+    return suggest.Suggester({"tidal": suggest.tidal_fetcher(tidal),
+                              "musicbrainz": suggest.musicbrainz_fetcher(own(lambda c: MusicBrainz(c))),
+                              "ytm": suggest.ytm_fetcher(own(lambda c: YtmClient(conn=c)))})
 
 
 class AlbumFinder:
