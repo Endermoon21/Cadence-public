@@ -69,8 +69,8 @@ def resolve(conn: sqlite3.Connection, ref: str):
     if not found:
         raise MergeError(f"no artist '{ref}' (an id or the exact name)")
     if len(found) > 1:
-        raise MergeError(f"'{ref}' could be more than one artist ({', '.join(f'{r['id']} {r['name']}' for r in found.values())}"
-                         "): use the id")
+        which = ", ".join(f"{r['id']} {r['name']}" for r in found.values())  # nested same quotes need Python 3.12
+        raise MergeError(f"'{ref}' could be more than one artist ({which}): use the id")
     return next(iter(found.values()))
 
 
