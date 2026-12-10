@@ -187,16 +187,17 @@ def _own_visible(r) -> bool:
 
 def plan_missing(conn: sqlite3.Connection, artist_id: int | None = None, release_id: int | None = None,
                  include_variants: bool = False, ext: str = ".flac", scope: str = "partial",
-                 upgrade_lossy: bool = False) -> Plan:
+                 upgrade_lossy: bool = False, ignore_owned: bool = False) -> Plan:
     """Ledger ids in, a `Plan` out. `upgrade_lossy` plans instead the clusters whose only files are lossy (a lossless
     copy goes beside the lossy file; `cadence upgrade`): owned then means a file not known to be lossy, variants are
     included (the owner has the file), scope is ignored, and clusters with no file at all are left out of every bucket. `release_id` limits the plan to the clusters on that release (an explicit request,
     so `scope` does not apply; the chosen track may still sit on another edition). Only artists with tidal_match
     auto/manual are planned; the clusters of any other artist are owned or skipped (R_ARTIST_UNMATCHED).
-    Ownership is the ledger's links and nothing else (see the module docstring)."""
+    Ownership is the ledger's links and nothing else (see the module docstring). `ignore_owned` plans owned clusters
+    too (owned stays 0): the DSD copy (fetch/dsd_copy.py) is kept beside the library, so a FLAC owns nothing there."""
     if scope not in ("partial", "all"):
         raise ValueError("scope must be 'partial' or 'all'")
-    owned = _owned_clusters(conn, False if upgrade_lossy else None)
+    owned = set() if ignore_owned else _owned_clusters(conn, False if upgrade_lossy else None)
     lossy_only = _owned_clusters(conn, True) - owned if upgrade_lossy else None
     if upgrade_lossy:
         include_variants, scope = True, "all"
