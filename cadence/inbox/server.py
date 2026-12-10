@@ -61,6 +61,11 @@
                                 find/get and search/grab share ONE first-in-first-out download queue (at most DOWNLOAD_QUEUE_MAX,
                                 else 503); their 202 answers carry "position" (downloads ahead of this one, 0 = next), and
                                 GET /find/job/<id> and GET /jobs/<id> show "state", "position" (while queued) and "queue_length".
+  GET  /suggest?q=&kind=album|artist[&artist=][&limit=]
+                                cookie or Bearer: type-ahead names from Tidal, MusicBrainz and YouTube Music for the koi Add
+                                page (catalog/suggest.py): {"results": [{kind, title, artist, year, type | name, detail,
+                                sources, score}], "sources": {name: ok|late|busy|skipped|error}}. Read-only; answers within
+                                a few seconds with whatever arrived; 429 when too many are in flight.
   POST /card/build              cookie: build the card copy from the ticks now (card build --execute --prune, in the
                                 background, one at a time); GET /card/build: its progress. The Mac copies it to the
                                 card when the card is plugged in.
@@ -312,7 +317,8 @@ class Inbox:
     def __init__(self, connect: Callable[[], sqlite3.Connection], api_key: str, *, run_fetch, notifier=None,
                  public_url: str | None = None, quality: str, include_variants: bool = False, log=print, llm=None,
                  manual=None, adder=None, card_builder=None, finder=None, trash_root: str | None = None,
-                 library: str | None = None, discography=None):
+                 library: str | None = None, discography=None, suggester=None):
+        self.suggester = suggester  # catalog.suggest.Suggester (GET /suggest, the Add page's type-ahead), or None: not set up
         self.discography = discography  # cli.fetch_discography(conn, artist_id, types, cancel=, stage=, out=) -> dict, or None: /artist/queue says so
         self.trash_root = trash_root  # the quarantine folder (CADENCE_TRASH), or None: /lossy and /trash then say so
         self.library = library  # the library folder; None: CADENCE_LIBRARY from the environment, read when it is needed
@@ -1915,6 +1921,19 @@ def make_handler(inbox: Inbox):
                     return self._send(200, {"sources": inbox.source_status()})
                 job = inbox.add_job(int(_ADD_JOB.match(url.path).group(1)))
                 return self._send(200, job) if job else self._send(404, {"error": "no such job"})
+            if url.path == "/suggest":  # the koi Add page's type-ahead (forwarded by the web UI with the Bearer key)
+                if not self._ui_ok():
+                    return self._send(401, {"error": "unauthorized"})
+                if inbox.suggester is None:
+                    return self._send(503, {"error": "suggestions are not set up on this server"})
+                qs = parse_qs(url.query)
+                one = lambda k: (qs.get(k) or [None])[0]  # noqa: E731
+                raw = one("limit") or "8"
+                if not _DIGITS.fullmatch(raw) or len(raw) > 3:
+                    return self._send(400, {"error": "limit must be a number"})
+                limit = int(raw)
+                return self._send(*inbox.suggester.suggest(one("kind") or "album", one("q"), artist=one("artist"),
+                                                           limit=limit, budget=6.0 if limit > 8 else None))
             if url.path == "/find" or _FIND_JOB.match(url.path):
                 if not self._ui_ok():
                     return self._html(401, _LOCKED) if url.path == "/find" else self._send(401, {"error": "unauthorized"})

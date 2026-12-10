@@ -167,7 +167,7 @@ def test_library_sorts_aligns_and_adds_chips(seeded):
     assert 'aria-sort="descending"' in html and 'class="pct"' in html and 'data-label="Lossy"' in html
     assert c.get("/library/rows?sort=unmatched").status_code == 200
     assert 'href="/library?filter=lossy"' in c.get("/").text and 'class="tile' in c.get("/").text    # inbox tiles are links
-    assert "Already swimming here" in c.get("/add").text and "Already swimming here" not in c.get("/add?q=a").text
+    assert "Cast a line" in c.get("/add").text and "Cast a line" not in c.get("/add?q=a").text
 
 
 def test_activity_stages_held_page_and_helpers(tmp_path):
@@ -298,3 +298,138 @@ def test_fiio_page_card_never_seen(seeded):
     conn.close()
     r = TestClient(create_app(seeded)).get("/fiio")
     assert r.status_code == 200 and "Fresh" in r.text and "under a minute" not in r.text and "never seen" in r.text
+
+
+class _FakeServe:
+    """Stands in for cadence serve's GET /suggest (serve_link.ServeLink)."""
+
+    def __init__(self, results=None, code=200, error=None):
+        self.calls, self.results, self.code, self.error = [], results or [], code, error
+
+    def get(self, path, params=None, timeout=10):
+        from cadence.web.serve_link import ServeError
+        self.calls.append((path, dict(params or {})))
+        if self.error:
+            raise ServeError(self.error)
+        return self.code, ({"results": self.results, "sources": {"musicbrainz": "ok", "ytm": "late"}} if self.code == 200
+                           else {"error": "too busy"})
+
+
+def test_find_an_album_is_the_first_page_of_add_with_library_groups(seeded):
+    c = TestClient(create_app(seeded, serve_link=None))
+    html = c.get("/add").text
+    assert 'aria-current="page">' in html and "Find an album" in html and "Add an artist" in html
+    assert 'role="combobox"' in html and 'data-suggest="album"' in html and "/static/add.js" in html
+    html = c.get("/add", params={"q": "beta"}).text
+    assert "Results for" in html and "Beta" in html and 'href="/album/' in html
+    assert "1 editions" not in html                                   # editions fold into one card per artist
+    html = c.get("/add", params={"artist": "Artist 2", "album": "Gamma"}).text
+    assert "Artist 2 – Gamma" in html and "exact album" in html and "Beta" not in html.split("Results for")[1]
+    html = c.get("/add", params={"artist": "Artist 2"}).text          # an artist pick: their albums and their page
+    assert "Open artist page" in html and "Alpha" in html
+    html = c.get("/add", params={"artist": "Nobody Here"}).text
+    assert "NOT IN YOUR LIBRARY YET" in html and "/add/artist?q=Nobody%20Here" in html
+    assert "cannot ask the catalogues yet" in c.get("/add", params={"q": "zzzz-nothing"}).text
+
+
+def test_library_suggestions_are_instant_and_read_only(seeded):
+    import os
+    before = os.path.getmtime(seeded)
+    c = TestClient(create_app(seeded, serve_link=None))
+    rows = c.get("/api/suggest/library", params={"q": "gam"}).json()["results"]
+    albums = [r for r in rows if r["kind"] == "album"]
+    assert albums and all("Gamma" in r["title"] for r in albums) and {"own", "id", "key", "artist"} <= set(albums[0])
+    rows = c.get("/api/suggest/library", params={"q": "artist 2"}).json()["results"]
+    assert any(r["kind"] == "artist" and r["name"] == "Artist 2" for r in rows)
+    assert c.get("/api/suggest/library", params={"q": "  "}).json() == {"results": []}
+    assert c.get("/api/suggest/catalog", params={"q": "gamma"}).json() == {"results": [], "off": True}
+    assert os.path.getmtime(seeded) == before
+
+
+def test_catalogue_suggestions_go_through_serve_and_add_artists_from_the_credits(seeded):
+    fake = _FakeServe([{"kind": "album", "title": "Harvest", "artist": "Neil Young", "year": "1972", "type": "album",
+                        "sources": ["tidal", "musicbrainz", "<b>"], "score": 1.2}])
+    c = TestClient(create_app(seeded, serve_link=fake))
+    assert c.get("/api/suggest/catalog", params={"q": "ne"}).json()["results"] == []     # under 3 characters: not asked
+    assert fake.calls == []
+    out = c.get("/api/suggest/catalog", params={"q": "neil yo"}).json()
+    assert fake.calls == [("/suggest", {"kind": "album", "q": "neil yo", "limit": 8})]
+    assert out["results"][0]["title"] == "Harvest" and out["results"][0]["key"] == "neil young|harvest"
+    assert {"kind": "artist", "name": "Neil Young", "detail": None, "sources": ["tidal", "musicbrainz", "<b>"]} in out["results"]
+    assert "error" in TestClient(create_app(seeded, serve_link=_FakeServe(error="Could not reach"))).get(
+        "/api/suggest/catalog", params={"q": "harvest"}).json()
+
+
+def test_catalogue_results_drop_albums_the_ledger_has_and_say_which_source_was_slow(seeded):
+    fake = _FakeServe([{"title": "Gamma", "artist": "Artist 2", "sources": ["ytm"]},
+                       {"title": "Harvest", "artist": "Neil Young", "year": "1972", "type": "album", "sources": ["tidal", "ytm"]}])
+    c = TestClient(create_app(seeded, serve_link=fake))
+    html = c.get("/add/catalog", params={"q": "gamma"}).text
+    assert "Harvest" in html and "Gamma" not in html.split("From the catalogues")[1].split("Harvest")[0]
+    assert "YouTube Music was slow" in html and "8765/find?artist=Neil%20Young&amp;album=Harvest" in html
+    assert fake.calls[-1] == ("/suggest", {"kind": "album", "limit": 24, "q": "gamma", "artist": None})
+    c.get("/add/catalog", params={"artist": "Neil Young", "album": "Harvest"})
+    assert fake.calls[-1][1] == {"kind": "album", "limit": 24, "q": "Harvest", "artist": "Neil Young"}
+    html = c.get("/add/catalog", params={"artist": "Neil Young"}).text   # an artist: only that artist's albums
+    assert "Harvest" in html
+    html = c.get("/add/catalog", params={"artist": "Someone Else"}).text
+    assert "Harvest" not in html
+    assert "too busy" in TestClient(create_app(seeded, serve_link=_FakeServe(code=503))).get("/add/catalog?q=x").text
+    html = TestClient(create_app(seeded, serve_link=None)).get("/add/catalog?q=x").text
+    assert "CADENCE_SERVE_URL" in html and "<html" not in html
+
+
+def test_add_downloads_strip_shows_the_download_line(tmp_path):
+    from cadence.ledger import db
+    path = tmp_path / "c.db"
+    conn = db.connect(path); db.migrate(conn)
+    c = TestClient(create_app(str(path), serve_link=None))
+    assert 'id="dlstrip" hidden' in c.get("/add/downloads").text
+    conn.execute("INSERT INTO job(kind, target, stage, state) VALUES ('fetch', 'Neil Young - Harvest', 'downloading 3/10', 'running')")
+    conn.execute("INSERT INTO job(kind, target, stage, state) VALUES ('fetch', 'Joni Mitchell - Blue', 'waiting in line (#1)', 'queued')")
+    conn.commit()
+    html = c.get("/add").text
+    assert "DOWNLOADS" in html and "1 running" in html and "1 waiting" in html and "Neil Young - Harvest" in html
+    assert 'aria-valuenow="30"' in html and 'data-cancel-job="' in html and 'hx-trigger="every 4s"' in html
+
+
+def test_add_an_artist_tab(seeded):
+    c = TestClient(create_app(seeded, serve_link=None))
+    html = c.get("/add/artist").text
+    assert 'data-suggest="artist"' in html and "Who should swim here?" in html
+    html = c.get("/add/artist", params={"q": "artist"}).text
+    assert "Already in your library" in html and 'href="/artist/' in html and "8765/add" in html
+
+
+def test_serve_link_keeps_the_key_out_of_errors_and_refuses_redirects(monkeypatch):
+    import http.server
+    import threading
+    from cadence.web.serve_link import ServeError, ServeLink
+
+    seen = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append((self.path, self.headers.get("Authorization")))
+            if self.path.startswith("/go"):
+                self.send_response(302); self.send_header("Location", "http://example.invalid/"); self.end_headers(); return
+            body = b'{"results": []}'
+            self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    httpd = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        link = ServeLink(f"http://127.0.0.1:{httpd.server_address[1]}", "secret-key-123")
+        assert link.get("/suggest", {"q": "a b", "artist": None}) == (200, {"results": []})
+        assert seen[-1] == ("/suggest?q=a+b", "Bearer secret-key-123")
+        code, _ = link.get("/go")
+        assert code == 302 and len(seen) == 2                       # not followed
+        with pytest.raises(ServeError) as e:
+            ServeLink("http://127.0.0.1:9", "secret-key-123").get("/suggest")
+        assert "secret" not in str(e.value) and "127.0.0.1" not in str(e.value)
+    finally:
+        httpd.shutdown()
+    assert ServeLink.from_env({"CADENCE_SERVE_URL": "ftp://x", "CADENCE_API_KEY": "k"}) is None
+    assert ServeLink.from_env({"CADENCE_SERVE_URL": "http://x:8765"}) is None

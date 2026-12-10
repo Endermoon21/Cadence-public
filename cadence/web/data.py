@@ -738,3 +738,112 @@ def random_artist(conn: sqlite3.Connection | None) -> int | None:
     rows = artist_index(conn)
     pool = [r for r in rows if r["missing"]] or rows
     return random.choice(pool)["id"] if pool else None
+
+
+# ---- Add: find an album (library side; the catalogue side is forwarded to `cadence serve`, see serve_link.py) ----
+
+FIND_SCAN_MAX = 3000   # ledger releases looked at for one search (the text filter runs in Python after a LIKE prefilter)
+FIND_MAX = 48          # releases shown
+
+
+def _like(token: str) -> str:
+    return "%" + token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def find_releases(conn: sqlite3.Connection | None, q: str = "", artist: str | None = None, album: str | None = None,
+                  limit: int = FIND_MAX) -> list[dict]:
+    """Ledger releases (role own, not hidden) for the Add page, editions of one album folded into one row (the edition you
+    own most of). Free text `q` must have every word in "artist title"; with `artist` (and `album`) the artist must be that
+    artist (same normalised name) and the title must hold the album's words. Each row: id, title, artist, artist_id, date,
+    year, type, editions, key (catalog.suggest.album_key, to drop the same album from the catalogue results) and the
+    ownership dot fields (own: all/some/none, owned, total, q, q_label)."""
+    from cadence.catalog.suggest import album_key
+    from cadence.identity.normalize import fold, norm_artist
+    if conn is None:
+        return []
+    want_artist = norm_artist(artist) if artist else ""
+    words = fold(album if artist else q).split() if (album or not artist) else []
+    probe = max(words, key=len) if words else want_artist
+    if not probe:
+        return []
+    col = "a.norm_name" if not words else ("r.norm_title" if artist else None)
+    if col:
+        where, args = f"{col} LIKE ? ESCAPE '\\'", [_like(probe)]
+    else:
+        where, args = "(r.norm_title LIKE ? ESCAPE '\\' OR a.norm_name LIKE ? ESCAPE '\\')", [_like(probe)] * 2
+    rows = conn.execute(
+        "SELECT r.id, r.title, r.type, r.release_date AS date, a.id AS artist_id, a.name AS artist FROM release r "
+        f"JOIN artist a ON a.id = r.artist_id WHERE r.role = 'own' AND r.hidden_reason IS NULL AND {where} "
+        "ORDER BY r.id LIMIT ?", args + [FIND_SCAN_MAX]).fetchall()
+    hits = []
+    for r in rows:
+        if want_artist and norm_artist(r["artist"]) != want_artist:
+            continue
+        text = fold(f"{r['title']}" if artist else f"{r['artist']} {r['title']}").split()
+        if words and not all(any(t.startswith(w) for t in text) for w in words):
+            continue
+        hits.append(dict(r))
+    facts = _release_facts(conn, [h["id"] for h in hits])
+    groups: dict[tuple, dict] = {}
+    for h in hits:
+        h.update(_dot(facts[h["id"]]))
+        h["year"] = (h["date"] or "")[:4] or None
+        h["key"] = "|".join(album_key(h["artist"], h["title"]))
+        g = groups.get((h["artist_id"], h["key"]))
+        if g is None:
+            groups[(h["artist_id"], h["key"])] = {**h, "editions": 1}
+            continue
+        g["editions"] += 1
+        if (h["owned"], h["q"] or 0, h["total"]) > (g["owned"], g["q"] or 0, g["total"]):
+            groups[(h["artist_id"], h["key"])] = {**h, "editions": g["editions"]}
+    out = list(groups.values())
+    if album:  # a picked album: the album itself (any edition) when the ledger has it, not every title that holds its words
+        same = [h for h in out if h["key"].split("|", 1)[1] == album_key("", album)[1]]
+        out = same or out
+    fq = fold(album or q or "")
+
+    def rank(h):
+        exact = fold(h["title"]) == fq or fold(f"{h['artist']} {h['title']}") == fq
+        return (not exact, {"album": 0, "ep": 1, "compilation": 2, "single": 3}.get(h["type"], 4), len(h["title"]),
+                -(int(h["year"] or 0)))
+    out.sort(key=rank)
+    return out[:limit]
+
+
+def find_artists(conn: sqlite3.Connection | None, q: str, limit: int = 4) -> list[dict]:
+    """Ledger artists whose name holds every word of q (a name that starts with it first): id, name, releases."""
+    from cadence.identity.normalize import fold, norm_artist
+    if conn is None or not fold(q):
+        return []
+    words = fold(q).split()
+    rows = conn.execute("SELECT a.id, a.name, (SELECT COUNT(*) FROM release r WHERE r.artist_id = a.id AND r.role = 'own' "
+                        "AND r.hidden_reason IS NULL) AS releases FROM artist a WHERE a.norm_name LIKE ? ESCAPE '\\' LIMIT 400",
+                        (_like(max(words, key=len)),)).fetchall()
+    fq, nq = fold(q), norm_artist(q)
+    out = [dict(r) for r in rows if all(any(t.startswith(w) for t in fold(r["name"]).split()) for w in words)]
+    out.sort(key=lambda r: (norm_artist(r["name"]) != nq, not fold(r["name"]).startswith(fq), -r["releases"], r["name"].lower()))
+    return out[:limit]
+
+
+def add_suggest_library(conn: sqlite3.Connection | None, q: str) -> list[dict]:
+    """The instant half of the Add page's type-ahead: up to 5 albums and 3 artists already in the ledger."""
+    out = [{"kind": "album", "title": r["title"], "artist": r["artist"], "year": r["year"], "type": r["type"],
+            "key": r["key"], "own": r["own"], "owned": r["owned"], "total": r["total"], "id": r["id"]}
+           for r in find_releases(conn, q, limit=5)]
+    out += [{"kind": "artist", "name": a["name"], "id": a["id"], "releases": a["releases"]} for a in find_artists(conn, q, 3)]
+    return out
+
+
+def add_downloads(conn: sqlite3.Connection | None) -> dict:
+    """The Add page's downloads strip: downloads running or waiting (the serve download line's `job` rows) and the last
+    few that finished. {"jobs": [...], "recent": [...], "busy": bool}; each job as on the Activity page."""
+    act = activity(conn, limit=12)
+    jobs = [j for j in act["jobs"] if j["kind"] == "fetch"]
+    recent = [j for j in act["recent"] if j["kind"] == "fetch"][:4]
+    return {"jobs": jobs, "recent": recent, "busy": bool(act["jobs"]), "stages": act["stages"]}
+
+
+def fold_eq(a: str | None, b: str | None) -> bool:
+    """The same artist name once normalised ("The Beatles" == "beatles")."""
+    from cadence.identity.normalize import norm_artist
+    return bool(a and b) and norm_artist(a) == norm_artist(b)

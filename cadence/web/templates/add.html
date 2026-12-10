@@ -1,38 +1,73 @@
 {% extends "base.html" %}
 {% from "_pond.html" import empty with context %}
-{% block title %}Add · Cadence{% endblock %}
+{% from "_add_parts.html" import tabs, finder, libcard, skeleton with context %}
+{% block title %}{% if asked %}{{ shown }} · {% endif %}Find an album · Cadence{% endblock %}
 {% block body %}
-<div class="content">
-  <h1 style="font-size:36px;text-shadow:4px 4px 0 var(--pond-deep)">Add</h1>
-  <form class="searchbar" role="search" action="/add" style="max-width:none">
-    <label class="sr-only" for="q">Search your library</label>
-    <input id="q" name="q" type="search" value="{{ q }}" placeholder="Artist already in your library" autocomplete="off" autofocus>
-    <button class="btn notch bevel press" type="submit">Search my library</button>
-  </form>
-  <p><a class="btn notch bevel press" href="http://{{ request.url.hostname }}:8765/add" title="Find a new artist on Tidal and add them to your library">+ Add a new artist from Tidal</a></p>
-  <p style="font-size:14px;opacity:.85;margin-top:-6px">For artists not in your library yet. Downloads come from Tidal, with Soulseek and OrpheusDL as backups.</p>
-  {% if q %}
-    {% if hits %}
-    <section class="grid" aria-label="Results">
-      {% for r in hits %}
-      <a class="card notch bevel" href="/artist/{{ r.artist_id }}" style="text-decoration:none;color:var(--foam)">
-        <span class="tag">ARTIST</span><h3>{{ r.artist }}</h3>
-        <p>{{ r.recordings_owned }} of {{ r.recordings_total }} recordings owned</p>
-      </a>
-      {% endfor %}
-    </section>
-    {% else %}
-      {% call empty("Nothing by that name", "pond") %}<p>No artist called “{{ q }}” is in your library yet. Add them with “Add a new artist from Tidal” above.</p>{% endcall %}
-    {% endif %}
-  {% else %}
+<div class="content addpage">
+  <header class="addhead">
+    <h1>Add</h1>
+    {{ tabs('album') }}
+  </header>
+
+  {{ finder('/add', shown, 'album', 'An album or an artist, like Harvest or Neil Young', 'Find an album or an artist') }}
+
+  {% include "_add_downloads.html" %}
+
+  {% if not asked %}
     {% call empty("Cast a line", "reeds") %}
-      <p>Search the artists already in your ledger. To bring in a new artist, use “Add a new artist from Tidal”: it asks for your Cadence key once, adds the artist from Tidal and syncs their catalogue. Nothing is downloaded until you grab or request it.</p>
+      <p>Type an album or an artist. Names from your library show up at once, and Tidal, MusicBrainz and YouTube Music fill in the rest as you type. Pick one to search for it.</p>
     {% endcall %}
     {% if pond_artists %}
-    <section aria-labelledby="inpond"><h2 id="inpond" style="font-size:20px;margin:6px 0 10px">Already swimming here</h2>
-      <div class="chips">{% for a in pond_artists %}<a class="chip notch" href="/artist/{{ a.id }}">{{ a.name }}{% if a.missing %} &middot; {{ a.missing }} missing{% endif %}</a>{% endfor %}</div>
+    <section aria-labelledby="gaps"><h2 id="gaps" class="grouphead">Artists with gaps</h2>
+      <div class="chips">{% for a in pond_artists %}<a class="chip notch" href="/add?artist={{ a.name|urlencode }}">{{ a.name }}<b>{{ a.missing }} missing</b></a>{% endfor %}</div>
     </section>
+    {% endif %}
+  {% else %}
+    <p class="resultline" role="status">Results for <strong>{{ shown }}</strong>{% if artist and album %} <span class="label">exact album</span>{% elif artist %} <span class="label">artist</span>{% endif %}
+      <a class="chip notch" href="/add" aria-label="Clear the search">Clear</a></p>
+
+    {% if artist and not album %}
+      {% if artist_hit %}
+      <article class="artistbar notch bevel">
+        <div><span class="tag">IN YOUR LIBRARY</span><h2>{{ artist_hit.name }}</h2><p>{{ artist_hit.releases }} release{{ '' if artist_hit.releases == 1 else 's' }} in the ledger.</p></div>
+        <a class="btn ghost notch bevel press" href="/artist/{{ artist_hit.id }}">Open artist page</a>
+      </article>
+      {% else %}
+      <article class="artistbar gold notch bevel">
+        <div><span class="tag">NOT IN YOUR LIBRARY YET</span><h2>{{ artist }}</h2><p>Add them to follow new releases and fill in their discography.</p></div>
+        <a class="btn notch bevel press" href="/add/artist?q={{ artist|urlencode }}">Add {{ artist }}</a>
+      </article>
+      {% endif %}
+    {% endif %}
+
+    {% if owned %}
+    <section aria-labelledby="g-owned" class="stack">
+      <h2 id="g-owned" class="grouphead">In your library <span class="count">{{ owned|length }}</span></h2>
+      <div class="grid fgrid">{% for r in owned %}{{ libcard(r, show_artist=not artist or album) }}{% endfor %}</div>
+    </section>
+    {% endif %}
+
+    {% if known %}
+    <section aria-labelledby="g-known" class="stack">
+      <h2 id="g-known" class="grouphead">Known to Cadence, not owned <span class="count">{{ known|length }}</span></h2>
+      <div class="grid fgrid">{% for r in known %}{{ libcard(r, show_artist=not artist or album) }}{% endfor %}</div>
+    </section>
+    {% endif %}
+
+    {% set qs = ('artist=' ~ (artist|urlencode) ~ ('&album=' ~ (album|urlencode) if album else '')) if artist else ('q=' ~ (q|urlencode)) %}
+    <section aria-labelledby="g-cat" class="stack" id="catalog" hx-get="/add/catalog?{{ qs }}" hx-trigger="load" hx-swap="outerHTML">
+      <h2 id="g-cat" class="grouphead">From the catalogues</h2>
+      {% if serve_ok %}
+      <p class="label asking" role="status">Asking Tidal, MusicBrainz and YouTube Music&hellip;</p>
+      <div class="grid fgrid">{{ skeleton(4) }}</div>
+      {% endif %}
+      <noscript><p>The catalogue results need JavaScript.</p></noscript>
+    </section>
+
+    {% if not owned and not known and not serve_ok %}
+      {% call empty("Nothing in the pond by that name", "pond") %}<p>Nothing in your library matches “{{ shown }}”, and this server cannot ask the catalogues yet (CADENCE_SERVE_URL and CADENCE_API_KEY are not set for the web UI).</p>{% endcall %}
     {% endif %}
   {% endif %}
 </div>
+<script src="/static/add.js" defer></script>
 {% endblock %}

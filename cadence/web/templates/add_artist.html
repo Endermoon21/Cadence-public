@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% from "_pond.html" import empty with context %}
+{% from "_add_parts.html" import tabs, finder with context %}
+{% block title %}Add an artist · Cadence{% endblock %}
+{% block body %}
+<div class="content addpage">
+  <header class="addhead">
+    <h1>Add</h1>
+    {{ tabs('artist') }}
+  </header>
+
+  {{ finder('/add/artist', q, 'artist', 'An artist, like Joni Mitchell', 'Find an artist') }}
+
+  {% include "_add_downloads.html" %}
+
+  {% if q %}
+    {% if hits %}
+    <section aria-labelledby="a-lib" class="stack">
+      <h2 id="a-lib" class="grouphead">Already in your library <span class="count">{{ hits|length }}</span></h2>
+      <div class="grid">
+        {% for a in hits %}
+        <a class="card notch bevel artistcard" href="/artist/{{ a.id }}">
+          <span class="tag">ARTIST</span><h3>{{ a.name }}</h3>
+          <p>{{ a.releases }} release{{ '' if a.releases == 1 else 's' }} in the ledger</p>
+        </a>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+    <article class="artistbar{{ '' if hits else ' gold' }} notch bevel">
+      <div><span class="tag">{{ 'SOMEONE ELSE?' if hits else 'NOT IN YOUR LIBRARY YET' }}</span><h2>Add {{ q }} from Tidal</h2>
+        <p>Cadence adds the artist and syncs their catalogue. Nothing downloads until you ask. The discography box arrives here in the next step of this rework.</p></div>
+      <a class="btn notch bevel press" href="http://{{ request.url.hostname }}:8765/add" target="_blank" rel="noopener">Open Add on Tidal<span aria-hidden="true">&nbsp;&#8599;</span><span class="sr-only"> (opens a new tab)</span></a>
+    </article>
+  {% else %}
+    {% call empty("Who should swim here?", "reeds") %}
+      <p>Search for an artist. Ones you already have show up at once; new ones come from Tidal, MusicBrainz and YouTube Music.</p>
+    {% endcall %}
+  {% endif %}
+</div>
+<script src="/static/add.js" defer></script>
+{% endblock %}

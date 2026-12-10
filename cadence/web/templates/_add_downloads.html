@@ -1,0 +1,32 @@
+{# The Add page's downloads strip: what serve's download line is doing, so a grab is visible where it was started. #}
+{% set running = dl.jobs|selectattr('state', 'eq', 'running')|list %}
+{% set waiting = dl.jobs|selectattr('state', 'eq', 'queued')|list %}
+{% if dl.jobs or dl.recent %}
+<aside id="dlstrip" class="dlstrip notch bevel" aria-label="Downloads" hx-get="/add/downloads" hx-trigger="every {{ '4s' if dl.busy else '15s' }}" hx-swap="outerHTML">
+  <div class="dl-head">
+    <span class="tag">DOWNLOADS</span>
+    <span class="label" aria-live="polite">{% if dl.jobs %}{{ running|length }} running{% if waiting %} &middot; {{ waiting|length }} waiting{% endif %}{% else %}nothing running{% endif %}</span>
+    <a class="label dl-all" href="/activity">All activity &rarr;</a>
+  </div>
+  {% if dl.jobs %}
+  <ul class="dl-list">
+    {% for j in dl.jobs[:3] %}
+    {% set indet = j.step is none and j.pct is none and j.state == 'running' %}
+    {% set pct = 0 if j.state != 'running' else (((j.step + 1) * 100 // dl.stages|length) if j.step is not none else (j.pct or 0)) %}
+    <li class="dl-row{{ ' stalled' if j.stalled }}">
+      <span class="dl-name">{{ j.target }}</span>
+      <span class="label dl-stage">{{ ('#' ~ j.place ~ ' in line') if j.place else ('no update for ' ~ (j.idle|ago)) if j.stalled else j.stage }}</span>
+      <div class="meter thin{{ ' run' if j.state == 'running' and not j.stalled and not indet }}{{ ' indet' if indet }}" role="{{ 'progressbar' if indet else 'meter' }}" aria-label="{{ j.target }}" aria-valuemin="0" aria-valuemax="100"{% if not indet %} aria-valuenow="{{ pct }}"{% endif %}><i{% if not indet %} style="width:{{ pct }}%"{% endif %}></i></div>
+      {% if j.cancellable %}<button class="chip notch" type="button" data-cancel-job="{{ j.id }}"{% if j.cancelling %} disabled{% endif %}>{{ 'Cancelling&hellip;'|safe if j.cancelling else 'Cancel' }}</button>{% endif %}
+    </li>
+    {% endfor %}
+    {% if dl.jobs|length > 3 %}<li class="label dl-more"><a href="/activity">{{ dl.jobs|length - 3 }} more on Activity</a></li>{% endif %}
+  </ul>
+  {% else %}
+  <ul class="dl-list done">
+    {% for j in dl.recent[:2] %}<li class="dl-row"><span class="badge notch {{ 'b-owned' if j.state == 'done' else 'b-lossy' if j.state == 'failed' else 'b-unknown' }}">{{ j.state }}</span><span class="dl-name">{{ j.target }}</span><span class="label">{{ j.idle|ago }} ago</span></li>{% endfor %}
+  </ul>
+  {% endif %}
+</aside>
+{% else %}<div id="dlstrip" hidden hx-get="/add/downloads" hx-trigger="every 15s" hx-swap="outerHTML"></div>
+{% endif %}
