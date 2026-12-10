@@ -122,11 +122,11 @@ def execute(conn: sqlite3.Connection, rid: int, run_fetch: Callable[[sqlite3.Con
             _notify(notifier, "Fetch failed", f"{row['text']}: {result['error']}", tags=["warning"])
         return result
     keys = ("placed", "exists", "conflict", "held_lossy", "no_lossless", "via_fallback", "blocked", "failed",
-            "unrecorded", "stopped")
+            "unrecorded", "stopped", "tidal_skipped")
     result = {k: res.get(k) for k in keys if res.get(k) not in (None, 0)}
     result["remaining"] = len(res.get("remaining") or [])
     result["approved"], result["attempted"] = len(approved), len(items)
-    state = "done" if not res.get("stopped") and not res.get("failed") else "failed"
+    state = "done" if not res.get("stopped") and not res.get("failed") and not res.get("tidal_skipped") else "failed"
     store.set_state(conn, rid, state, result)
     log_event(conn, f"request.{state}", str(rid), f"Request {rid} ran: {result}", result)
     conn.commit()
@@ -136,6 +136,8 @@ def execute(conn: sqlite3.Connection, rid: int, run_fetch: Callable[[sqlite3.Con
                                                          "blocked", "failed") if res.get(k)]
         if res.get("stopped"):
             parts.append(f"stopped: {res['stopped']}")
+        if res.get("tidal_skipped"):  # soulseek-first left misses without asking Tidal
+            parts.append(f"Tidal was not asked ({res['tidal_skipped']})")
         _notify(notifier, "Fetch finished" if state == "done" else "Fetch needs a look",
                 f"{row['text']}: " + ", ".join(parts), tags=["tada" if state == "done" else "warning"])
     return result

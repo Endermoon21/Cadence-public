@@ -1,4 +1,4 @@
-"""What goes on the FiiO card: checkbox rules per artist and per album, and the plan they make against the budget.
+"""What goes on the player's card (the current device, cadence/card/devices.py): checkbox rules per artist and per album, and the plan they make against the budget.
 
 The unit is the library's own folder layout (`Artist/Album/NN - Title.ext`): an artist is the first folder of a file's
 path, an album its parent folder. That is what the card scripts copy, and it covers files that were never linked to a
@@ -8,18 +8,20 @@ because the library is bigger than the card).
 The plan fills the budget in order: albums checked one by one, then albums checked through their artist, then albums
 included only by the default; alphabetical within each. An album that does not fit is listed as "won't fit" and the
 smaller ones after it still get their turn. Nothing here touches a card: the plan and its manifest are what a card
-agent would copy, and copying never deletes."""
+agent would copy, and copying never deletes.
+
+Podcasts ride along (cadence/podcasts.py): a registered show is ticked per player and only whole, and it is filled into
+the budget AFTER the music, so the music plan never changes because of them. card_pick's CHECK only allows the scopes
+artist and album (no migration for this), so a ticked show is the setting `card.<device>.podcast.<folder>` = '1'."""
 from __future__ import annotations
 
 import re
 import sqlite3
 from dataclasses import dataclass
 
+from cadence.card import devices
 from cadence.ledger.db import get_setting, log_event, set_setting
 
-PROFILE = "fiio"
-DEFAULT_KEY = "card.default"
-BUDGET_KEY = "card.budget"
 _RANK = {"album": 0, "artist": 1, "default": 2}
 _SIZE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([KMGT]?)(i?B?)?\s*$", re.I)
 
@@ -49,14 +51,23 @@ def split(path: str) -> tuple[str, str]:
     return artist, ("/".join(parts[:2]) if len(parts) > 2 else artist)
 
 
+def _profile(conn) -> str:
+    """The ledger profile of card_pick rows: the current device's id."""
+    return devices.device(conn).id
+
+
+def _key(conn, name: str) -> str:
+    return devices.setting_key(devices.device(conn), name)
+
+
 def default_mode(conn) -> str:
-    return get_setting(conn, DEFAULT_KEY) or "exclude"
+    return get_setting(conn, _key(conn, "default")) or "exclude"
 
 
 def set_default(conn, mode: str) -> None:
     if mode not in ("include", "exclude"):
         raise PickError("default must be include or exclude")
-    set_setting(conn, DEFAULT_KEY, mode)
+    set_setting(conn, _key(conn, "default"), mode)
     log_event(conn, "card.default", None, f"Card default: {mode} anything without a rule", {"mode": mode})
     conn.commit()
 
@@ -79,24 +90,24 @@ def human(n: int | None) -> str:
     return f"{n:.2f} TiB"
 
 
-DEFAULT_BUDGET = 115 * 1024 ** 3  # the owner's 128 GB card shows about 119 GiB on exFAT; ~4 GiB stays free
+DEFAULT_BUDGET = devices.DEVICES["fiio"].default_budget  # the FiiO's (128 GB card); each device has its own default
 
 
 def budget(conn) -> int | None:
-    """Bytes to fill: the setting, else DEFAULT_BUDGET; 'none' means no limit."""
-    v = get_setting(conn, BUDGET_KEY)
+    """Bytes to fill: the device's setting, else the device's default_budget; 'none' means no limit."""
+    v = get_setting(conn, _key(conn, "budget"))
     if v == "none":
         return None
-    return int(v) if v else DEFAULT_BUDGET
+    return int(v) if v else devices.device(conn).default_budget
 
 
 def set_budget(conn, size: int | None) -> None:
     if size is None:
-        set_setting(conn, BUDGET_KEY, "none")
+        set_setting(conn, _key(conn, "budget"), "none")
     else:
         if size <= 0:
             raise PickError("budget must be more than 0")
-        set_setting(conn, BUDGET_KEY, str(size))
+        set_setting(conn, _key(conn, "budget"), str(size))
     log_event(conn, "card.budget", None, f"Card budget: {human(size)}", {"bytes": size})
     conn.commit()
 
@@ -118,7 +129,7 @@ def albums(conn: sqlite3.Connection) -> list[Album]:
                                  prof)
         a.lossy += r["lossy"] == 1
     rules = {(r["scope"], r["key"]): r["mode"] for r in conn.execute(
-        "SELECT scope, key, mode FROM card_pick WHERE profile = ?", (PROFILE,))}
+        "SELECT scope, key, mode FROM card_pick WHERE profile = ?", (_profile(conn),))}
     default = default_mode(conn)
     for a in out.values():
         for scope, k in (("album", a.key), ("artist", a.artist)):
@@ -131,9 +142,14 @@ def albums(conn: sqlite3.Connection) -> list[Album]:
 
 
 def plan(conn: sqlite3.Connection) -> dict:
-    """{albums, chosen, fits, wont_fit, bytes, budget, default}: the chosen albums in fill order, each marked fits."""
+    """{albums, chosen, fits, wont_fit, bytes, budget, default, tracks, max_tracks, device, label, track_warn, warn,
+    podcasts, podcasts_wont_fit, podcast_bytes, podcast_files, total_bytes}: the chosen albums in fill order, each marked
+    fits. Ticked podcast shows come after the albums (a show is whole or not at all). `bytes` is the music's alone (what
+    'N albums, X bytes' shows), `podcast_bytes` the shows', `total_bytes` their sum (what the budget is checked against);
+    tracks include the shows that fit."""
     from cadence.card import fiio
     every = albums(conn)
+    dev = devices.device(conn)
     cap, max_tracks = budget(conn), fiio.profile(conn).max_tracks
     chosen = sorted((a for a in every if a.chosen), key=lambda a: (_RANK[a.why], a.key.casefold()))
     used = tracks = 0
@@ -141,9 +157,71 @@ def plan(conn: sqlite3.Connection) -> dict:
         a.fits = (cap is None or used + a.bytes <= cap) and tracks + a.files <= max_tracks
         used += a.bytes if a.fits else 0
         tracks += a.files if a.fits else 0
+    music_bytes = used
+    pods, pods_wont, pod_bytes, pod_files = [], [], 0, 0
+    for s in (s for s in podcast_shows(conn) if s["included"]):  # after the music: what is left of the budget
+        s["fits"] = cap is None or used + s["bytes"] <= cap
+        (pods if s["fits"] else pods_wont).append(s)
+        if s["fits"]:
+            used, tracks, pod_bytes, pod_files = used + s["bytes"], tracks + s["episodes"], pod_bytes + s["bytes"], \
+                pod_files + s["episodes"]
+    warn = (f"The {dev.label} FAQ gives {dev.track_warn:,} tracks for the library database; check albums still all "
+            "show on the player" if dev.track_warn and tracks > dev.track_warn else None)
     return {"albums": every, "chosen": chosen, "fits": [a for a in chosen if a.fits],
-            "wont_fit": [a for a in chosen if not a.fits], "bytes": used, "budget": cap, "default": default_mode(conn),
-            "tracks": tracks, "max_tracks": max_tracks}
+            "wont_fit": [a for a in chosen if not a.fits], "bytes": music_bytes, "total_bytes": used, "budget": cap, "default": default_mode(conn),
+            "tracks": tracks, "max_tracks": max_tracks, "device": dev.id, "label": dev.label,
+            "track_warn": dev.track_warn, "warn": warn, "podcasts": pods, "podcasts_wont_fit": pods_wont,
+            "podcast_bytes": pod_bytes, "podcast_files": pod_files}
+
+
+# ---- podcasts (the shows registered in cadence/podcasts.py) ----
+
+def _device(conn, device) -> devices.Device:
+    """The player a podcast tick belongs to: None is the current one, else a Device or its id."""
+    if device is None:
+        return devices.device(conn)
+    if isinstance(device, devices.Device):
+        return device
+    if device not in devices.DEVICES:
+        raise PickError(f"unknown player '{device}'")
+    return devices.DEVICES[device]
+
+
+def _podcast_key(dev: devices.Device, folder: str) -> str:
+    return devices.setting_key(dev, "podcast." + folder)
+
+
+# an episode counts only when its path really is under its show's folder (the card path is built from that)
+_SHOW_EPISODES = "e.show_id = s.id AND substr(e.path, 1, length(s.folder) + 1) = s.folder || '/'"
+
+
+def podcast_shows(conn: sqlite3.Connection, device=None) -> list[dict]:
+    """[{folder, name, episodes, bytes, included}] of every registered show, by name: `included` is the player's tick
+    (default: not on the card). `bytes` is the episodes' size on disk: they are copied as they are, never transcoded."""
+    dev = _device(conn, device)
+    return [{"folder": r["folder"], "name": r["name"], "episodes": r["episodes"], "bytes": r["bytes"],
+             "included": get_setting(conn, _podcast_key(dev, r["folder"])) == "1"}
+            for r in conn.execute(
+                "SELECT s.folder, s.name, COUNT(e.id) AS episodes, COALESCE(SUM(e.size), 0) AS bytes FROM podcast_show s "
+                f"LEFT JOIN podcast_episode e ON {_SHOW_EPISODES} GROUP BY s.id ORDER BY lower(s.name), s.id")]
+
+
+def pick_podcast(conn: sqlite3.Connection, device, folder: str, include: bool) -> str:
+    """Put a registered show on the player's card (include) or take it off; a line saying what changed. The folder
+    must be a registered show's folder name; logged like the album picks (event card.pick)."""
+    dev = _device(conn, device)
+    if not isinstance(folder, str) or not conn.execute("SELECT 1 FROM podcast_show WHERE folder = ?", (folder,)).fetchone():
+        raise PickError(f"no podcast show with the folder '{folder}' (register it on the Podcasts page first)")
+    key = _podcast_key(dev, folder)
+    if include:
+        set_setting(conn, key, "1")
+    else:
+        conn.execute("DELETE FROM setting WHERE key = ?", (key,))
+    text = f"podcast '{folder}': " + ("on the card" if include else "off the card")
+    log_event(conn, "card.pick", folder, f"Card: {text}",
+              {"scope": "podcast", "mode": "include" if include else "exclude", "device": dev.id})
+    conn.commit()
+    return text
 
 
 def _known(conn, scope: str, key: str) -> bool:
@@ -155,22 +233,24 @@ def pick(conn: sqlite3.Connection, scope: str, key: str, mode: str | None) -> st
     """Set (include / exclude) or clear (None) one rule; a line saying what changed. Checking or unchecking an artist
     clears the album rules under it, so the artist box means "all of them". A rule that only repeats what the album
     would get anyway is not kept, so the rules stay the ones the owner actually set."""
-    if scope not in ("artist", "album"):
-        raise PickError("scope must be artist or album")
+    if scope not in ("artist", "album", "podcast"):
+        raise PickError("scope must be artist, album or podcast")
     if mode not in ("include", "exclude", None):
         raise PickError("mode must be include, exclude or none")
+    if scope == "podcast":  # a show is whole or not at all: anything but include takes it off
+        return pick_podcast(conn, None, key, mode == "include")
     key = key.strip().strip("/")
     if not _known(conn, scope, key):
         raise PickError(f"no {scope} folder '{key}' in the library (names are folder names: Artist or Artist/Album)")
     if scope == "artist":
         conn.execute("DELETE FROM card_pick WHERE profile = ? AND scope = 'album' AND key LIKE ? ESCAPE '\\'",
-                     (PROFILE, key.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"))
-    conn.execute("DELETE FROM card_pick WHERE profile = ? AND scope = ? AND key = ?", (PROFILE, scope, key))
+                     (_profile(conn), key.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"))
+    conn.execute("DELETE FROM card_pick WHERE profile = ? AND scope = ? AND key = ?", (_profile(conn), scope, key))
     if mode is not None:
         inherited = _inherited(conn, key) if scope == "album" else default_mode(conn)
         if not (scope == "album" and inherited == mode):
             conn.execute("INSERT INTO card_pick(profile, scope, key, mode) VALUES (?, ?, ?, ?)",
-                         (PROFILE, scope, key, mode))
+                         (_profile(conn), scope, key, mode))
     text = f"{scope} '{key}': " + ({"include": "on the card", "exclude": "off the card"}.get(mode) or "rule cleared")
     log_event(conn, "card.pick", key, f"Card: {text}", {"scope": scope, "mode": mode})
     conn.commit()
@@ -179,15 +259,22 @@ def pick(conn: sqlite3.Connection, scope: str, key: str, mode: str | None) -> st
 
 def _inherited(conn, album_key: str) -> str:
     row = conn.execute("SELECT mode FROM card_pick WHERE profile = ? AND scope = 'artist' AND key = ?",
-                       (PROFILE, split(album_key + "/x")[0])).fetchone()
+                       (_profile(conn), split(album_key + "/x")[0])).fetchone()
     return row["mode"] if row else default_mode(conn)
 
 
 def manifest(conn: sqlite3.Connection) -> dict:
-    """What a card agent should copy: the files of every album that fits, library-relative, with sizes."""
+    """What a card agent should copy: the files of every album that fits, library-relative, with sizes. `podcasts` are
+    the episodes of the ticked shows that fit (never in `files`: they are copied as they are, not transcoded): `path` is
+    where they go under the card copy, `src` where they are under the podcasts folder."""
     p = plan(conn)
     keys = {a.key for a in p["fits"]}
     files = [{"path": r["path"], "size": r["size"]} for r in conn.execute("SELECT path, size FROM file ORDER BY path")
              if split(r["path"])[1] in keys]
-    return {"profile": PROFILE, "budget": p["budget"], "bytes": p["bytes"], "albums": sorted(keys), "files": files,
-            "wont_fit": [a.key for a in p["wont_fit"]]}
+    podcasts = [{"show": s["folder"], "path": f"Podcasts/{s['folder']}/{r['path'][len(s['folder']) + 1:]}",
+                 "src": r["path"], "size": r["size"]}
+                for s in p["podcasts"] for r in conn.execute(
+                    "SELECT e.path, e.size FROM podcast_episode e JOIN podcast_show s ON s.folder = ? "
+                    f"WHERE {_SHOW_EPISODES} ORDER BY e.path", (s["folder"],))]
+    return {"profile": _profile(conn), "budget": p["budget"], "bytes": p["bytes"], "albums": sorted(keys), "files": files,
+            "wont_fit": [a.key for a in p["wont_fit"]], "podcasts": podcasts}

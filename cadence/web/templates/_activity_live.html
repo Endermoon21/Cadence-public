@@ -1,21 +1,26 @@
 {% from "_pond.html" import empty with context %}
 {% from "_sprites.html" import vu, vinyl with context %}
 {% set running = act.jobs|selectattr('state', 'eq', 'running')|list|length %}
+{% set queued = act.jobs|selectattr('state', 'eq', 'queued')|selectattr('cancellable')|list %}
 {% macro steps(j) %}{% if j.step is not none %}<ol class="steps" aria-label="Stage {{ j.step + 1 }} of {{ act.stages|length }}: {{ j.stage }}">{% for s in act.stages %}<li class="{{ 'done' if loop.index0 < j.step else 'now' if loop.index0 == j.step else '' }}"><span>{{ s }}</span></li>{% endfor %}</ol>{% else %}<span class="label">{{ j.stage }}</span>{% endif %}{% endmacro %}
 {% macro retry(j) %}{% if j.artist %}{% set cmd = 'cadence fetch --artist ' ~ (j.artist|shq) %}
 <div class="chips"><button class="chip notch" type="button" data-copy="{{ cmd }}">Copy dry-run command</button><button class="chip notch" type="button" data-shelf="{{ cmd }}">Add to shelf</button></div>{% endif %}{% endmacro %}
-<div id="live"{% if act.jobs %} hx-get="/activity/live" hx-trigger="every 4s" hx-swap="outerHTML"{% endif %} class="stack">
+<div id="live" hx-get="/activity/live" hx-trigger="every 4s" hx-swap="outerHTML" class="stack">
   <div class="row-between"><h2 style="font-size:22px">Fetching now</h2><span aria-hidden="true">{{ vu(2, active=running > 0) }}</span></div>
   {% if act.jobs %}
   <section class="stack" aria-live="polite">
     {% for j in act.jobs %}
+    {% if queued and j is sameas queued[0] %}<div class="row-between"><h3>Waiting in line ({{ queued|length }})</h3><button class="chip notch" type="button" data-clear-queue>Clear queue</button></div>{% endif %}
     <article class="card notch bevel{{ ' gold' if j.stalled }}">
-      <div class="row-between"><span class="tag">{{ j.kind|upper }} &middot; {{ j.state|upper }}</span><span class="label">{{ 'running for ' ~ (j.age|ago) if j.state == 'running' else 'waiting ' ~ (j.age|ago) }}</span></div>
+      <div class="row-between"><span class="tag">{{ j.kind|upper }} &middot; {{ ('QUEUED #' ~ j.place) if j.place else j.state|upper }}</span><span class="label">{{ 'running for ' ~ (j.age|ago) if j.state == 'running' else 'waiting ' ~ (j.age|ago) }}</span></div>
       <h3>{{ j.target }}</h3>
       {{ steps(j) }}
-      {% set pct = ((j.step + 1) * 100 // act.stages|length) if (j.step is not none and j.state == 'running') else 0 %}
-      <div class="meter{{ ' run' if j.state == 'running' and not j.stalled }}" role="meter" aria-label="Fetch progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ pct }}"><i style="width:{{ pct }}%"></i></div>
-      {% if j.state == 'running' %}<div style="display:flex;align-items:center;gap:12px"><span aria-hidden="true">{{ vinyl(1, playing=True) }}</span><span class="badge notch bevel glint b-unknown" style="color:var(--teal-light)">Fetching</span>{% if j.attempts > 1 %}<span class="label">attempt {{ j.attempts }}</span>{% endif %}</div>{% endif %}
+      {# a stage that is free text and says "3/12" is a real bar; free text without a count is an indeterminate one #}
+      {% set indet = j.step is none and j.pct is none and j.state == 'running' %}
+      {% set pct = 0 if j.state != 'running' else (((j.step + 1) * 100 // act.stages|length) if j.step is not none else (j.pct or 0)) %}
+      <div class="meter{{ ' thin' if j.cancellable }}{{ ' run' if j.state == 'running' and not j.stalled and not indet }}{{ ' indet' if indet }}" role="{{ 'progressbar' if indet else 'meter' }}" aria-label="Fetch progress" aria-valuemin="0" aria-valuemax="100"{% if not indet %} aria-valuenow="{{ pct }}"{% endif %}><i{% if not indet %} style="width:{{ pct }}%"{% endif %}></i></div>
+      {% if j.cancellable %}<div class="job-actions"><button class="chip notch" type="button" data-cancel-job="{{ j.id }}"{% if j.cancelling %} disabled{% endif %}>{{ 'Cancelling&hellip;'|safe if j.cancelling else 'Cancel download' }}</button></div>
+      {% elif j.state == 'running' %}<div style="display:flex;align-items:center;gap:12px"><span aria-hidden="true">{{ vinyl(1, playing=True) }}</span><span class="badge notch bevel glint b-unknown" style="color:var(--teal-light)">Fetching</span>{% if j.attempts > 1 %}<span class="label">attempt {{ j.attempts }}</span>{% endif %}</div>{% endif %}
       {% if j.stalled %}<p><strong>No update for {{ j.idle|ago }}.</strong> It may be waiting on Tidal, or stuck; the log below says why when it knows.</p>{{ retry(j) }}{% endif %}
       {% if j.error %}<p>{{ j.error }}</p>{% endif %}
     </article>

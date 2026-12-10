@@ -35,10 +35,16 @@ APPDATA=${CADENCE_APPDATA:-/mnt/cache/appdata/cadence}
 LIBRARY=${CADENCE_HOST_LIBRARY:-/mnt/user/Movies_TV/Music}
 STAGING=${CADENCE_HOST_STAGING:-/mnt/user/Movies_TV/_fetch_staging}
 SLSKD_DOWNLOADS=/mnt/user/Movies_TV/_slskd/downloads   # mounted read-only when it exists
+TRASH=${CADENCE_HOST_TRASH:-/mnt/user/Movies_TV/_quarantine/cadence-trash}   # quarantine for lossy files, mounted at /trash when it exists
+PODCASTS=${CADENCE_HOST_PODCASTS:-/mnt/user/Movies_TV/Podcasts}   # podcast files, kept apart from the music library; mounted at /podcasts when it exists
 DSD=${CADENCE_HOST_DSD:-/mnt/user/Movies_TV/Music_DSD}  # the DSD copy for the HiBy (outside the library); mounted
                                                         # read-write as /dsd (CADENCE_DSD_DIR) when it exists
 IMAGE=${CADENCE_IMAGE:-ytdlp-fallback:local}
-PUBLISH=${CADENCE_PUBLISH:?set CADENCE_PUBLISH to the host address:port pairs to publish on, e.g. "192.168.1.10:8765"}
+# Host address:port pairs to publish 8765 on: CADENCE_PUBLISH, else the ones the running (or stopped) serve container
+# already has, so a redeploy keeps its addresses without any written into this script.
+PUBLISH=${CADENCE_PUBLISH:-$(docker inspect -f '{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}{{.HostIp}}:{{.HostPort}} {{end}}{{end}}' cadence-serve 2>/dev/null || true)}
+PUBLISH=$(echo $PUBLISH | sed -E "s/(^| ):/\1/g")  # an all-addresses binding has no HostIp
+[ -n "$PUBLISH" ] || { echo 'FAIL: set CADENCE_PUBLISH to the host address:port pairs to publish on, e.g. "192.168.1.10:8765"' >&2; exit 2; }
 NAME=cadence-serve
 LABEL=cadence.managed=serve
 
@@ -66,7 +72,7 @@ if docker inspect "$NAME" >/dev/null 2>&1 && \
 fi
 
 run_once() {  # a throw-away container with the same user, mounts and environment as serve
-  docker run --rm -i --user 99:100 -e HOME=/tmp -e PYTHONPATH=/app/.pydeps:/app \
+  docker run --rm -i --entrypoint "" --user 99:100 -e HOME=/tmp -e PYTHONPATH=/app/.pydeps:/app \
     -e CADENCE_TIDAL_TOKEN=/app/secrets/token.json -e CADENCE_DB="$DB" \
     -e CADENCE_LIBRARY=/library -e CADENCE_STAGING=/staging \
     -v "$APPDATA:/app" -v "$LIBRARY:/library:ro" "$IMAGE" "$@"
@@ -92,6 +98,10 @@ ports=()
 for p in $PUBLISH; do ports+=(-p "$p:8765"); done
 mounts=(-v "$APPDATA:/app" -v "$LIBRARY:/library" -v "$STAGING:/staging")
 [ -d "$SLSKD_DOWNLOADS" ] && mounts+=(-v "$SLSKD_DOWNLOADS:/slskd-downloads:ro")
+trashenv=()
+if [ -d "$TRASH" ]; then mounts+=(-v "$TRASH:/trash"); trashenv=(-e CADENCE_TRASH=/trash); fi
+podenv=()
+if [ -d "$PODCASTS" ]; then mounts+=(-v "$PODCASTS:/podcasts"); podenv=(-e CADENCE_PODCASTS=/podcasts); fi
 case "$DSD/" in "$LIBRARY"/*) fail "CADENCE_HOST_DSD ($DSD) must be outside the library ($LIBRARY)" ;; esac
 [ -d "$DSD" ] && mounts+=(-v "$DSD:/dsd" -e CADENCE_DSD_DIR=/dsd)
 
@@ -105,10 +115,10 @@ fi
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 run_once python3 -m cadence init
 
-docker run -d --name "$NAME" --label "$LABEL" --restart unless-stopped --user 99:100 \
+docker run -d --name "$NAME" --label "$LABEL" --restart unless-stopped --entrypoint "" --user 99:100 \
   -e HOME=/tmp -e PYTHONPATH=/app/.pydeps:/app -e PYTHONUNBUFFERED=1 \
   -e CADENCE_TIDAL_TOKEN=/app/secrets/token.json -e CADENCE_DB="$DB" \
-  -e CADENCE_LIBRARY=/library -e CADENCE_STAGING=/staging \
+  -e CADENCE_LIBRARY=/library -e CADENCE_STAGING=/staging ${trashenv[@]+"${trashenv[@]}"} ${podenv[@]+"${podenv[@]}"} \
   --env-file "$APPDATA/cadence.env" \
   "${mounts[@]}" "${ports[@]}" \
   --health-cmd 'python3 -c "import urllib.request; urllib.request.urlopen(\"http://127.0.0.1:8765/healthz\", timeout=5)"' \

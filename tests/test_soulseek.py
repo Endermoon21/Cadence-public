@@ -589,6 +589,7 @@ def test_a_variant_word_in_the_planned_release_name_is_allowed():
     assert kept(ITEM, name, 187) == 0  # the plain Harvest track still refuses a "sessions" folder
     assert kept(sessions, "Music\\Neil Young\\The Harvest Sessions\\01 Heart of Gold (Live).flac", 187) == 0
 
+
 # ---- the Soulseek login ----
 
 def test_check_passes_when_slskd_is_logged_in_to_soulseek(tmp_path):

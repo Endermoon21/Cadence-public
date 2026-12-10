@@ -22,7 +22,9 @@ import mutagen.mp4
 import requests
 
 from cadence.catalog.sync import _is_dead_connection, _named, _safe_message, _statuses
-from cadence.fetch.fallback import Acquired, FallbackMiss, VpnDown
+from cadence.fetch.cancel import Cancelled
+from cadence.fetch.fallback import (Acquired, FallbackMiss, VpnDown, _flac_tags, _match_ratio, _planned, forget_peer_failures,
+                                    note_peer_failure, reset_peer_failures, soulseek_tag_problem)
 from cadence.fetch.plan import FetchItem, Plan
 from cadence.fetch import spectral, wait
 from cadence.fetch.stream import StreamInfo, StreamRefused, ext_for_quality, resolve_stream
@@ -33,6 +35,8 @@ from cadence.ledger.db import log_event
 
 DEFAULT_QUALITY = "HI_RES_LOSSLESS"
 DURATION_TOLERANCE_S = 3
+LENIENT_MIN_TOLERANCE_S = 8.0  # a hand-picked folder: max(8 s, 6 % of the planned length)
+LENIENT_TOLERANCE_FRACTION = 0.06
 MAX_NETWORK_FAILURES = 3
 MAX_EDITION_PROBES = 4  # other Tidal tracks of the same recording asked for per item when the planned one is served lossy
 HTTP_TIMEOUT = (10, 60)
@@ -52,6 +56,11 @@ class Blocked(Exception):
 
 class AuthStop(Exception):
     """Our login is rejected: every further track would fail the same way."""
+
+
+class _ToolingMiss(FallbackMiss):
+    """A fallback file could not be judged because of OUR tools (ffmpeg missing, the spectral analysis crashed): a miss, but
+    not the peer's fault, so it does not count against the peer."""
 
 
 # ---- helpers ----
@@ -217,26 +226,33 @@ def _download_segments(http, stream: StreamInfo, part: Path, ffmpeg: str | None)
         raise FetchError("ffmpeg remux failed: " + err.read().decode(errors="replace").strip()[:200])
 
 
-def _verify(path: Path, ffmpeg: str, expected_s: int | None) -> None:
+def _verify(path: Path, ffmpeg: str, expected_s: int | None, tolerance_s: float | None = None) -> None:
     r = subprocess.run([ffmpeg, "-v", "error", "-i", str(path), "-f", "null", "-"], capture_output=True, text=True)
     if r.returncode != 0 or r.stderr.strip():
         raise FetchError("decode check failed: " + (r.stderr.strip().splitlines() or ["ffmpeg error"])[0][:200])
     audio = mutagen.File(path)
     if audio is None:
         raise FetchError("not a readable audio file")
-    if expected_s is not None and abs(audio.info.length - expected_s) > DURATION_TOLERANCE_S:
+    if tolerance_s is not None:  # lenient (a hand-picked folder): the caller's tolerance, in its own words
+        if expected_s is not None and abs(audio.info.length - expected_s) > tolerance_s:
+            raise FetchError(f"duration {audio.info.length:.1f}s is outside the {tolerance_s:.1f}s allowed "
+                             f"(8 s / 6 %, whichever is larger) of Tidal's {expected_s}s")
+    elif expected_s is not None and abs(audio.info.length - expected_s) > DURATION_TOLERANCE_S:
         raise FetchError(f"duration {audio.info.length:.1f}s is not within {DURATION_TOLERANCE_S}s of "
                          f"Tidal's {expected_s}s")
 
 
 def _tag(path: Path, item: FetchItem) -> None:
-    """ALBUMARTIST (primary artist), TITLE, TRACKNUMBER, DISCNUMBER, ALBUM, ISRC; nothing else is added."""
+    """ALBUMARTIST (primary artist), TITLE, TRACKNUMBER, DISCNUMBER, ALBUM, ISRC; nothing else is added (but the item's
+    `extra_tags`, which only get-album sets, on a FLAC)."""
     if path.suffix == ".flac":
         audio = mutagen.flac.FLAC(path)
         audio["ALBUMARTIST"], audio["TITLE"], audio["ALBUM"] = [item.artist], [item.title], [item.release]
         audio["TRACKNUMBER"], audio["DISCNUMBER"] = [str(item.number)], [str(item.disc)]
         if item.isrc:
             audio["ISRC"] = [item.isrc]
+        for key, value in item.extra_tags:
+            audio[key] = [value]
     else:
         audio = mutagen.mp4.MP4(path)
         audio["aART"], audio["\xa9nam"], audio["\xa9alb"] = [item.artist], [item.title], [item.release]
@@ -277,7 +293,14 @@ def _insert_file(conn: sqlite3.Connection, item: FetchItem, rel: str, dest: Path
     return received or ""
 
 
-def _move_into_library(src: Path, dst: Path) -> None:
+def _inside(root: Path, parent: Path) -> None:
+    """FetchError unless `parent`, resolved (symlinks followed), is the library root or inside it."""
+    root_r, par = root.resolve(), parent.resolve()
+    if par != root_r and root_r not in par.parents:
+        raise FetchError(f"{parent} resolves to {par}, outside the library {root_r}; nothing was placed")
+
+
+def _move_into_library(src: Path, dst: Path, root: Path | None = None) -> None:
     """Place src at dst; an existing dst is never replaced, even if it appears at the last instant. dst is only ever
     created by os.link, which fails atomically with FileExistsError when dst exists (rename/replace are not used,
     as they would overwrite). A lexists pre-check gives the plain error in the normal case. Same filesystem: link
@@ -287,6 +310,8 @@ def _move_into_library(src: Path, dst: Path) -> None:
     target cannot hard link there is no overwriting fallback: FetchError, and no .part is left behind."""
     if os.path.lexists(dst):
         raise FileExistsError(errno.EEXIST, "library file already exists", str(dst))
+    if root is not None:
+        _inside(root, dst.parent)  # right before the link, against the resolved parent
     try:
         os.link(src, dst)
     except OSError as exc:
@@ -413,7 +438,8 @@ def _place(conn, library: Path, staging: Path, item: FetchItem, rel: str, staged
     new_dirs = [d for d in (dest.parent, *dest.parent.parents) if not os.path.lexists(d)]  # deepest first
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
-        _move_into_library(staged, dest)
+        _inside(library, dest.parent)  # after the mkdir: a symlinked folder that leads out is caught here
+        _move_into_library(staged, dest, library)
     except BaseException as exc:
         for d in new_dirs:  # only directories this call created, and only while empty
             try:
@@ -481,17 +507,50 @@ def _spectral_miss(path: Path, item: FetchItem, ffmpeg: str) -> None:
         rate = getattr(mutagen.File(path).info, "sample_rate", None)
         found = spectral.analyse(path, ffmpeg, item.duration_s, rate)
     except Exception as exc:
-        raise FallbackMiss(f"spectral check failed ({_safe_message(exc)})") from None
+        raise _ToolingMiss(f"spectral check failed ({_safe_message(exc)})") from None
     if found.lossy:
         raise FallbackMiss(f"looks transcoded from a lossy file: {found.summary()}")
 
 
+class _TagMiss(FallbackMiss):
+    """A Soulseek file whose own tags say it is another song."""
+
+
+def _tag_problem(path: Path, item: FetchItem, acq: Acquired, aliases) -> str | None:
+    """Soulseek only: why the downloaded file's own tags say it is another song (fallback.soulseek_tag_problem), else None.
+    Unreadable or missing tags are fine."""
+    try:
+        tags = _flac_tags(path)
+    except Exception:
+        return None
+    return soulseek_tag_problem(item, tags, aliases, str(acq.detail.get("filename") or ""))
+
+
+def _named_it(item: FetchItem, acq: Acquired) -> bool:
+    """The remote file name already said the planned title (ratio >= 0.99): a wrong title tag is then a tagging slip, not a
+    peer that sent the wrong file, so it is not counted against the peer."""
+    f = {"filename": str(acq.detail.get("filename") or ""), "length": item.duration_s}
+    return (_match_ratio(item, f, *_planned(item)) or 0.0) >= 0.99
+
+
+def _artist_aliases(conn: sqlite3.Connection, artist_id: int) -> list[str]:
+    """The other names the ledger has for the artist (artist_alias.alias_norm), for the tag check; [] when it cannot say."""
+    try:
+        return [r[0] for r in conn.execute("SELECT alias_norm FROM artist_alias WHERE artist_id = ?", (artist_id,))]
+    except sqlite3.Error:
+        return []
+
+
 def _accept(item: FetchItem, name: str, acq: Acquired, staging: Path, frel: str, ffmpeg: str | None,
-            spectral_check: bool = False) -> tuple[Path, dict]:
+            spectral_check: bool = False, lenient: bool = False, aliases=()) -> tuple[Path, dict]:
     """Vet what a fallback produced: a FLAC mutagen can open, whose ISRC tag (if it has one and the plan has one)
     agrees, that decodes and has the planned length, and (`spectral_check`, on for Soulseek) whose spectrum has no lossy
     cutoff. Verification is mandatory here, whatever `verify` says. The file is copied to staging (never moved) before
-    it is tagged. Returns (staged path, file facts) or raises FallbackMiss/FetchError."""
+    it is tagged. `lenient` (a folder the owner picked by hand): the length may be off by max(8 s, 6 %), and a spectral
+    cutoff is recorded (acq.detail["flagged"]) instead of rejecting. Soulseek files (`name`) are also compared with the
+    planned track by their own tags once they decode and have the length (`aliases`: the artist's other names): a title tag
+    that is clearly another song is a FallbackMiss; with `lenient` only acq.detail["tag_warning"] says so. Returns (staged
+    path, file facts) or raises FallbackMiss/FetchError."""
     if acq.path.suffix.lower() != ".flac":
         raise FallbackMiss("not FLAC")
     try:
@@ -501,16 +560,32 @@ def _accept(item: FetchItem, name: str, acq: Acquired, staging: Path, frel: str,
     if found and item.isrc and _isrc(found) != _isrc(item.isrc):
         raise FallbackMiss(f"ISRC mismatch (file {found}, planned {item.isrc})")
     if not ffmpeg:
-        raise FallbackMiss("ffmpeg not found: fallback files are always verified")
+        raise _ToolingMiss("ffmpeg not found: fallback files are always verified")
     p = Path(frel)
     staged = staging / p.with_name(f"{p.stem} [{name}].flac")
     staged.parent.mkdir(parents=True, exist_ok=True)
     part = staged.with_name(staged.name + ".part")
     try:
         shutil.copy2(acq.path, part)
-        _verify(part, ffmpeg, item.duration_s)
-        if spectral_check:
-            _spectral_miss(part, item, ffmpeg)
+        if lenient:
+            _verify(part, ffmpeg, item.duration_s,
+                    tolerance_s=max(LENIENT_MIN_TOLERANCE_S, LENIENT_TOLERANCE_FRACTION * (item.duration_s or 0)))
+            if name == "soulseek" and (warning := _tag_problem(part, item, acq, aliases)):
+                acq.detail["tag_warning"] = warning  # a hand-picked file is kept; the placed event says so
+            if spectral_check:
+                try:
+                    rate = getattr(mutagen.flac.FLAC(part).info, "sample_rate", None)
+                    found = spectral.analyse(part, ffmpeg, item.duration_s, rate)
+                except Exception:
+                    found = None  # evidence only: an analysis that errors rejects nothing
+                if found is not None and found.lossy:
+                    acq.detail["flagged"] = found.summary()
+        else:
+            _verify(part, ffmpeg, item.duration_s)
+            if name == "soulseek" and (problem := _tag_problem(part, item, acq, aliases)):
+                raise _TagMiss(problem)
+            if spectral_check:
+                _spectral_miss(part, item, ffmpeg)
     except BaseException:
         part.unlink(missing_ok=True)  # only our own .part, never the source
         raise
@@ -528,14 +603,18 @@ def _accept(item: FetchItem, name: str, acq: Acquired, staging: Path, frel: str,
 
 def _try_one(conn, gate: Gate, item: FetchItem, fb, staging: Path, library: Path, quality: str, ffmpeg: str | None,
              frel: str) -> tuple[str, str] | None:
-    """One fallback: None on a miss (logged and committed), else the `_place` result. GatePaused and AuthStop pass up."""
+    """One fallback: None on a miss (logged and committed), else the `_place` result. GatePaused, AuthStop and Cancelled
+    pass up (a Cancelled is not a miss: nothing is logged for it; the workdir is still removed below)."""
     root = staging / ".fallback"
     root.mkdir(parents=True, exist_ok=True)
     workdir = Path(tempfile.mkdtemp(dir=root, prefix=f"{fb.name}-{item.tidal_track_id}-"))
+    acq, lenient = None, getattr(fb, "lenient", False)
     try:
         acq = fb.acquire(item, workdir, gate)
-        staged, facts = _accept(item, fb.name, acq, staging, frel, ffmpeg, getattr(fb, "spectral_check", False))
-    except (GatePaused, AuthStop):
+        staged, facts = _accept(item, fb.name, acq, staging, frel, ffmpeg, getattr(fb, "spectral_check", False),
+                                **({"lenient": True} if lenient else {}),
+                                **({"aliases": _artist_aliases(conn, item.artist_id)} if fb.name == "soulseek" else {}))
+    except (GatePaused, AuthStop, Cancelled):
         raise
     except VpnDown as exc:  # this source is off for the rest of the run (_try_fallbacks skips it from now on)
         fb.disabled = reason = str(exc)
@@ -545,6 +624,9 @@ def _try_one(conn, gate: Gate, item: FetchItem, fb, staging: Path, library: Path
         return None
     except Exception as exc:
         reason = str(exc) if isinstance(exc, (FallbackMiss, FetchError)) else f"{type(exc).__name__}: {_safe_message(exc)}"
+        if (acq is not None and fb.name == "soulseek" and not lenient and isinstance(exc, (FallbackMiss, FetchError))
+                and not isinstance(exc, _ToolingMiss) and not (isinstance(exc, _TagMiss) and _named_it(item, acq))):
+            note_peer_failure(acq.detail.get("username"))  # the file failed the checks: two such files and the peer is dropped
         log_event(conn, "fetch.fallback_miss", frel, f"{fb.name} had nothing usable for '{item.title}' by {item.artist}: "
                   f"{reason}", {"source": fb.name, "reason": reason, "tidal_track_id": item.tidal_track_id,
                                 "recording_id": item.recording_id, "path": frel})
@@ -558,9 +640,14 @@ def _try_one(conn, gate: Gate, item: FetchItem, fb, staging: Path, library: Path
                 workdir.rmdir()
             except OSError:
                 pass
-    return _place(conn, library, staging, item, frel, staged, facts, quality, item.tidal_track_id, None,
+    done = _place(conn, library, staging, item, frel, staged, facts, quality, item.tidal_track_id, None,
                   {"fallback_ref": acq.ref, "planned_tidal_track_id": item.tidal_track_id, **acq.detail}, fb.name,
                   f"{VIA}{fb.name} ({acq.ref})")
+    if fb.name == "soulseek" and done[0] == "placed":
+        forget_peer_failures(acq.detail.get("username"))  # a peer that delivered starts again from zero
+    if lenient and done[0] == "placed" and acq.detail.get("flagged"):
+        fb.flagged.append((item.target_rel, acq.detail["flagged"]))
+    return done
 
 
 def _try_fallbacks(conn, gate: Gate, item: FetchItem, fallbacks: list, staging: Path, library: Path, quality: str,
@@ -588,9 +675,36 @@ def _try_fallbacks(conn, gate: Gate, item: FetchItem, fallbacks: list, staging: 
     return None, tried
 
 
+def _soulseek_off(fallbacks: list) -> bool:
+    """Every fallback is off for this run (its VPN is down): under --source soulseek nothing could be searched."""
+    return bool(fallbacks) and all(getattr(fb, "disabled", None) for fb in fallbacks)
+
+
+def _soulseek_only(conn, gate: Gate | None, item: FetchItem, rel: str, held: Path, fallbacks: list, staging: Path,
+                   library: Path, quality: str, ffmpeg: str | None) -> tuple[str, str]:
+    """`--source soulseek`: the fallbacks (only Soulseek) are the whole fetch; Tidal is not asked. The `_place` result on
+    success (or a conflict/exists from the target check). On a miss a lossy copy held in staging is left exactly as it
+    is ('held_lossy'); otherwise nothing is written ('no_lossless'). A Soulseek miss says nothing about Tidal, so it
+    never writes lossless_wait (keyed on the Tidal track id, it would hide the track from the Tidal fetches)."""
+    done, tried = _try_fallbacks(conn, gate, item, fallbacks, staging, library, quality, ffmpeg)
+    if done:
+        return done
+    kept = os.path.lexists(held)
+    if tried and not _soulseek_off(fallbacks):  # an unmade search (no duration, VPN down) leaves no such event
+        log_event(conn, "fetch.no_lossless", rel, f"No lossless copy of '{item.title}' by {item.artist}: "
+                  f"{', '.join(tried)} had nothing usable (--source soulseek: Tidal was not asked)", {
+                      "tidal_track_id": item.tidal_track_id, "recording_id": item.recording_id, "path": rel,
+                      "quality_requested": quality, "fallbacks_tried": tried, "source": "soulseek",
+                      **({"staged": str(held)} if kept else {})})
+        conn.commit()
+    if kept:
+        return "held_lossy", f"no lossless copy found on Soulseek; the lossy copy held in staging stays: {held}"
+    return "no_lossless", (f"{', '.join(tried)} missed" if tried else "no Soulseek search could be made") + "; nothing saved"
+
+
 def _fetch_one(conn, session, gate: Gate, http, item: FetchItem, staging: Path, library: Path, quality: str,
                verify: bool, ffmpeg: str | None, fallbacks: list = (), retry_held: bool = False,
-               hold_lossy: bool = False) -> tuple[str, str]:
+               hold_lossy: bool = False, source: str = "tidal") -> tuple[str, str]:
     """(status, note): status is 'placed', 'exists', 'conflict' (the target is taken by a file that is not this track's),
     'unrecorded' (placed, but the ledger insert failed), 'held_lossy' (a lossy file stays in staging) or 'no_lossless'.
     Under a lossless request a track Tidal serves only lossy is looked for in the other Tidal editions and then in
@@ -599,13 +713,16 @@ def _fetch_one(conn, session, gate: Gate, http, item: FetchItem, staging: Path, 
     missing, so the next fetch looks again. A held track
     is not asked for again unless `retry_held`: then the planned track is resolved once more, and only a lossless answer
     is downloaded (a lossy one goes to the edition probes and fallbacks; the held copy is never re-downloaded). Raises
-    GatePaused, AuthStop, Blocked, FetchError or StreamRefused."""
+    GatePaused, AuthStop, Blocked, FetchError or StreamRefused. `source` 'soulseek': `session` and `gate` are None
+    and are never used, only `fallbacks` (see _soulseek_only)."""
     rel = item.target_rel
     if not _safe_rel(rel):
         raise FetchError(f"unsafe target path '{rel}'")
     if taken := _taken(conn, library, item, rel):
         return taken
     held = _held(staging, item, rel) or _staged(staging, item, rel, ".m4a")  # where a lossy result is (or would be) held
+    if source == "soulseek":  # after the target checks above, before anything could reach Tidal
+        return _soulseek_only(conn, gate, item, rel, held, fallbacks, staging, library, quality, ffmpeg)
     already_held = quality in LOSSLESS and os.path.lexists(held)
     stream = None if already_held and not retry_held else _resolve(gate, session, item.tidal_track_id, quality)
     if already_held and retry_held:
@@ -738,27 +855,101 @@ def _dry_run(conn, items: list[FetchItem], library_root: Path, quality: str, out
     return res
 
 
+def _summary(res: dict, with_fallbacks: bool, label: str = "", to_tidal: bool = False) -> str:
+    """The closing 'fetch: ...' line. `to_tidal` (the Soulseek pass of soulseek-first): its misses go on to Tidal, so they
+    are counted as 'to try on Tidal' and not as held or 'no lossless found'."""
+    held = "" if to_tidal else f"{res['held_lossy']} held (lossy), "
+    miss = f"{len(res['missed'])} to try on Tidal" if to_tidal else f"{res['no_lossless']} no lossless found"
+    return (f"{label}fetch: {res['placed']} placed, {res['exists']} already existed, {res['conflict']} conflict, " + held +
+            (f"{res['via_fallback']} via fallback, {miss}, {res['vpn_down']} vpn down, " if with_fallbacks else "") +
+            (f"{res['unrecorded']} placed but not recorded, " if res["unrecorded"] else "") +
+            f"{res['blocked']} blocked, {res['failed']} failed, {res['skipped_dest']} fiio-skipped, "
+            f"{len(res['remaining']) - (res['stopped_on'] is not None)} not attempted, stopped={res['stopped']}")
+
+
+def _soulseek_first(conn, session, gate: Gate | None, items: list[FetchItem], staging_dir, library_root, quality: str,
+                    verify: bool, http, ffmpeg: str | None, out, plan: Plan | None, fallbacks: list | None,
+                    retry_held: bool, hold_lossy: bool) -> dict:
+    """`--source soulseek-first`, two passes over `fetch_items`: every item goes to Soulseek first (the 'soulseek' source,
+    only the Soulseek fallback), then the items it missed ('no_lossless' / 'held_lossy') go through the normal Tidal flow
+    with the other fallbacks, so Soulseek is not searched twice. Without a lossless `quality` or a Soulseek fallback it is
+    plain 'tidal'. A Soulseek pass that cannot start (setup problem, e.g. slskd rejects the key) hands every item to Tidal,
+    like a VPN that is down. The Tidal pass needs `session` and `gate`; without them (Tidal paused or login failed) it is
+    skipped, the misses stay as they are and the result has tidal_skipped (the reason). A Soulseek pass that stopped on a
+    dead connection is returned as it is. One 'total' line closes the run."""
+    kw = dict(dry_run=False, quality=quality, verify=verify, http=http, ffmpeg=ffmpeg, out=out)
+    soulseek = [fb for fb in fallbacks or [] if fb.name == "soulseek"]
+    if quality not in LOSSLESS or not soulseek:
+        out("fetch: --source soulseek-first needs a lossless quality and the soulseek fallback; using Tidal only")
+        return fetch_items(conn, session, gate, items, staging_dir, library_root, plan=plan, fallbacks=fallbacks,
+                           retry_held=retry_held, hold_lossy=hold_lossy, source="tidal", **kw)
+    have_tidal = session is not None and gate is not None
+    res = first = fetch_items(conn, None, None, items, staging_dir, library_root, plan=plan, fallbacks=soulseek,
+                              source="soulseek", label="soulseek pass: ", to_tidal=True, **kw)
+    if first["stopped"] == "setup" and have_tidal:  # the reason was printed above; Tidal gets everything
+        out(f"fetch: the soulseek pass could not start (see above): all {len(items)} track(s) go to Tidal")
+        first = {**first, "stopped": None, "remaining": [], "missed": list(items)}
+    if first["stopped"] is None and first["missed"]:
+        missed = first["missed"]
+        if not have_tidal:
+            out(f"fetch: the remaining {len(missed)} track(s) were not tried on Tidal (no Tidal session)")
+            res = {**first, "tidal_skipped": "no Tidal session"}
+        else:
+            out(f"fetch: {len(missed)} track(s) Soulseek missed go to Tidal")
+            second = fetch_items(conn, session, gate, missed, staging_dir, library_root, fallbacks=[
+                fb for fb in fallbacks if fb.name != "soulseek"], retry_held=retry_held, hold_lossy=hold_lossy,
+                source="tidal", label="tidal pass: ", **kw)
+            # no_lossless / held_lossy: the second pass's own, since it counts again every track the first one missed
+            res = {**second, "unsearched": first["unsearched"],
+                   "via_fallback": first["via_fallback"] + second.get("via_fallback", 0),
+                   "vpn_down": first["vpn_down"] + second.get("vpn_down", 0),
+                   "placed_dirs": first["placed_dirs"] + [d for d in second["placed_dirs"] if d not in first["placed_dirs"]]}
+            for key in ("placed", "exists", "conflict", "blocked", "failed", "skipped_dest", "unrecorded"):
+                res[key] = first[key] + second[key]
+    else:
+        res = first
+    out(_summary(res, True, "total: "))
+    return res
+
+
 def fetch_items(conn: sqlite3.Connection, session, gate: Gate | None, items: list[FetchItem], staging_dir,
                 library_root, dry_run: bool = True, quality: str = DEFAULT_QUALITY, verify: bool = True, *,
                 http=None, ffmpeg: str | None = None, out=print, plan: Plan | None = None,
-                fallbacks: list | None = None, retry_held: bool = False, hold_lossy: bool = False) -> dict:
-    """Result keys: placed, exists, conflict, held_lossy, blocked, failed, skipped_dest, stopped (None | paused | auth | network |
+                fallbacks: list | None = None, retry_held: bool = False, hold_lossy: bool = False,
+                source: str = "tidal", label: str = "", to_tidal: bool = False, cancel=None) -> dict:
+    """`cancel` (cancel.py; the plain loop only, not 'soulseek-first'): checked before each item; when set, Cancelled is
+    raised with `.result` = the counts so far (stopped 'cancelled', remaining = the items not started). Items already placed
+    stay. A download already running is not interrupted. Not a failure: nothing is logged as one.
+    Result keys: placed, exists, conflict, held_lossy, blocked, failed, skipped_dest, stopped (None | paused | auth | network |
     setup), until, remaining (items not attempted, including the one a stop happened on). `fallbacks` (fallback.py) are
     tried, in order, for tracks Tidal serves lossy under a lossless request; when any are given the result also has
     via_fallback (placed items whose file came from one), and their check() runs once in the preflight. `retry_held`:
     a track already held in staging asks Tidal again for the planned track instead of going straight to the edition
     probes and fallbacks. `hold_lossy`: keep a lossy download in staging even when the fallbacks were asked and missed
     (without it such a track is 'no_lossless' and nothing is downloaded). Also: unrecorded (placed, ledger insert failed),
-    no_lossless, stopped_on (the item a pause or auth stop happened on, also first in remaining)."""
+    no_lossless, stopped_on (the item a pause or auth stop happened on, also first in remaining). `source`
+    'soulseek': `session` and `gate` may be None; only `fallbacks` are used and Tidal is never called; the result also
+    has unsearched and missed (the items that ended no_lossless or held_lossy). 'soulseek-first': Soulseek for every
+    item, then Tidal for the ones it missed (see _soulseek_first; `session` and `gate` may be None to skip Tidal).
+    `label` prefixes the summary line; `to_tidal` (the Soulseek pass of soulseek-first) makes it count the misses as
+    'to try on Tidal'. Also tidal_skipped (the reason) when soulseek-first could not ask Tidal for the misses."""
     library_root = Path(library_root)
+    if not dry_run:
+        reset_peer_failures()  # fallback.py's per-run memory of peers that failed (a run is one call here)
     if dry_run:  # `plan` is the planner's result: its skipped tracks and counts are printed with the items
         return _dry_run(conn, items, library_root, quality, out, plan)
+    if source == "soulseek-first":
+        return _soulseek_first(conn, session, gate, items, staging_dir, library_root, quality, verify, http, ffmpeg, out,
+                               plan, fallbacks, retry_held, hold_lossy)
     staging_dir = Path(staging_dir)
     ffmpeg = ffmpeg or shutil.which("ffmpeg")
     res = {"dry_run": False, "placed": 0, "exists": 0, "conflict": 0, "held_lossy": 0, "blocked": 0, "failed": 0,
            "skipped_dest": 0, "unrecorded": 0, "no_lossless": 0, "stopped": None, "stopped_on": None, "until": None,
            "remaining": [], "placed_dirs": []}
     active = list(fallbacks or []) if quality in LOSSLESS else []  # HIGH never calls a fallback
+    if source == "soulseek":
+        res["unsearched"] = 0  # items that ended held_lossy / no_lossless because Soulseek was off (VPN down)
+        res["missed"] = []  # the items that ended held_lossy / no_lossless (soulseek-first sends them to Tidal)
     if fallbacks:
         res.update(via_fallback=0, vpn_down=0)
     problem = _preflight(staging_dir, library_root, verify or bool(active), ffmpeg)  # fallback files are always verified
@@ -783,6 +974,9 @@ def fetch_items(conn: sqlite3.Connection, session, gate: Gate | None, items: lis
     http = http or requests.Session()
     network_failures = 0
     for i, it in enumerate(items):
+        if cancel is not None and cancel.is_set():
+            res.update(stopped="cancelled", remaining=list(items[i:]))
+            raise Cancelled(result=res)
         if it.dest == "fiio":
             if (taken := _taken(conn, library_root, it, it.target_rel)) and taken[0] == "conflict":
                 res["conflict"] += 1  # not fetched here, but a taken path is a conflict whatever the destination
@@ -793,8 +987,12 @@ def fetch_items(conn: sqlite3.Connection, session, gate: Gate | None, items: lis
             continue
         try:
             status, note = _fetch_one(conn, session, gate, http, it, staging_dir, library_root, quality, verify, ffmpeg,
-                                      active, retry_held, hold_lossy)
+                                      active, retry_held, hold_lossy, source)
             res[status] += 1
+            if source == "soulseek" and status in ("no_lossless", "held_lossy"):
+                res["missed"].append(it)
+                if _soulseek_off(active) and it.duration_s is not None:  # no duration: nothing searched even with the VPN up
+                    res["unsearched"] += 1
             if status in ("placed", "unrecorded") and it.album_dir not in res["placed_dirs"]:
                 res["placed_dirs"].append(it.album_dir)  # for the media-server rescans (cadence/hooks.py)
             if status == "placed" and note.startswith(VIA):
@@ -838,13 +1036,7 @@ def fetch_items(conn: sqlite3.Connection, session, gate: Gate | None, items: lis
     if fallbacks:
         res["vpn_down"] = sum(1 for fb in active if getattr(fb, "disabled", None))
     _report_plan(plan, items, out)
-    out(f"fetch: {res['placed']} placed, {res['exists']} already existed, {res['conflict']} conflict, "
-        f"{res['held_lossy']} held (lossy), " + (f"{res['via_fallback']} via fallback, {res['no_lossless']} no lossless "
-                                                  f"found, {res['vpn_down']} vpn down, " if fallbacks else "") +
-        (f"{res['unrecorded']} placed but not recorded, " if res["unrecorded"] else "") +
-        f"{res['blocked']} blocked, "
-        f"{res['failed']} failed, {res['skipped_dest']} fiio-skipped, "
-        f"{len(res['remaining']) - (res['stopped_on'] is not None)} not attempted, stopped={res['stopped']}")
+    out(_summary(res, bool(fallbacks), label, to_tidal))
     for it in res["remaining"]:  # the item a stop happened on was started; it is tried again on the next run
         out(f"  {'stopped on' if it is res['stopped_on'] else 'remaining'} {it.target_rel}")
     return res

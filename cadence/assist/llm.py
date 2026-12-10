@@ -1,5 +1,9 @@
 """A small local language model behind an OpenAI-compatible chat endpoint: llama.cpp's server, Ollama (/v1), LM Studio,
-vLLM. Nothing is sent anywhere else. A 3-4B model at 4-bit (Qwen 3 4B, Gemma 3 4B, Phi-4-mini) runs on CPU in ~3 GB.
+vLLM. Nothing is sent anywhere else. A 4B model at 4-bit (Qwen3.5 4B is the default pick; Gemma 4 E4B, Phi-4-mini)
+runs on CPU in ~4-5 GB.
+
+Thinking is turned off (reasoning_effort "none"): every question is a short pick-from-a-list, and on CPU a thinking
+model spends minutes reasoning before it answers. CADENCE_LLM_THINK=1 lets the model think.
 
 The model only ever proposes; callers check every answer against hard facts before showing it."""
 from __future__ import annotations
@@ -17,20 +21,31 @@ class LLMError(RuntimeError):
 
 
 class LocalLLM:
-    def __init__(self, url: str, model: str, key: str | None = None, *, http=None, timeout=TIMEOUT):
+    def __init__(self, url: str, model: str, key: str | None = None, *, http=None, timeout=TIMEOUT,
+                 think: bool = False):
         self.url, self.model, self._key = url.rstrip("/"), model, key
         self.http, self.timeout = http or requests.Session(), timeout
+        self._no_think = not think  # dropped for good if the endpoint refuses the field
+
+    def _post(self, body: dict, headers: dict):
+        try:
+            return self.http.post(f"{self.url}/chat/completions", json=body, headers=headers, timeout=self.timeout,
+                                  allow_redirects=False)
+        except requests.RequestException as exc:
+            raise LLMError(f"model endpoint unreachable ({type(exc).__name__})") from None
 
     def json(self, system: str, user: str) -> dict:
         """One chat completion that must come back as a JSON object (temperature 0, JSON mode)."""
         headers = {"Authorization": f"Bearer {self._key}"} if self._key else {}
         body = {"model": self.model, "temperature": 0, "response_format": {"type": "json_object"},
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
-        try:
-            resp = self.http.post(f"{self.url}/chat/completions", json=body, headers=headers, timeout=self.timeout,
-                                  allow_redirects=False)
-        except requests.RequestException as exc:
-            raise LLMError(f"model endpoint unreachable ({type(exc).__name__})") from None
+        if self._no_think:
+            resp = self._post({**body, "reasoning_effort": "none"}, headers)
+            if resp.status_code in (400, 422):  # an endpoint that does not know the field: ask again without it
+                self._no_think = False
+                resp = self._post(body, headers)
+        else:
+            resp = self._post(body, headers)
         if resp.status_code != 200:
             raise LLMError(f"model endpoint answered HTTP {resp.status_code}")
         try:
@@ -45,11 +60,12 @@ class LocalLLM:
 
 
 def from_env(env=os.environ) -> tuple[LocalLLM | None, str | None]:
-    """(client, error). CADENCE_LLM_URL (e.g. http://unraid:11434/v1) and CADENCE_LLM_MODEL (e.g. qwen3:4b) turn it
-    on; CADENCE_LLM_KEY is optional. Unset means off."""
+    """(client, error). CADENCE_LLM_URL (e.g. http://unraid:11434/v1) and CADENCE_LLM_MODEL (e.g. qwen3.5:4b) turn it
+    on; CADENCE_LLM_KEY and CADENCE_LLM_THINK=1 are optional. Unset means off."""
     url, model = env.get("CADENCE_LLM_URL"), env.get("CADENCE_LLM_MODEL")
     if not url and not model:
         return None, "no model configured: set CADENCE_LLM_URL and CADENCE_LLM_MODEL"
     if not (url and model):
         return None, "set both CADENCE_LLM_URL and CADENCE_LLM_MODEL"
-    return LocalLLM(url, model, env.get("CADENCE_LLM_KEY") or None), None
+    think = (env.get("CADENCE_LLM_THINK") or "").strip().lower() in ("1", "true", "yes", "on")
+    return LocalLLM(url, model, env.get("CADENCE_LLM_KEY") or None, think=think), None

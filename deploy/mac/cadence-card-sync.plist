@@ -1,11 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Runs cadence-card-sync.sh whenever a volume is mounted. Install:
+  Runs the card helper whenever a volume is mounted. The job starts "Cadence Card Sync.app" (deploy/mac/app), not
+  bash: macOS blocks a launchd-run script from reading removable volumes, and the app is the small program that
+  can hold that permission. Install:
     mkdir -p ~/bin && cp cadence-card-sync.sh ~/bin/ && chmod +x ~/bin/cadence-card-sync.sh
+    app/build.sh                                  # builds ~/Applications/Cadence Card Sync.app
     sed "s|HOME_DIR|$HOME|g" cadence-card-sync.plist > ~/Library/LaunchAgents/com.cadence.card-sync.plist
-    launchctl load ~/Library/LaunchAgents/com.cadence.card-sync.plist
-  The script itself decides whether the mounted volume is the marked Echo Mini card.
+    launchctl bootout gui/$(id -u)/com.cadence.card-sync 2>/dev/null   # only if an older job is loaded
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.cadence.card-sync.plist
+  The script itself decides whether the mounted volume is the marked player card.
+  After a rebuild of the app, macOS may ask for the removable-volume permission again.
 -->
 <plist version="1.0">
 <dict>
@@ -13,8 +18,7 @@
   <string>com.cadence.card-sync</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/bin/bash</string>
-    <string>HOME_DIR/bin/cadence-card-sync.sh</string>
+    <string>HOME_DIR/Applications/Cadence Card Sync.app/Contents/MacOS/cadence-card-sync-app</string>
   </array>
   <key>StartOnMount</key>
   <true/>

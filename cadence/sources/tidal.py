@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from pathlib import Path
 
 import requests
 import requests.adapters
 import tidalapi
+import tidalapi.album
 import tidalapi.artist
 
 from cadence.gate.bucket import Gate
@@ -94,8 +96,14 @@ class CatalogCache:
 
 
 def _refs(artists) -> tuple[ArtistRef, ...]:
-    """ArtistRefs from tidalapi Artist objects (search results)."""
-    return tuple(ArtistRef(int(a.id), a.name) for a in (artists or []))
+    """ArtistRefs from tidalapi Artist objects (search results); one without a usable id is left out, not an error."""
+    out = []
+    for a in artists or []:
+        try:
+            out.append(ArtistRef(int(a.id), a.name))
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return tuple(out)
 
 
 def _json_refs(artists) -> tuple[ArtistRef, ...]:
@@ -121,6 +129,15 @@ def _num_tracks(v) -> int | None:
     return int(v) if v is not None and int(v) >= 0 else None
 
 
+_COVER_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+def _cover(v) -> str | None:
+    """Tidal's image uuid, lowercased, or None for anything else: it ends up in a URL path, so only a uuid passes."""
+    s = v.lower() if isinstance(v, str) else ""
+    return s if _COVER_ID.fullmatch(s) else None
+
+
 def _num_volumes(v) -> int | None:
     return int(v) if v is not None and int(v) >= 1 else None
 
@@ -133,7 +150,8 @@ def release_dto(j: dict) -> ReleaseDTO:
         type=base.release_type(j.get("type")), release_date=_date(j.get("releaseDate")),
         explicit=_opt_bool(j.get("explicit")), num_tracks=_num_tracks(j.get("numberOfTracks")),
         upc=_upc(j.get("upc")), available=_opt_bool(j.get("streamReady")),
-        artists=_json_refs(j.get("artists")), num_volumes=_num_volumes(j.get("numberOfVolumes")))
+        artists=_json_refs(j.get("artists")), num_volumes=_num_volumes(j.get("numberOfVolumes")),
+        cover=_cover(j.get("cover")))
 
 
 def track_dto(j: dict) -> TrackDTO:
@@ -156,19 +174,21 @@ class TidalCatalog:
     """CatalogSource over a tidalapi session. Every network call goes through the gate and the call budget."""
 
     def __init__(self, session, gate: Gate, cache: CatalogCache, max_calls: int | None = None,
-                 use_cache: bool = True):
+                 use_cache: bool = True, write_cache: bool = True):
         self.session = session
         self.gate = gate
         self.cache = cache
         self.max_calls = max_calls
         self.use_cache = use_cache
+        self.write_cache = write_cache  # False: fetch fresh and leave catalog_cache alone (`covers sync`)
 
     def _cached(self, key: str, fetch) -> list:
         hit = self.cache.get(key) if self.use_cache else None
         if hit is not None:
             return hit
         value = fetch()
-        self.cache.put(key, value)
+        if self.write_cache:
+            self.cache.put(key, value)
         return value
 
     def _paged(self, path: str, extra: dict, size: int, convert) -> list:
@@ -193,6 +213,33 @@ class TidalCatalog:
             res = base.gated_call(self, self.session.search, name, models=[tidalapi.artist.Artist], limit=10)
             return list(_refs(res["artists"]))
         return self._cached(f"tidal:search:{norm_artist(name)}", fetch)
+
+    def search_albums(self, query: str, limit: int = 10) -> list[ReleaseDTO]:
+        """Tidal's album search (tidalapi's Session.search with the Album model): ReleaseDTOs in Tidal's order. Their
+        tracks come from `release_tracks`. Read-only; through the gate and the call budget like everything here."""
+        key = f"tidal:albumsearch:{norm_artist(query) or 'raw:' + query.strip().casefold()}"  # (not shared by "!!!" and "???")
+        hit = self.cache.get(key) if self.use_cache else None
+        if hit:
+            return hit
+
+        def fetch() -> list[ReleaseDTO]:
+            res = base.gated_call(self, self.session.search, query, models=[tidalapi.album.Album], limit=limit)
+            out = []
+            for a in res["albums"]:
+                try:
+                    out.append(ReleaseDTO(
+                        tidal_id=int(a.id), title=a.name, version=getattr(a, "version", None) or None,
+                        type=base.release_type(getattr(a, "type", None)), release_date=_date(getattr(a, "release_date", None)),
+                        explicit=_opt_bool(getattr(a, "explicit", None)), num_tracks=_num_tracks(getattr(a, "num_tracks", None)),
+                        upc=_upc(getattr(a, "upc", None)), available=_opt_bool(getattr(a, "available", None)),
+                        artists=_refs(getattr(a, "artists", None)), cover=None))
+                except (TypeError, ValueError, AttributeError):
+                    continue  # an album without a usable id or name is left out, not an error
+            return out
+        value = fetch()
+        if value and self.write_cache:  # an empty answer may be a hiccup: never kept
+            self.cache.put(key, value)
+        return value
 
     def artist_releases(self, tidal_artist_id: int) -> list[ReleaseDTO]:
         def fetch() -> list[ReleaseDTO]:

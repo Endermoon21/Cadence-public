@@ -1,0 +1,36 @@
+{# The "Copying to the card" panel: the card plugged into the Mac, the Sync to card button, and how far the copy is.
+   Included by player.html and activity.html and polled as a fragment (GET /card/session/live) so it keeps itself current:
+   every 2 s while something is happening, every 10 s otherwise. `cs` is data.card_session(); `ctx` is 'player' or 'activity'. #}
+<div id="card-session" data-card-session hx-get="/card/session/live?ctx={{ ctx }}" hx-trigger="every {{ 2 if cs and cs.active else 10 }}s" hx-swap="outerHTML"{% if cs and cs.show %} class="stack"{% endif %}>
+{% if cs and cs.show %}
+  <section class="card notch bevel cardsync{{ ' gold' if cs.can_sync }}" aria-labelledby="cs-h" aria-live="polite" data-card-state="{{ cs.state }}">
+    <div class="row-between">
+      <span class="tag">{{ cs.tag }}</span>
+      <span class="label">{{ cs.label }}{% if cs.capacity %} &middot; {{ cs.capacity }}{% endif %}{% if cs.free %} &middot; {{ cs.free }} free{% endif %}</span>
+    </div>
+    <h3 id="cs-h">{{ cs.title }}</h3>
+    <p>{{ cs.status }}</p>
+    {% if cs.can_sync %}
+      {% if cs.note %}<p class="label err" style="text-transform:none;letter-spacing:.3px;font-size:14px">{{ cs.note }}</p>{% endif %}
+      <div class="chips"><button class="btn notch bevel press" type="button" data-card-sync hidden>Sync to card</button><noscript><span class="label">Turn on JavaScript to press the button here.</span></noscript></div>
+      <p class="label err" data-card-msg role="alert" hidden></p>
+      <p class="cardnote">{% if cs.wait_min %}If nobody presses it, the picks already saved are copied in about {{ cs.wait_min }} min.{% else %}The wait is over: the picks already saved are copied now.{% endif %}</p>
+    {% elif cs.state == 'copying' %}
+      {% set pr = cs.progress %}
+      {% if pr and pr.total %}
+      <div class="meter notch{{ '' if pr.stale else ' run' }}" role="meter" aria-label="Copy progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ pr.pct }}" aria-valuetext="{{ pr.pct }} percent"><i style="width:{{ pr.pct }}%"></i></div>
+      <div class="row-between"><span class="label">{{ pr.done }} of {{ pr.total }} file{{ '' if pr.total == 1 else 's' }} &middot; {{ pr.bytes }}{% if pr.bytes_total %} of {{ pr.bytes_total }}{% endif %}</span><span class="label">{{ pr.pct }}%</span></div>
+      {% if pr.stale %}<p class="label err" style="text-transform:none;letter-spacing:.3px;font-size:14px">No update for a while. The Mac may be asleep or the card out; check the card.</p>
+      {% elif pr.file %}<p class="label cs-file" style="text-transform:none;letter-spacing:.3px">{{ pr.file }}</p>{% endif %}
+      {% else %}
+      <div class="meter notch indet" role="progressbar" aria-label="Copy progress"><i></i></div>
+      <p class="label" style="text-transform:none;letter-spacing:.3px">Starting the copy&hellip;</p>
+      {% endif %}
+    {% elif cs.state in ('requested', 'ready') %}
+      <div class="meter notch indet" role="progressbar" aria-label="Getting the card ready"><i></i></div>
+    {% endif %}
+  </section>
+{% elif ctx == 'player' %}
+  <p class="cardnote">No card plugged in. Plug it into the Mac and the Sync to card button appears here.</p>
+{% endif %}
+</div>

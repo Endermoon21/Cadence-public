@@ -120,11 +120,12 @@ class FakeHttp:
 
 def test_the_client_speaks_openai_compatible_json_mode():
     http = FakeHttp(content='<think>hmm</think> {"recording_id": 7, "reason": "x"}')
-    out = LocalLLM("http://unraid:11434/v1/", "qwen3:4b", http=http).json("sys", "user")
+    out = LocalLLM("http://unraid:11434/v1/", "qwen3.5:4b", http=http).json("sys", "user")
     assert out == {"recording_id": 7, "reason": "x"}
     [(url, kw)] = http.calls
     assert url == "http://unraid:11434/v1/chat/completions" and kw["json"]["response_format"] == {"type": "json_object"}
     assert kw["json"]["temperature"] == 0 and kw["headers"] == {}
+    assert kw["json"]["reasoning_effort"] == "none"  # thinking off by default
     with pytest.raises(LLMError, match="HTTP 500"):
         LocalLLM("http://x/v1", "m", "secret-key", http=FakeHttp(500)).json("s", "u")
     with pytest.raises(LLMError, match="not a JSON object"):
@@ -133,8 +134,28 @@ def test_the_client_speaks_openai_compatible_json_mode():
 
 def test_from_env_is_off_unless_both_are_set():
     assert from_env({})[0] is None and from_env({"CADENCE_LLM_URL": "http://x/v1"})[1].startswith("set both")
-    llm, err = from_env({"CADENCE_LLM_URL": "http://x/v1", "CADENCE_LLM_MODEL": "gemma3:4b"})
-    assert err is None and llm.model == "gemma3:4b"
+    llm, err = from_env({"CADENCE_LLM_URL": "http://x/v1", "CADENCE_LLM_MODEL": "gemma4:e4b"})
+    assert err is None and llm.model == "gemma4:e4b"
+    http = FakeHttp()
+    llm, _ = from_env({"CADENCE_LLM_URL": "http://x/v1", "CADENCE_LLM_MODEL": "m", "CADENCE_LLM_THINK": "1"})
+    llm.http = http
+    llm.json("s", "u")
+    assert "reasoning_effort" not in http.calls[0][1]["json"]
+
+
+def test_an_endpoint_that_refuses_reasoning_effort_is_asked_again_without_it():
+    class Picky(FakeHttp):
+        def post(self, url, **kw):
+            self.calls.append((url, kw))
+            ok = "reasoning_effort" not in kw["json"]
+            return type("R", (), {"status_code": 200 if ok else 400,
+                                  "json": lambda s: {"choices": [{"message": {"content": '{"a": 1}'}}]}})()
+    http = Picky()
+    llm = LocalLLM("http://x/v1", "m", http=http)
+    assert llm.json("s", "u") == {"a": 1} and len(http.calls) == 2
+    assert llm.json("s", "u") == {"a": 1} and len(http.calls) == 3  # remembered: no second refusal
+    with pytest.raises(LLMError, match="HTTP 400"):  # a real 400 without the field still fails
+        LocalLLM("http://x/v1", "m", http=FakeHttp(400)).json("s", "u")
 
 
 def test_cli_assist_round_trip(tmp_path, monkeypatch, capsys):

@@ -5,6 +5,7 @@
 {% block body %}
 <div class="content">
   <div class="row-between"><h1 style="font-size:36px;text-shadow:4px 4px 0 var(--pond-deep)">Held as lossy</h1><span aria-hidden="true">{{ koi(2, 'showa', wag=True) }}</span></div>
+  <p class="lede">Deleted files go to the Trash and can be restored. <a href="http://{{ request.url.hostname }}:8765/lossy">Delete files</a> &middot; <a href="http://{{ request.url.hostname }}:8765/trash">Trash</a></p>
   {% if not held.ledger %}
     {% call empty("The pond is empty", "pond") %}<p>No ledger yet. Run <code>cadence init</code> first.</p>{% endcall %}
   {% elif not held.artists %}

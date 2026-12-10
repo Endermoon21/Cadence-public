@@ -130,12 +130,27 @@ def place(conn: sqlite3.Connection, root: Path, item: FetchItem, staged: Path, d
 
 
 def grab(conn: sqlite3.Connection, items: list[FetchItem], source, staging, root: Path, ffmpeg: str | None,
-         out=print) -> dict:
+         out=print, cancel=None) -> dict:
     """Fetch each item from `source` (a manual.PinnedSoulseek holding the chosen folder), check it and place it.
-    Counts: placed, exists, missed, stopped (the VPN went down: the rest is not tried)."""
+    Counts: placed, exists, missed, stopped (the VPN went down: the rest is not tried). `cancel` (cancel.py; None =
+    never) is checked between tracks and by the download itself; when it is set, cancel.Cancelled is raised with
+    `.result` = the counts so far, and the files already placed stay."""
+    from cadence.fetch.cancel import Cancelled, check
     staging = Path(staging)
     res: Counter = Counter()
+    try:
+        _grab(conn, items, source, staging, root, ffmpeg, out, cancel, res, check)
+    except Cancelled as exc:
+        exc.result = dict(res)
+        out("cancelled: " + (", ".join(f"{v} {k}" for k, v in res.items()) or "nothing was done yet"))
+        raise
+    return dict(res)
+
+
+def _grab(conn, items, source, staging, root, ffmpeg, out, cancel, res, check) -> None:
+    from cadence.fetch.cancel import Cancelled
     for it in items:
+        check(cancel)
         if have := existing(root, it):
             res["exists"] += 1
             out(f"  {'exists':<9} {have.relative_to(root)}")
@@ -144,6 +159,8 @@ def grab(conn: sqlite3.Connection, items: list[FetchItem], source, staging, root
             acq = source.acquire(it, staging, None)
             staged = accept(it, acq.path, staging, ffmpeg, getattr(source, "spectral_check", True))
             status, note = place(conn, root, it, staged, {"fallback_ref": acq.ref, **acq.detail})
+        except Cancelled:
+            raise
         except VpnDown as exc:
             source.disabled = str(exc)
             log_event(conn, "fetch.vpn_down", it.target(".dsf"), f"soulseek stopped for this DSD grab: {exc}",
@@ -163,4 +180,3 @@ def grab(conn: sqlite3.Connection, items: list[FetchItem], source, staging, root
             continue
         res[status] += 1
         out(f"  {status:<9} {note}")
-    return dict(res)

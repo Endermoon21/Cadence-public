@@ -27,6 +27,11 @@ def connect(path: str | Path) -> sqlite3.Connection:
     return conn
 
 
+def head(migrations_dir: Path | None = None) -> int:
+    """The newest schema version the code in this tree knows (the highest NNN_*.sql)."""
+    return max(int(f.name[:3]) for f in (migrations_dir or MIGRATIONS_DIR).glob("[0-9][0-9][0-9]_*.sql"))
+
+
 def pending(conn: sqlite3.Connection, migrations_dir: Path | None = None) -> tuple[int, list[int]]:
     """(current version, versions not applied yet); version 0 is a ledger with no schema at all."""
     has = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_version'").fetchone()

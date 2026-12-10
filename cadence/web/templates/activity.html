@@ -5,6 +5,8 @@
 <div class="content">
   <div class="row-between"><h1 style="font-size:36px;text-shadow:4px 4px 0 var(--pond-deep)">Activity</h1>
     <button class="chip notch js-only" type="button" data-notify aria-pressed="false" hidden>Notify me when fetches finish</button></div>
+  <script src="/static/card-session.js" defer></script>
+  {% set ctx = 'activity' %}{% include "_card_session.html" %}
   {% include "_activity_live.html" %}
   <h2 style="font-size:22px">History</h2>
   {% if act.events %}

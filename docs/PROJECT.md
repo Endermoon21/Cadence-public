@@ -153,6 +153,7 @@ Plain SQLite in WAL mode. Migrations are numbered `.sql` files applied in order 
 | 012_card_pick | `card_pick` (FiiO card include/exclude per artist or album folder) |
 | 014_manual_search | `manual_search` (stored results of a manual search, grabbed by id) |
 | 013_lossless_wait | `lossless_wait` (tracks with no lossless copy anywhere: tries, last try, kind missing / upgrade) |
+| 015_release_cover | `release.cover` (Tidal image uuid; NULL when unknown). Filled by catalogue syncs and `covers sync`; the web UI turns it into an art URL |
 
 Key rules:
 - **Cluster** = `COALESCE(recording.canon_id, recording.id)`. Ownership and planning are per cluster.
@@ -272,6 +273,8 @@ A 401 on one track's playback logs `fetch.blocked` and continues unless the body
 ## 8.8 FiiO card picks (`card/`, migration 012)
 What should be on the card, chosen by checkbox. The unit is the library's folder layout: an artist is a file path's first folder, an album its parent folder, so unlinked files count too. `card_pick` holds include/exclude rules per artist and per album (profile `fiio`); an album rule beats its artist's, and anything without a rule follows setting `card.default` (exclude unless set). Ticking an artist clears the album rules under it; an album rule that only repeats its artist's is not stored. `card.budget` (bytes; `card budget 110G`, binary units) is filled in order: albums ticked on their own, then albums ticked through their artist, then default-included ones, alphabetical within each; an album that does not fit is listed "won't fit" and smaller ones after it still get a turn. `manifest()` lists the files of every album that fits (`GET /api/card/manifest`, Bearer) for the future Mac agent. Nothing here copies to or deletes from a card. The `/card` page of `serve` is self-contained (no external assets): open `/card?key=$CADENCE_API_KEY` once per browser; it trades the key for an HttpOnly, SameSite=Strict cookie derived from the key and redirects, and the key is redacted from the request log. Events: `card.pick`, `card.budget`, `card.default`. Sizes in the plan are the estimated card copy (`card/fiio.py`), the fill also stops at `card.max_tracks` (8,192, the player's library limit), and the default budget is 115 GiB. `card build` makes the card-ready copy; the player's needs and the choices are in `docs/FIIO.md`.
 
+**Card registration.** After a real pass on the marked card, `deploy/mac/cadence-card-sync.sh` runs `cadence card seen` on Unraid over ssh (`CARD_HOST`, `CARD_JOB`; `REPORT=0` turns it off), giving the card's id (the `.cadence-card` content), volume name, size, free space, the result and the copied / removed / left counts. A failed copy is reported too; a `--dry-run` is not; a failure to report is logged and never stops the sync. The `/fiio` page of the web UI then shows each card: label, size and free space, when it was last seen (Cadence only knows when it last saw a card, not whether it is plugged in), the last sync line, what the picks would put on it against the budget, and a link to the picks page (`:8765/card`). The status rail shows the same card.
+
 ## 8.9 New releases, lossless waits, upgrades, duplicates (migration 013)
 - **Release watch** (`inbox/watch.py`): `follow NAME` sets `artist.followed`. `watch` re-syncs the followed artists' Tidal catalogues (metadata only, cache bypassed, `--max-calls`), then offers each own, visible, non-variant release of a followed artist whose ledger row appeared after the last watch (setting `watch.last_at`) and that is dated within `--recent-days` (60) as one pending request, through the same `flow.propose` as voice requests: dry-run plan, ntfy Approve / Reject, nothing fetched until approved. A release that ever had a request is never offered again. The first watch only sets the starting point. `--no-sync` uses the ledger as it is. Events `watch.start`, `watch.checked`, `watch.follow`.
 - **Lossless waits** (`fetch/wait.py`): every `no_lossless` result upserts `lossless_wait` (planned Tidal id, recording, tries, last try; kind `upgrade` when a file of the cluster is already owned). A plain `fetch` / `upgrade` at a lossless quality leaves out tracks tried within `lossless.retry_days` (default 14; `waiting --days N`) and says when the next try is; `--ignore-wait` tries them anyway; `--retry-held` and approved requests are not filtered. Placing a lossless file of the cluster deletes its rows. `waiting` lists them.
@@ -283,6 +286,22 @@ Lidarr's interactive search for one release's missing tracks (`plan_missing(rele
 
 ### 8.10a The DSD copy for the HiBy (`fetch/dsd_copy.py`, `dsd.py`)
 DSD (.dsf, .dff) is only for the HiBy, so it never enters the library: the library, the web UI, the planner and the FiiO card stay FLAC. DSD files live in their own folder, `CADENCE_DSD_DIR` (must exist, must be outside the library so `scan` never takes them in), laid out like the library (`Artist/Album/NN - Title.dsf`) so it can be copied onto the HiBy's own card as it is. Filled only by hand: `cadence search ARTIST ALBUM --dsd` (or the **Search DSD** button on `/search/<release>`, shown when `CADENCE_DSD_DIR` is set) asks Soulseek for "artist album dsf" (then "... dff" if nothing fits) and matches every track of the release that has no DSD file yet, owned in FLAC or not (`plan_missing(ignore_owned=True)`), with the fallback's own rule (`_usable` with `.dsf`/`.dff`; a file whose peer reports no length passes on its name and is length-checked after the download). Results are marked `[DSD]` (`Result.kind = 'dsd'`, kept in `data_json`, no migration) and stored beside the FLAC results; each kind of search replaces only its own kind. A grab downloads the picked files, checks each (DSF or plain DSDIFF, not DST; ISRC if both have one; ffmpeg decode; planned length ±3 s; the spectral check, weaker on DSD because of its ultrasonic noise), tags a staged copy (ALBUMARTIST, TITLE, ALBUM, TRACK, DISC, ISRC as ID3; its own cover is kept) and links it into the DSD folder, never overwriting. The `file` table is not written; events `dsd.placed`, `dsd.miss`. SACD `.iso` images are not handled (a whole disc; needs sacd_extract). Should a DSD file ever be in the library, `scan` reads it (codec `dsd`, label `DSD64`/`DSD128`...) and the FiiO card build turns it into 16/44.1 FLAC.
+## 8.11 Add an artist from Tidal (`catalog/add.py`, `inbox/add_page.py`; phase 1 of `docs/ADD_FROM_INDEXERS_PLAN.md`)
+The `/add` page of `serve` (port 8765, behind the same key cookie as `/card` and `/search`; the web UI's `/add` links to
+it as "+ Add a new artist from Tidal"). **Search** (`POST /add/search {"q"}`): one gated Tidal artist search
+(cached a week by `catalog_cache`), query at most 100 characters, at most 10 results, each marked when its Tidal id is
+already in the ledger; at most one search every 2 s per server. **Add** (`POST /add/artist {"tidal_id"}`): only an id a
+search on this server listed (the name stored is Tidal's, never the client's). `add_artist` refuses a Tidal id already
+in the ledger; an artist of the same name without a trusted match (pending, none, ambiguous: typically from the legacy
+import) is pinned to the id like `artist set-tidal`; one with another trusted id is refused (the ledger has one artist
+per name). The artist gets `tidal_match = 'manual'` and an `artist.add` event, then `sync_artist` runs on a thread of
+its own with a budget of 300 gate calls; `GET /add/job/<id>` shows its state (`running`, `done`, `paused` with the
+gate's time, `failed`) and gate calls so far. One add at a time (409 names the running one). A paused gate answers
+503 "Tidal is cooling until ...". Nothing is downloaded: the job ends with a link to the manual search for the artist.
+**Source chips** (`GET /add/sources`, cached 60 s): Soulseek and OrpheusDL each say ready, not set up (the variables
+`fallbacks_from_env` misses) or not ready (their own `check()`: VPN down, slskd unreachable; OrpheusDL installed but its
+module missing from `modules/`). The page is static and puts every Tidal name and reason in with `textContent`.
+Phases 2-4 (per-release "Find files", OrpheusDL as a manual-search result type, artists not on Tidal) are not built.
 
 ## 9. Quality and the Tidal account
 
@@ -302,6 +321,7 @@ DSD (.dsf, .dff) is only for the HiBy, so it never enters the library: the libra
 | `init` | create/migrate the ledger | no |
 | `import-legacy PATH` | import a library scan JSONL | no |
 | `sync-catalog [--artist NAME \| --all] [--max-calls N] [--interval S] [--burst N] [--force]` | pull Tidal catalogues | yes |
+| `covers sync [--artist NAME] [--max-calls N] [--execute]` | store Tidal cover ids on releases already in the ledger (listings only, no track calls, no `catalog_cache` writes; default 800 calls). **Dry run by default (no network); `--execute` makes Tidal metadata calls**, stops at the first gate pause (exit 3) or the budget, and writes only `release.cover` plus a `covers_checked:<artist id>` mark in `setting` | with `--execute` |
 | `candidates [--artist NAME] [--json] [--musicbrainz]` | ambiguous artists' Tidal profiles vs owned albums | yes |
 | `link [--artist NAME] [--rematch] [--review]` | match files to recordings | no |
 | `regroup [--artist NAME]` | recompute groups/clusters | no |
@@ -315,6 +335,7 @@ DSD (.dsf, .dff) is only for the HiBy, so it never enters the library: the libra
 | `assist links\|aliases\|variants\|list\|accept ID\|dismiss ID\|unhide RELEASE_ID` | local-model suggestions (link review, artist aliases, variant releases), suggest-only (`docs/LOCAL_MODEL.md`, migration 010) | the local model only |
 | `digest [--send] [--hours N]` | what happened since the last digest; `--send` posts it to ntfy | ntfy, the local model |
 | `card list [--artist S]` / `card pick\|drop\|clear ARTIST [ALBUM]` / `card budget SIZE\|none` / `card default include\|exclude` / `card plan [--files]` / `card format flac\|mp3` / `card build [--out DIR] [--execute] [--prune]` | choose what goes on the FiiO card and see what fits the budget (ledger only, migration 012) | no |
+| `card seen --uuid U --label L --capacity BYTES --result ok\|failed [--free B] [--copied N] [--removed N] [--left N]` | record that the Mac helper saw the card and how its sync went (the `card` row and a `card.sync` event; never touches the budget) | records only: writes the ledger, no files, not a dry run |
 | `follow NAME...` / `unfollow NAME...` / `follows` | artists the release watch checks | no |
 | `watch [--no-sync] [--recent-days N] [--no-notify]` | sync followed artists, offer each new release as a request to approve | Tidal metadata, ntfy |
 | `upgrade [--artist NAME] [--execute] [--limit N] [--fallback ...] [--ignore-wait]` | look for lossless copies of lossy library files; FLAC goes beside the lossy file | only with `--execute` |
@@ -354,6 +375,7 @@ DSD (.dsf, .dff) is only for the HiBy, so it never enters the library: the libra
 | `CADENCE_JELLYFIN_URL`, `CADENCE_JELLYFIN_TOKEN`, `CADENCE_JELLYFIN_ROOT` | Jellyfin `Library/Media/Updated` for each placed album folder (root = the library path as Jellyfin sees it, default `/music`) |
 | `CADENCE_NAVIDROME_URL`, `CADENCE_NAVIDROME_USER`, `CADENCE_NAVIDROME_PASSWORD` | Navidrome Subsonic `startScan` (salted token; the password is never sent) |
 | `CADENCE_HA_WEBHOOK` | Home Assistant webhook, `{"event": "cadence_placed", "albums": [...]}` |
+| `CADENCE_COVERS` | album-art cache folder of the web UI (default: `covers` beside `CADENCE_DB`) |
 | `CADENCE_BACKUP_DIR` | `backup` folder (default `backups/` beside the ledger) |
 | `CADENCE_HEALTH_URL` | where `health` checks serve's `/healthz` |
 | `CADENCE_API_KEY` | `serve`: Bearer key for `/api/requests` (24+ characters) |
@@ -367,7 +389,8 @@ A bad or missing variable gives exit 2 naming the variable (never its value).
 
 ## 11. Deployment and runbook
 
-### 11.1 Deploy pattern (used 2026-10-27)
+### 11.1 Deploy pattern
+**Now: `deploy/deploy.sh` (see `docs/DEPLOY.md`): one command, with backup, migration and drift checks and rollback.** The manual pattern it replaces (used 2026-10-27):
 1. Confirm the suite is green on the Mac.
 2. On Unraid back up the code (`data/code-pre-<rev>.tgz`) and the DB (`cp -p cadence.db data/cadence.db.bak-pre-<tag>`).
 3. Deploy with a tar from the Mac.
@@ -414,6 +437,8 @@ Settled direction: a quiet koi pond at night, heavy teal/green highlights, laid-
 - **Screens:** style tile; phone Inbox, Artist, Activity, FiiO card; desktop Home, Artist, Library (fluid pages that stack at phone width).
 - **Planned stack:** FastAPI + Jinja + HTMX 2.x (pinned) + a little Alpine, SSE with a full-state snapshot on every reconnect, plain CSS, installable PWA over Tailscale HTTPS (a PWA needs HTTPS), SortableJS island for the FiiO drag-order list. Bind to the Tailscale/LAN address, no login; the card agent uses a static Bearer key; ntfy action buttons must carry single-use signed tokens.
 - **Not designed yet:** Add/search, Settings, conflict review, error states (no Tidal auth, gate cooling, VPN down, card read-only, unknown card), light theme.
+
+**Album art (web UI).** Release cards show real art over the pixel sprite (artist cards stay sprites). The web server reads the library for art only when `CADENCE_COVERS_LOCAL=1` is set (default off: a page view must not spin up array disks, and a failing disk can hang the box); by default a cover comes from the cache or Tidal's image server. `GET /cover/<release id>.jpg` returns a ~320 px baseline JPEG from, in order: (1) Tidal's image CDN `https://resources.tidal.com/images/<uuid with / for ->/320x320.jpg`, when `release.cover` holds a valid uuid (the URL is built from that uuid alone; 200 only, no redirects, at most 2 MiB, JPEG magic bytes required, body read for at most 20 s; one request at a time and at least 0.3 s apart on a monotonic clock); then (2) the files you own for that release: `cover.jpg` and friends in an album folder, else art embedded in a file, only from a folder holding at least half of the release's own files (one when the track count is unknown), only paths that stay inside `CADENCE_LIBRARY` after resolving symlinks, only JPEG/PNG/WebP data up to 8 MB. No art gives a short 404 (`max-age=300`) and the page keeps its sprite (`onerror` removes the `<img>`). **The web container's library mount MUST be `:ro`**: its launch command is not in this repo's deploy scripts, so nothing here enforces it; the code only reads the library, and the ledger is opened read-only. The web container writes only to the covers folder (`CADENCE_COVERS`, default `covers` beside the ledger; a warning is logged at start-up and on the first failed write if it is not writable, and art is then served uncached). Cache files per release id: `<id>.jpg` (the image) with `<id>.src` (`tidal:<uuid>` or `local`; a cached local image is replaced by the exact art once the ledger has a uuid and the CDN has it); `<id>.miss` (the uuid asked for and how long to wait: 24 h after a 404/403/410, 5 min after a timeout, 5xx or bad body; stale when the uuid in the ledger changes); `<id>.nolocal` (owned files gave no art; not looked for again for 10 min). Load control: up to 8 requests queue for the CDN turn (10 s each; uncached images are fetched one at a time, 0.3 s apart), and a request beyond that queue, one whose turn does not come in time, or one that cannot get a local-art slot within 1.5 s (3 at a time: mutagen + ffmpeg), is answered `503` with `Retry-After: 5` and `Cache-Control: no-store` rather than holding a worker thread, so a page of 100 uncached tiles fills in over several seconds instead of stalling the server (`/healthz` stayed at 29.7 s without this). Release cover ids come from `sync-catalog` going forward and from `covers sync` for what is already in the ledger; `covers sync` only looks at artists with a Tidal-listed release still lacking a cover, and re-checks an artist at most every 30 days (`covers_checked:<artist id>` in `setting`; `--artist NAME` always refreshes). Releases you own nothing of get dimmed art.
 
 ---
 
@@ -466,6 +491,10 @@ Settled direction: a quiet koi pond at night, heavy teal/green highlights, laid-
 | Own in-house fetch (`stream.py`/`run.py`); no tiddl/tidal-dl import (only the tidal-dl-ng token *file format* is read) | 2026-10 | Supersedes DESIGN.md §8b: tiddl's skip logic is path-based, the ledger must decide |
 | **Soulseek (slskd) and OrpheusDL added as lossless fallbacks, Soulseek only behind Mullvad via gluetun** | 2026-10-27 | Reverses the earlier "not built" call, at the owner's explicit request. Soulseek is peer-to-peer; what is downloaded is the owner's legal responsibility. OrpheusDL is a *fallback*, not a replacement for the Tidal fetch. |
 | Koi-pond visual direction, no existing design system reused | 2026-10-27 | Settles DESIGN.md §12.4 |
+| Mac card helper locks with a kernel `flock` (via python3), not a pid folder | 2026-11-03 | A pid lock can go stale, race on takeover and be kept alive by a reused pid; the kernel drops a flock on any exit |
+| The Add page pins a same-name ledger artist without a trusted Tidal match instead of refusing | 2026-11-03 | The ledger keeps one artist per name (`norm_name` is unique); choosing a Tidal match on the Add page is the same decision as `artist set-tidal`. A same-name artist with another trusted id is refused |
+| Add page lives on `serve`, accepts only Tidal ids its own search listed | 2026-11-03 | As the plan's default; the stored name comes from Tidal, so a forged request cannot name an artist |
+| Card free-space check uses rsync's own sizes from the planning dry run | 2026-11-03 | The state can list files rsync will not copy and miss files it will; falls back to the state when rsync cannot report sizes |
 
 ---
 

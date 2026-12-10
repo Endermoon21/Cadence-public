@@ -5,6 +5,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from cadence.identity import distance as dist
 from cadence.identity.normalize import fold, norm_title
 
 ALBUM_TOLERANCE_S = 5.0
@@ -34,6 +35,7 @@ class FileFacts:
     duration_s: float | None
     isrc: str | None = None
     album: str | None = None
+    dist: dist.FileInfo | None = None  # only for the opt-in distance tier
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,7 @@ class RecCandidate:
     duration_s: int | None
     release_norm_titles: frozenset[str]
     cluster: int | None = None  # COALESCE(canon_id, id): recordings sharing it are one recording; None = its own
+    dist: dist.RecInfo | None = None  # only for the opt-in distance tier
 
     @property
     def cluster_key(self) -> int:
@@ -53,7 +56,7 @@ class RecCandidate:
 @dataclass(frozen=True)
 class MatchResult:
     recording_id: int
-    method: str  # 'isrc' | 'fuzzy'
+    method: str  # 'isrc' | 'fuzzy' | 'distance' (opt-in last-resort tier)
     score: float
 
 
@@ -68,12 +71,23 @@ class AmbiguousMatch:
     score: float                    # the tier score every tied candidate would have got
 
 
-def match_file(f: FileFacts, cands: Sequence[RecCandidate],
-               tolerance_s: float = 2.0) -> MatchResult | AmbiguousMatch | None:
+def _distance_match(f: FileFacts, cands: Sequence[RecCandidate]) -> MatchResult | None:
+    """Last resort, only a strong distance verdict links (medium and none are for the report)."""
+    if f.dist is None:
+        return None
+    ms = dist.best_matches(f.dist, [c.dist for c in cands if c.dist is not None])
+    if ms and ms[0].verdict == "strong":
+        return MatchResult(ms[0].recording_id, "distance", round(1 - ms[0].distance, 4))
+    return None
+
+
+def match_file(f: FileFacts, cands: Sequence[RecCandidate], tolerance_s: float = 2.0,
+               distance: bool = False) -> MatchResult | AmbiguousMatch | None:
+    """`distance`: when every tier above found nothing (and nothing was ambiguous), try the distance tier."""
     keys: list[tuple[bool, float, int]] = []
     m = _best_match(f, cands, tolerance_s, keys)
     if m is None:
-        return None
+        return _distance_match(f, cands) if distance else None
     if m.method == "isrc":  # codes can normalise equal across clusters: only reissues of one cluster link
         isrc = _clean_isrc(f.isrc)
         low: dict[int, int] = {}  # cluster -> its lowest recording id carrying this ISRC

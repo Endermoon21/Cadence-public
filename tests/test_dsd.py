@@ -275,11 +275,11 @@ def test_cli_dsd_search_needs_the_dsd_folder(tmp_path, monkeypatch, capsys):
 def test_the_search_page_offers_a_dsd_search_only_when_the_folder_is_set(conn, tmp_path, monkeypatch):
     from cadence.inbox import search_page
     monkeypatch.delenv("CADENCE_DSD_DIR", raising=False)
-    assert "Search DSD" not in search_page.release_page(conn, _main(conn))
+    assert "Look for DSD" not in search_page.release_page(conn, _main(conn))
     (tmp_path / "dsd").mkdir()
     monkeypatch.setenv("CADENCE_DSD_DIR", str(tmp_path / "dsd"))
     monkeypatch.delenv("CADENCE_LIBRARY", raising=False)
     page = search_page.release_page(conn, _main(conn))
-    assert "Search DSD" in page and "2 track(s) without a DSD copy" in page
+    assert "Look for DSD" in page and "2 tracks without a DSD copy" in page
     monkeypatch.setenv("CADENCE_DSD_DIR", str(tmp_path / "missing"))
     assert "does not exist" in search_page.release_page(conn, _main(conn))

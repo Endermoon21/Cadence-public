@@ -5,8 +5,11 @@ decision. The one thing it writes is which albums go on the player's card (POST 
 `cadence card pick`); that needs a JSON body from this site and changes no file. Run it with `python -m cadence.web` (see __main__.py)."""
 from __future__ import annotations
 
+import hashlib
 import os
 import random
+import re
+import shutil
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -18,7 +21,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from cadence.web import data, diagnostics
+from cadence.web import artwork, cardsync, data, diagnostics
 from cadence.web.covers import cover
 
 HERE = Path(__file__).parent
@@ -61,8 +64,17 @@ def short_ago(seconds) -> str:
     return f"{s // 86400}D AGO"
 
 
-def create_app(db_path: str | Path | None = None) -> FastAPI:
+def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | None = None,
+               covers_dir: str | Path | None = None, art_http=None) -> FastAPI:
+    """covers_dir / art_http (a requests-like `get`) default to $CADENCE_COVERS and requests. Cover art is read from the
+    library only when `library_dir` is given or $CADENCE_COVERS_LOCAL=1 names $CADENCE_LIBRARY: a page view must not spin
+    up array disks, so by default a cover comes from the cache or Tidal's image server. The library is only ever read:
+    mount it read-only."""
     db_path = db_path or os.environ.get("CADENCE_DB") or DEFAULT_DB
+    local_ok = os.environ.get("CADENCE_COVERS_LOCAL", "").strip().lower() in ("1", "true", "yes", "on")
+    lib_root = library_dir or (os.environ.get("CADENCE_LIBRARY") if local_ok else None) or None
+    covers_dir = Path(covers_dir) if covers_dir else artwork.covers_dir_default(db_path)
+    artwork.check_writable(covers_dir)
     app = FastAPI(title="Cadence", docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
@@ -239,17 +251,26 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             return render(request, "artist.html", c, "library", a=d)
         return with_conn(go)
 
+    @app.get("/album/{release_id:int}", response_class=HTMLResponse)
+    def album(request: Request, release_id: int):
+        def go(c):
+            d = data.album(c, release_id)
+            if d is None:
+                return render(request, "missing.html", c, "library", status_code=404)
+            return render(request, "album.html", c, "library", al=d)
+        return with_conn(go)
+
     @app.get("/add", response_class=HTMLResponse)
     def add(request: Request, q: str = ""):
         def go(c):
-            look = data.add_lookup(c, q)
-            return render(request, "add.html", c, "add", q=q, look=look,
-                          pond_artists=[] if look["searched"] else data.artist_index(c)[:12])
+            hits = data.library(c, q) if q.strip() else []
+            return render(request, "add.html", c, "add", q=q, hits=hits[:20], pond_artists=[] if q.strip() else data.artist_index(c)[:12])
         return with_conn(go)
 
     @app.get("/activity", response_class=HTMLResponse)
     def activity(request: Request):
-        return with_conn(lambda c: render(request, "activity.html", c, "activity", act=data.activity(c)))
+        return with_conn(lambda c: render(request, "activity.html", c, "activity", act=data.activity(c),
+                                          cs=data.card_session(c), ctx="activity"))
 
     @app.get("/activity/live", response_class=HTMLResponse)
     def activity_live(request: Request):
@@ -269,7 +290,36 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
 
     @app.get("/player", response_class=HTMLResponse)
     def player(request: Request):
-        return with_conn(lambda c: render(request, "player.html", c, "player", cards=data.card(c), pl=data.player(c)))
+        return with_conn(lambda c: render(request, "player.html", c, "player", cards=data.card(c), pl=data.player(c),
+                                          cs=data.card_session(c), ctx="player"))
+
+    @app.get("/card/session/live", response_class=HTMLResponse)
+    def card_session_live(request: Request, ctx: str = "activity"):
+        """HTMX fragment: the "Copying to the card" panel, polled by the Player and Activity pages. Read-only."""
+        ctx = ctx if ctx in ("player", "activity") else "activity"
+        resp = with_conn(lambda c: templates.TemplateResponse(request, "_card_session.html", {"cs": data.card_session(c), "ctx": ctx}))
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.post("/player/sync")
+    async def player_sync(request: Request):
+        """Press "Sync to card": forwarded to the cadence-serve server's own POST /card/sync, which builds the card copy
+        and releases the waiting Mac helper. Same guards as /player/pick (a JSON content-type, and this site's own
+        Origin). The API key stays in the environment: never logged, never in an answer."""
+        from urllib.parse import urlsplit
+        if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
+            return JSONResponse({"error": "a JSON body is expected"}, status_code=415)
+        origin = request.headers.get("origin")
+        if origin is not None and urlsplit(origin).netloc != (request.headers.get("host") or ""):
+            return JSONResponse({"error": "cross-site request refused"}, status_code=403)
+        key = os.environ.get("CADENCE_API_KEY", "").strip()
+        if not key:
+            return JSONResponse({"error": "Sync is not set up on this server (CADENCE_API_KEY)."}, status_code=503)
+        base = os.environ.get("CADENCE_SERVE_URL", "").strip()
+        if not base:  # no guessing the address: on the default Docker bridge the service name does not resolve
+            return JSONResponse({"error": "Sync is not set up on this server (CADENCE_SERVE_URL)."}, status_code=503)
+        code, out = await run_in_threadpool(cardsync.post_sync, base, key)
+        return JSONResponse(out, status_code=code)
 
     @app.get("/fiio")
     def fiio():
@@ -309,6 +359,30 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             finally:
                 conn.close()
         return await run_in_threadpool(go)
+
+    @app.get("/cover/{release_id}.jpg")
+    def release_cover(request: Request, release_id: str):
+        """Real album art for one release (Tidal's CDN, else the files you own); 404 keeps the page's sprite, 503 means busy."""
+        gone = Response("no art", status_code=404, media_type="text/plain",
+                        headers={"Cache-Control": "max-age=300", "X-Content-Type-Options": "nosniff"})
+        if not re.fullmatch(r"[0-9]{1,12}", release_id):
+            return gone
+
+        def go(c):
+            import requests
+            return artwork.release_art(c, int(release_id), library=Path(lib_root) if lib_root else None,
+                                       covers_dir=covers_dir, ffmpeg=shutil.which("ffmpeg"), http=art_http or requests)
+        art = with_conn(go)
+        if art is artwork.BUSY:                   # not "no art": the browser should ask again soon, not remember a 404
+            return Response("busy, try again", status_code=503, media_type="text/plain",
+                            headers={"Cache-Control": "no-store", "Retry-After": "5", "X-Content-Type-Options": "nosniff"})
+        if art is None:
+            return gone
+        etag = '"' + hashlib.sha1(art).hexdigest()[:16] + '"'
+        headers = {"Cache-Control": "public, max-age=604800", "ETag": etag, "X-Content-Type-Options": "nosniff"}
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        return Response(art, media_type="image/jpeg", headers=headers)
 
     @app.get("/healthz")
     def healthz():

@@ -8,10 +8,62 @@
   GET  /card                    the FiiO card checkboxes (open /card?key=CADENCE_API_KEY once per browser: a cookie)
   POST /card/pick               cookie or Bearer, {"scope": "artist"|"album", "key": "...", "mode": ...} -> the state
   GET  /api/card/manifest       Bearer -> the files of every chosen album that fits the budget (for a card agent)
-  GET  /search?q=...            manual search: find a release (cookie, as for /card)
+  GET  /search?q=...            manual search: find a release, or a song by title (cookie, as for /card)
   GET  /search/<release id>     its last results; POST .../run searches the sources again
-  POST /search/grab/<result id> queue the fetch of one result (the owner's go-ahead); answers at once with the job
-  GET  /search/queue            the grab queue as JSON (queued, running, recently finished)
+  POST /search/grab/<result id> queue the fetch of one result on the worker (the owner's go-ahead); an optional
+                                {"tracks": [ids]} (at most 200) fetches just those of the tracks it covers
+                                (GET /search/<release id>?track=ID&popup=1: one track pre-ticked, compact page, a
+                                "Grabbing just" banner and a Grab button per covered track)
+  GET  /add                     add an artist from Tidal (cookie, as for /card); GET /add/sources: Soulseek and
+                                OrpheusDL status; POST /add/search {"q"}: Tidal's artists; POST /add/artist
+                                {"tidal_id"} (one from a search): add and sync the catalogue in the background;
+                                GET /add/job/<id>: its progress. Adding writes the ledger only, never downloads.
+  GET  /find                    find one album (cookie, as for /add): Soulseek folders first, scored against the tracklist
+                                from Tidal / YouTube Music / MusicBrainz; POST /find/search {"q", "artist", "album"} starts
+                                ONE search at a time; GET /find/job/<id>: its state and result. The search is
+                                read-only. POST /find/preview {"job", "folder", "candidate", "override"}: what getting that
+                                folder as an album would do (read-only, from the search result kept here); POST /find/get
+                                {same + "confirm": true}: add the album to the ledger and queue the download of the folder (a job too).
+  GET  /card/status             cookie: the build's progress and the card plugged into the Mac (session, albums)
+  POST /card/sync               cookie: build the card copy, then let the waiting Mac helper copy it to the card
+  POST /card/keep               cookie: tick every library album that is on the card now
+  GET  /lossy                   hand-pick lossy library files (cookie, as for /find); GET /lossy/data: the lossy `file` rows;
+                                POST /trash/plan {"ids"}: what moving them to the quarantine folder would do (read-only);
+                                POST /trash/move {"ids", "note", "confirm": true}: move them (restorable, never deleted)
+                                GET /lossy/data?all=1: every library file, not only the lossy ones (each row has "lossy")
+                                POST /trash/delete {"ids": [<= 300]}: one-click delete of files of ANY kind into the trash
+                                (restorable; answers {"batch", "moved", "bytes", "failed", "no_lossless", "skipped"})
+  GET  /trash                   the Trash bin; GET /trash/data[?batch=ID]: it as JSON (with "totals" of what can be restored);
+                                POST /trash/restore {"batch": id | "items": [ids], "confirm": true}: put files back;
+                                POST /trash/empty {"confirm": true}: permanently delete everything in the trash (same-origin).
+                                /trash/delete, /trash/restore and /jobs/cancel alone also answer the koi web UI (CORS, see
+                                _CORS_POST; so does /jobs/clear-queue). All of these answer 503 unless the server has a trash folder (CADENCE_TRASH); the
+                                moves and restores take the fetch lock and answer 409 while a download holds it.
+  GET  /podcasts                the Podcasts page (cookie); GET /podcasts/data: {"enabled", "message", "shows", "unregistered"} as JSON;
+                                POST /podcasts/add {"folder"}: register one folder of the podcasts root as a show; POST /podcasts/scan {}:
+                                register new files of the shows already added. POST /podcasts/upload: ONE audio file as the raw body
+                                (headers X-Filename and X-Show percent-encoded, Content-Length, X-Cadence-Upload: 1; at most 2 GiB, 413
+                                beyond). The write routes answer 503 unless CADENCE_PODCASTS is a folder and 409 while another upload or
+                                scan runs; no CORS. Podcasts live in their own tables and folder (cadence/podcasts.py), never in the music ones.
+  POST /jobs/cancel             cookie or Bearer, {"job": <id>}: cancel a running or queued manual download (find/get or
+                                search/grab) by the `job_row` id those answers carry; GET /jobs/<id>: that download's row
+                                (state, stage, "done"/"total" when the stage says so). Every such download also has a row in
+                                the ledger's `job` table, which the koi Activity page shows.
+  POST /jobs/clear-queue        cookie or Bearer, {}: cancel every QUEUED download (not the running one); {"cleared": N}.
+  POST /artist/preview          cookie or Bearer, {"artist_id", "types": [album|ep|single|compilation] (default album, ep)}: what
+                                downloading the artist's whole missing discography would take (read-only, ledger only, no Tidal
+                                call): {"artist", "matched", "releases", "tracks", "by_type", "already_queued", "reason"}.
+  POST /artist/queue            same body + "confirm": true: queue it in the download line below (202 {"job_row", "position",
+                                "releases", "tracks"}); 400 nothing to do / unmatched / more than DISCO_ALBUMS_MAX albums or
+                                DISCO_TRACKS_MAX tracks, 409 when that artist is already queued or downloading, 503 when the
+                                line is full. The run plans again when its turn comes (a re-queue later only gets what is missing),
+                                one album at a time, oldest first. Both answer the koi web UI too (CORS, see _CORS_POST).
+                                find/get and search/grab share ONE first-in-first-out download queue (at most DOWNLOAD_QUEUE_MAX,
+                                else 503); their 202 answers carry "position" (downloads ahead of this one, 0 = next), and
+                                GET /find/job/<id> and GET /jobs/<id> show "state", "position" (while queued) and "queue_length".
+  POST /card/build              cookie: build the card copy from the ticks now (card build --execute --prune, in the
+                                background, one at a time); GET /card/build: its progress. The Mac copies it to the
+                                card when the card is plugged in.
 
 Approve / reject need no API key: the single-use token in the body is the authority, and it only ever decides its own
 pending request. Approved requests run one at a time on a single worker thread, each with its own ledger connection.
@@ -23,27 +75,235 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import queue
 import re
 import sqlite3
 import threading
+import time
+from collections import OrderedDict, deque
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from html import escape
 from http.cookies import SimpleCookie
+from pathlib import Path
 from typing import Callable
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
-from cadence.card import page, picks
-from cadence.fetch import grabq, manual as manual_mod
-from cadence.inbox import flow, search_page, store
+from cadence.card import page, picks, session
+from cadence.catalog import add
+from cadence.fetch import lock as fetch_lock
+from cadence.fetch.cancel import Cancelled
+from cadence.gate.bucket import GatePaused
+from cadence import podcasts
+from cadence.inbox import add_page, find_page, flow, podcast_page, search_page, store, trash_page
+from cadence.ledger import trash
 
 MAX_BODY = 4096
-_DECIDE = re.compile(r"^/requests/(\d+)/(approve|reject)$")
-_STATUS = re.compile(r"^/api/requests/(\d+)$")
-_SEARCH = re.compile(r"^/search/(\d+)$")
-_SEARCH_RUN = re.compile(r"^/search/(\d+)/run$")
-_GRAB = re.compile(r"^/search/grab/(\d+)$")
+_DECIDE = re.compile(r"^/requests/(\d{1,15})/(approve|reject)$")
+_STATUS = re.compile(r"^/api/requests/(\d{1,15})$")
+_SEARCH = re.compile(r"^/search/(\d{1,15})$")
+_SEARCH_RUN = re.compile(r"^/search/(\d{1,15})/run$")
+_GRAB = re.compile(r"^/search/grab/(\d{1,15})$")
+_DIGITS = re.compile(r"[0-9]{1,15}")
+GRAB_TRACKS_MAX = 200  # track ids in one POST /search/grab body
+_ADD_JOB = re.compile(r"^/add/job/(\d{1,15})$")
+_FIND_JOB = re.compile(r"^/find/job/(\d{1,15})$")
+_TRASH_POST = ("/trash/plan", "/trash/move", "/trash/restore", "/trash/delete", "/trash/empty")
+_PODCAST_POST = ("/podcasts/add", "/podcasts/scan")  # JSON bodies, same rules as /trash/*; /podcasts/upload streams a raw body instead
+_JOBS_ROW = re.compile(r"^/jobs/(\d{1,15})$")
+_CORS_POST = ("/trash/delete", "/trash/restore", "/jobs/cancel", "/jobs/clear-queue", "/artist/preview", "/artist/queue")  # the only routes the koi web UI (port 8484) may call cross-origin
+WEB_PORT = 8484  # the koi web UI's port; it is served from the same host as this server
+TRASH_IDS_MAX = 2000  # file / item ids in one /trash/* body
+TRASH_MOVE_MAX = 300  # files one POST /trash/move may move: a cross-mount copy is slow and holds the fetch lock and the request
+TRASH_BODY_MAX = 64 * 1024  # 2000 ids of 15 digits are about 34 KB
+LOSSY_MAX = 20000  # rows /lossy/data returns
+LOSSY_ALL_MAX = 60000  # rows /lossy/data?all=1 (every file, not only lossy) returns
+TRASH_ITEMS_MAX = 5000  # items of one batch /trash/data?batch= returns
+FIND_KEEP = 20  # finished /find jobs kept in memory for polling
+DOWNLOAD_QUEUE_MAX = 100  # downloads (find/get + search/grab + artist discographies) that may wait in line; one more is a 503
+ARTIST_TYPES = ("album", "ep", "single", "compilation")  # the release types a discography request may name
+DISCO_TYPES_DEFAULT = ["album", "ep"]
+DISCO_ALBUMS_MAX = 400  # releases in one /artist/queue; more is a 400 ('too big: narrow the types')
+DISCO_TRACKS_MAX = 6000  # tracks in one /artist/queue (hard cap)
+DISCO_ALBUMS_PER_RUN = 40  # albums one discography run fetches; then it ends 'done' and says to queue it again (the lock is not held for hours)
+DISCO_FIIO_ONLY = "This artist is set to the FiiO card only, not downloaded here"
+HEARTBEAT_S = 30.0  # a manual download's `job` row is touched this often, so Activity does not call a quiet one stalled
+STAGE_MAX = 200  # characters of a job row's stage text
+GET_MAX_SOURCES = 3  # a /find get that placed nothing because a peer refused tries at most this many peers in all (1 + 2 more)
+_PEER_REFUSED = re.compile(r"rejected|denied|not shared|refus|errored|timed ?out|aborted", re.I)  # slskd's "Completed, Rejected" ...
+_PROGRESS = re.compile(r"(\d+)\s*(?:/|of)\s*(\d+)")  # "downloading 3/12 - file": what Activity turns into a bar
+RESULT_MAX_AGE_S = 30 * 60  # a search result older than this is not used for a preview or a get: search again
+SEARCH_INTERVAL_S = 2.0  # at most one Tidal search from the /add page this often (the gate still applies)
+CARD_TOUCH_S = 30.0  # a card build that is making progress tells its 'requested' session so, at most this often
+FILE_CLUSTERS_MAX = 500  # a delete of files in more recording clusters than this is treated as "artists unknown"
+SOURCES_TTL_S = 60.0  # how long the Soulseek / OrpheusDL status is reused (its checks make network calls)
 COOKIE = "cadence_ui"
 _KEY_IN_URL = re.compile(r"key=[^&\s\"]*")
+
+
+def _types_ok(value) -> bool:
+    """A discography's "types": a non-empty list of release types (album, ep, single, compilation)."""
+    return isinstance(value, list) and bool(value) and all(type(t) is str and t in ARTIST_TYPES for t in value)
+
+
+def _track_ids(value) -> tuple[list[int] | None, str | None]:
+    """The "tracks" of a grab body: (ids, None), or (None, why not)."""
+    if not isinstance(value, list):
+        return None, '"tracks" must be a list of track ids'
+    if not value:
+        return None, "no tracks selected"
+    if len(value) > GRAB_TRACKS_MAX:
+        return None, f'"tracks" has more than {GRAB_TRACKS_MAX} ids'
+    if not all(type(t) is int and 0 < t <= 10**15 for t in value):
+        return None, '"tracks" must hold positive whole numbers only'
+    if len(set(value)) != len(value):
+        return None, '"tracks" lists a track id twice'
+    return value, None
+
+
+def _id_list(value, key: str) -> tuple[list[int] | None, str | None]:
+    """A /trash/* "ids" or "items" list: (ids, None), or (None, why not)."""
+    if not isinstance(value, list) or not value:
+        return None, f'"{key}" must be a non-empty list of ids'
+    if len(value) > TRASH_IDS_MAX:
+        return None, f'"{key}" has more than {TRASH_IDS_MAX} ids'
+    if not all(type(t) is int and 0 < t <= 10**15 for t in value):
+        return None, f'"{key}" must hold positive whole numbers only'
+    if len(set(value)) != len(value):
+        return None, f'"{key}" lists an id twice'
+    return value, None
+
+
+def _trash_body(body: dict, allowed: set) -> str | None:
+    """Why this /trash/* body is refused (a key it does not know, or no confirm:true), or None. Nothing is echoed."""
+    if set(body) - allowed:
+        return "the body has a key this request does not take"
+    if "confirm" in allowed and body.get("confirm") is not True:
+        return "confirm first: nothing is moved before you do"
+    return None
+
+
+def _problem(res: dict | None, need_placed: bool) -> str | None:
+    """Why a download that ended without an exception still counts as a failure in Activity, or None. The /find page's own
+    rule when `need_placed` (a get that placed nothing, stopped early, or left files unrecorded); a grab only fails when it
+    stopped early, or placed nothing while tracks failed or were missed (an empty result is just "nothing to do")."""
+    res = res or {}
+    if res.get("stopped"):
+        return "stopped early"
+    if res.get("unrecorded"):
+        return f"{res['unrecorded']} file(s) placed but not recorded in the ledger"
+    if not res.get("placed") and (need_placed or res.get("failed") or res.get("missed") or res.get("conflict")):
+        return "nothing was placed" + "".join(f", {res[k]} {k}" for k in ("missed", "failed", "conflict") if res.get(k))
+    return None
+
+
+class _Job:
+    """The `job` row (kind 'fetch') of one manual download, for the koi Activity page, which runs in another container and so
+    cannot see this process's memory. It is created 'queued' or 'running', its `stage` is free text ("downloading 3/12 - file"),
+    and it ends 'done', 'failed' or 'cancelled'. `cancel` is the Event the download looks at (fetch/cancel.py). The row is
+    touched every HEARTBEAT_S while it is open. Every write uses a connection of its own and never raises: the download
+    matters more than its row (a failed write is logged and the row simply stays as it was)."""
+
+    def __init__(self, inbox: "Inbox", target: str, state: str = "running", stage: str = "starting", *,
+                 payload: str | None = None, adopt: int | None = None):
+        """`payload` (a queued grab's JSON) is stored with the next `seq`; `adopt` is the id of a row that already exists
+        (a queued grab found at startup): no insert, the row just gets an owner."""
+        self.inbox, self.cancel = inbox, threading.Event()
+        self.state, self._lock, self._stop = state, threading.Lock(), threading.Event()
+        self._stage = stage[:STAGE_MAX]
+        with inbox._job_lock:  # insert and register as one step: reap_jobs (same lock) never sees the row before it is ours
+            if adopt is not None:
+                self.id = adopt
+            elif payload is None:
+                self.id = inbox._job_sql("INSERT INTO job(kind, target, stage, state) VALUES ('fetch', ?, ?, ?)",
+                                         (target[:200], self._stage, state), insert=True)
+            else:
+                self.id = inbox._job_sql("INSERT INTO job(kind, target, stage, state, payload, seq) VALUES ('fetch', ?, ?, ?, ?, "
+                                         "(SELECT COALESCE(MAX(seq), 0) + 1 FROM job))",
+                                         (target[:200], self._stage, state, payload), insert=True)
+            if self.id is not None:
+                inbox._jobs_open[self.id] = self
+        if self.id is not None:
+            threading.Thread(target=self._beat, name=f"cadence-job-{self.id}", daemon=True).start()
+
+    def _beat(self) -> None:
+        while not self._stop.wait(HEARTBEAT_S):
+            self.inbox._job_sql("UPDATE job SET updated_at = datetime('now') WHERE id = ? AND state IN ('queued', 'running')",
+                                (self.id,))
+
+    def begin(self) -> bool:
+        """A queued download is starting: 'running'. False when it was cancelled (or ended) while it waited: do not run it."""
+        with self._lock:
+            if self.state != "queued":
+                return self.state == "running"
+            self.state = "running"
+            self._stage = "starting"
+        self.inbox._job_sql("UPDATE job SET state = 'running', stage = 'starting', updated_at = datetime('now') WHERE id = ?",
+                            (self.id,))
+        return True
+
+    def stage(self, text: str) -> None:
+        text = text[:STAGE_MAX]
+        with self._lock:
+            if self.state not in ("queued", "running") or text == self._stage:
+                return
+            self._stage = text
+        self.inbox._job_sql("UPDATE job SET stage = ?, updated_at = datetime('now') WHERE id = ? AND state IN ('queued', 'running')",
+                            (text, self.id))
+
+    def wait_stage(self, text: str) -> None:
+        """The line a QUEUED download shows ("waiting in line (#2)"); once it has begun this changes nothing (the guard is
+        also in the SQL, so a late write cannot overwrite "downloading ...")."""
+        text = text[:STAGE_MAX]
+        with self._lock:
+            if self.state != "queued" or text == self._stage:
+                return
+            self._stage = text
+        self.inbox._job_sql("UPDATE job SET stage = ?, updated_at = datetime('now') WHERE id = ? AND state = 'queued'",
+                            (text, self.id))
+
+    def close(self, state: str, error: str | None = None, stage: str | None = None) -> bool:
+        """End the row ('done' / 'failed' / 'cancelled'); False when it had already ended. `stage`: the final text (default: the state)."""
+        with self._lock:
+            if self.state not in ("queued", "running"):
+                return False
+            self.state = state
+        self._stop.set()
+        with self.inbox._job_lock:
+            self.inbox._jobs_open.pop(self.id, None)
+        self.inbox._job_sql("UPDATE job SET state = ?, stage = ?, error = ?, updated_at = datetime('now') WHERE id = ?",
+                            (state, (stage or state)[:STAGE_MAX], error[:300] if error else None, self.id))
+        return True
+
+    def request_cancel(self) -> str:
+        """The owner's cancel. A download that has not started yet ends at once ('cancelled'); a running one is told to stop
+        (its stage says so) and ends when the download notices: 'cancelling'."""
+        self.cancel.set()
+        with self._lock:
+            waiting = self.state == "queued"
+        if waiting:
+            return "cancelled" if self.close("cancelled") else "cancelling"
+        self.stage("cancelling...")
+        return "cancelling"
+
+
+class QueueFull(Exception):
+    pass
+
+
+class AlreadyQueued(Exception):
+    pass
+
+
+class _Dl:
+    """One waiting download: its `job` row, what to run (called with that row, on the download worker) and, for a find/get, the
+    in-memory job dict the page polls. `artists`: the artist ids it will place files for (a frozenset), or None = unknown.
+    `kind` is 'artist' for a queued discography (None for the rest)."""
+    __slots__ = ("jr", "run", "job", "artists", "kind")
+
+    def __init__(self, jr: _Job, run: Callable, job: dict | None = None, artists: frozenset | None = None, kind: str | None = None):
+        self.jr, self.run, self.job, self.artists, self.kind = jr, run, job, artists, kind
 
 
 class Inbox:
@@ -51,48 +311,214 @@ class Inbox:
 
     def __init__(self, connect: Callable[[], sqlite3.Connection], api_key: str, *, run_fetch, notifier=None,
                  public_url: str | None = None, quality: str, include_variants: bool = False, log=print, llm=None,
-                 manual=None):
+                 manual=None, adder=None, card_builder=None, finder=None, trash_root: str | None = None,
+                 library: str | None = None, discography=None):
+        self.discography = discography  # cli.fetch_discography(conn, artist_id, types, cancel=, stage=, out=) -> dict, or None: /artist/queue says so
+        self.trash_root = trash_root  # the quarantine folder (CADENCE_TRASH), or None: /lossy and /trash then say so
+        self.library = library  # the library folder; None: CADENCE_LIBRARY from the environment, read when it is needed
+        self.card_builder = card_builder  # cli.CardBuild (conn, progress) -> counts, or None: not set up here
+        self.card_job: dict | None = None
+        self._card_lock = threading.Lock()
+        self._trash_mutex = threading.Lock()  # one delete / undo / empty at a time in this process (see _trash_run)
+        self.adder = adder  # cli.TidalAdd (catalog / paused_until / status), or None: /add then says it is not set up
+        self.add_jobs: dict[int, dict] = {}
+        self._add_lock = threading.Lock()
+        self.finder = finder  # cli.AlbumFinder (search / preview / get), or None: /find then says it is not set up
+        self.find_jobs: dict[int, dict] = {}
+        self._find_lock = threading.Lock()
+        self._jobs_open: dict[int, _Job] = {}  # job row id -> the manual download that owns it (and its cancel Event)
+        self._job_lock = threading.Lock()
+        self.now = time.time  # (injectable: the age of a search result)
+        self._seen: OrderedDict[int, str] = OrderedDict()  # Tidal ids (and names) the /add search showed
+        self._last_search = 0.0
+        self._sources: tuple[float, list] | None = None
         self.connect, self._key, self.run_fetch, self.notifier, self.llm = connect, api_key, run_fetch, notifier, llm
         self.manual = manual  # cli.ManualSources (search / grab), or None: the search pages then only read the ledger
         self.public_url, self.quality, self.include_variants, self.log = public_url, quality, include_variants, log
-        # Two lanes, so a Soulseek grab runs beside a Tidal fetch and a search never waits for either:
-        self.jobs: queue.Queue = queue.Queue()  # request ids, or ('grab', job id) for a Tidal grab; one at a time
-        self.soulseek_jobs: queue.Queue = queue.Queue()  # ('grab', job id) for Soulseek; one at a time
-        self.worker = threading.Thread(target=self._work, args=(self.jobs,), name="cadence-requests", daemon=True)
-        self.soulseek_worker = threading.Thread(target=self._work, args=(self.soulseek_jobs,),
-                                                name="cadence-soulseek", daemon=True)
+        self.jobs: queue.Queue = queue.Queue()  # approved request ids (manual grabs go through the download line)
+        self.worker = threading.Thread(target=self._work, name="cadence-requests", daemon=True)
         self.worker.start()
-        self.soulseek_worker.start()
+        # ONE first-in-first-out line for find/get and search/grab, drained by one thread (approved requests keep `jobs`).
+        # A cancelled entry leaves the deque at once (no tombstones); every change of the line goes through `_dl_cv`.
+        self._dl_q: deque[_Dl] = deque()
+        self._dl_cv = threading.Condition()
+        self._dl_cur: _Dl | None = None  # the one running now
+        self._dl_stop = False
+        # A delete that runs without the fetch lock (see _trash_run) holds the line for its artists: (artist ids | None = unknown,)
+        # set / cleared under `_dl_cv`. While set, `_dl_work` does not start a download that could place those artists' files.
+        self._dl_hold: tuple[frozenset | None] | None = None
+        self._dl_enq = threading.Lock()  # enqueue (cap check, row insert, append) is one step: seq order = line order
+        self._dl_stage_lock = threading.Lock()  # one "waiting in line (#N)" renumbering at a time
+        self.downloader = threading.Thread(target=self._dl_work, name="cadence-downloads", daemon=True)
+        self.downloader.start()
+
+    # ---- the `job` rows of manual downloads (what the koi Activity page shows) and their cancel ----
+
+    def _job_sql(self, sql: str, args: tuple = (), insert: bool = False):
+        """Run one write on a connection of its own (these come from several threads); the row id of an insert, else True.
+        Never raises: None when it still failed after three tries (logged)."""
+        for attempt in range(3):
+            conn = None
+            try:
+                conn = self.connect()
+                cur = conn.execute(sql, args)
+                conn.commit()
+                return cur.lastrowid if insert else True
+            except sqlite3.Error as exc:  # e.g. 'database is locked' while another writer holds the ledger
+                if attempt == 2:
+                    self.log(f"job row: {sql.split(' SET')[0][:40]} failed: {type(exc).__name__}: {exc}")
+            finally:
+                if conn is not None:
+                    conn.close()
+            if attempt < 2:
+                time.sleep(0.05)  # give the other writer a moment before trying again
+        return None
+
+    def grab_target(self, result_id: int) -> str:
+        """"Artist - Album" of the release a search result belongs to (the name Activity shows), or a plain fallback."""
+        conn = self.connect()
+        try:
+            row = conn.execute("SELECT a.name AS artist, rel.title FROM manual_search m JOIN release rel ON rel.id = m.release_id "
+                               "JOIN artist a ON a.id = rel.artist_id WHERE m.id = ?", (result_id,)).fetchone()
+        except sqlite3.Error:
+            row = None
+        finally:
+            conn.close()
+        return f"{row['artist']} - {row['title']}" if row else f"search result {result_id}"
+
+    def job_open(self, target: str, state: str = "running", stage: str = "starting", **kw) -> _Job:
+        return _Job(self, target, state, stage, **kw)
+
+    def job_cancel(self, job_id: int) -> tuple[int, dict]:
+        with self._job_lock:
+            job = self._jobs_open.get(job_id)
+        if job is None:
+            return 404, {"error": "no such running download (it may have finished already)"}
+        self._dl_drop(job_id)  # a queued one leaves the line first, so the worker can never pick it up
+        return 200, {"ok": True, "state": job.request_cancel()}
+
+    def job_row(self, job_id: int) -> dict | None:
+        """One `job` row, with "done" / "total" when its stage text says so ("downloading 3/12 - file")."""
+        conn = self.connect()
+        try:
+            r = conn.execute("SELECT id, target, stage, state, error, updated_at FROM job WHERE id = ? AND kind = 'fetch'",
+                             (job_id,)).fetchone()
+        finally:
+            conn.close()
+        if r is None:
+            return None
+        out = dict(r)
+        m = _PROGRESS.search(out["stage"] or "")
+        out["done"], out["total"] = (int(m.group(1)), int(m.group(2))) if m else (None, None)
+        out["queue_length"] = self.queue_length()
+        if out["state"] == "queued":  # live from the line (0: it is next, or being started right now)
+            pos = self._dl_position(row=job_id)
+            out["position"] = 0 if pos is None else pos
+        return out
+
+    def reap_jobs(self) -> int:
+        """Rows of manual downloads that a previous process left 'queued' or 'running' (nothing here owns them: a restart
+        loses the thread and the queue) end 'failed', so Activity never shows a ghost. Queued grabs are the exception: their
+        row holds what to run, and `resume` puts them back in line (a queued artist discography too)."""
+        with self._job_lock:  # held to the end: a job being opened right now waits (its insert + register hold this lock too)
+            mine = list(self._jobs_open)
+            conn = self.connect()
+            try:
+                cur = conn.execute(
+                    "UPDATE job SET state = 'failed', stage = 'interrupted', error = 'interrupted by a restart', "
+                    "updated_at = datetime('now') WHERE kind = 'fetch' AND state IN ('queued', 'running') "
+                    "AND NOT (state = 'queued' AND payload IS NOT NULL) "  # a queued grab is queued again (_resume_grabs)
+                    f"AND id NOT IN ({','.join('?' * len(mine))})", mine)
+                conn.commit()
+                return cur.rowcount
+            finally:
+                conn.close()
 
     def resume(self) -> list[int]:
         """Queue the approved requests a previous server did not finish (a restart loses the in-memory queue)."""
         conn = self.connect()
         try:
+            if n := self.reap_jobs():
+                self.log(f"jobs: {n} download(s) of a previous server never finished; marked failed (interrupted by a restart)")
             ids = store.unfinished(conn)
+            if n := session.reset_requested(conn):  # a card build that died with the old server
+                self.log(f"card: {n} session(s) were waiting on a build that a restart lost; back to waiting")
         finally:
             conn.close()
         for rid in ids:
             self.log(f"request {rid}: approved before a restart; queued again")
             self.jobs.put(rid)
-        conn = self.connect()
-        try:
-            grabs = grabq.unfinished(conn)
-        finally:
-            conn.close()
-        for row in grabs:
-            self.log(f"grab {row['id']}: queued before a restart; queued again")
-            self._lane(row["source"]).put(("grab", row["id"]))
+        self._resume_grabs()
         return ids
 
-    def _lane(self, source: str) -> queue.Queue:
-        return self.soulseek_jobs if grabq.lane(source) == "soulseek" else self.jobs
-
-    def enqueue_grab(self, conn, result_id: int) -> tuple[int, bool]:
-        """Store the grab as a job and hand it to its lane: (job id, newly queued)."""
-        jid, new = grabq.enqueue(conn, result_id)
-        if new:
-            self._lane(grabq.get(conn, jid)["source"]).put(("grab", jid))
-        return jid, new
+    def _resume_grabs(self) -> int:
+        """Put the grabs a previous server left 'queued' back in line, in `seq` order, on their existing rows (no new rows; a
+        row this process already owns is skipped, so a second call queues nothing twice). A row whose search result is gone
+        or whose payload is unreadable ends 'failed'."""
+        def fail(row_id: int, why: str) -> None:
+            self._job_sql("UPDATE job SET state = 'failed', stage = 'failed', error = ?, updated_at = datetime('now') "
+                          "WHERE id = ? AND state = 'queued'", (why, row_id))
+            self.log(f"job {row_id}: queued grab not resumed: {why}")
+        queued = 0
+        with self._dl_enq:  # (no enqueue meanwhile; two resumes cannot interleave)
+            with self._job_lock:
+                mine = list(self._jobs_open)
+            conn = self.connect()
+            try:
+                rows = conn.execute("SELECT id, target, payload FROM job WHERE kind = 'fetch' AND state = 'queued' "
+                                    f"AND payload IS NOT NULL AND id NOT IN ({','.join('?' * len(mine))}) ORDER BY seq, id",
+                                    mine).fetchall()
+                todo = []  # (row id, target, run(jr), artists, kind, what the log calls it)
+                for r in rows:
+                    try:
+                        data = json.loads(r["payload"])
+                    except (ValueError, TypeError):
+                        data = None  # (the grab branch below says it could not be read)
+                    if isinstance(data, dict) and data.get("kind") == "artist":  # a queued discography
+                        try:
+                            aid, types = data.get("artist_id"), data.get("types")
+                            if (type(aid) is not int or not 0 < aid <= 10**15 or not _types_ok(types) or self.discography is None
+                                    or conn.execute("SELECT 1 FROM artist WHERE id = ?", (aid,)).fetchone() is None):
+                                raise ValueError
+                            todo.append((r["id"], r["target"], lambda j, aid=aid, types=types: self._run_artist(aid, types, j),
+                                         frozenset({aid}), "artist", f"discography of artist {aid}"))
+                        except Exception:  # (bad types, no such artist, a server without the runner: all the same to the owner)
+                            fail(r["id"], "the saved download could not be restored")
+                        continue
+                    try:
+                        rid, only = data["rid"], data.get("only")
+                        if (data.get("kind") != "grab" or type(rid) is not int or not 0 < rid <= 10**15
+                                or (only is not None and _track_ids(only)[1])):
+                            raise ValueError
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        fail(r["id"], "the queued download could not be read")
+                        continue
+                    try:  # one bad row must never stop the others (or the server starting)
+                        if self.manual is None:
+                            fail(r["id"], "manual search is not set up on this server")
+                        elif conn.execute("SELECT 1 FROM manual_search WHERE id = ?", (rid,)).fetchone() is None:
+                            fail(r["id"], "the search result is gone")
+                        else:
+                            todo.append((r["id"], r["target"], lambda j, rid=rid, only=only: self._run_grab(rid, only, j),
+                                         self._grab_artists(rid), None, f"grab {rid}"))
+                    except Exception:
+                        fail(r["id"], "the saved download could not be restored")
+            finally:
+                conn.close()
+            for row_id, target, run, artists, kind, what in todo:
+                try:
+                    jr = _Job(self, target, "queued", "waiting in line", adopt=row_id)
+                    with self._dl_cv:
+                        self._dl_q.append(_Dl(jr, run, artists=artists, kind=kind))
+                        self._dl_cv.notify()
+                except Exception:
+                    fail(row_id, "the saved download could not be restored")
+                    continue
+                self.log(f"{what}: queued before a restart; queued again")
+                queued += 1
+        if queued:
+            self._dl_restage()
+        return queued
 
     def authorized(self, header: str | None) -> bool:
         given = (header or "").removeprefix("Bearer ").strip()
@@ -110,13 +536,10 @@ class Inbox:
             return False
         return morsel is not None and hmac.compare_digest(morsel.value.encode(), self.ui_token().encode())
 
-    def _work(self, jobs: queue.Queue) -> None:
-        while (rid := jobs.get()) is not None:
+    def _work(self) -> None:
+        while (rid := self.jobs.get()) is not None:
             conn = self.connect()
             try:
-                if isinstance(rid, tuple):
-                    self._grab(conn, rid[1])
-                    continue
                 res = flow.execute(conn, rid, self.run_fetch, notifier=self.notifier, quality=self.quality,
                                    include_variants=self.include_variants)
                 self.log(f"request {rid}: {res}")
@@ -124,29 +547,1093 @@ class Inbox:
                 self.log(f"request {rid}: {type(exc).__name__}: {exc}")
             finally:
                 conn.close()
-                jobs.task_done()
+                self.jobs.task_done()
 
-    def _grab(self, conn, job_id: int) -> None:
-        row = grabq.get(conn, job_id)
-        if row is None or not grabq.start(conn, job_id):
-            return  # gone, or already taken
-        ok = True
+    def _grab(self, conn, result_id: int, only: list[int] | None = None, jr: _Job | None = None) -> None:
+        """One queued manual grab. `jr` is its `job` row (queued when the grab was accepted): it goes 'running' now, shows
+        "downloading 3/12 - file" while it works and ends done / failed / cancelled. A cancel is the owner's choice: no
+        notification, and nothing is reported as a failure."""
+        if jr is not None and not jr.begin():  # cancelled while it waited its turn: nothing starts
+            self.log(f"grab {result_id}: cancelled before it started")
+            return
+        kw = {} if only is None else {"only": only}
+        if jr is not None:
+            kw["cancel"] = jr.cancel
+            kw["progress"] = lambda done, total: jr.stage(f"downloading {done}/{total}" if total else f"downloading, {done} done")
+        end = ("done", None)
         try:
-            res = self.manual.grab(conn, row["result_id"], out=self.log, found=grabq.found(row))
+            res = self.manual.grab(conn, result_id, out=lambda *w: self._grab_say(jr, w), **kw)
             text, tags = ", ".join(f"{v} {k}" for k, v in res.items()) or "nothing to do", ["tada"]
+            if bad := _problem(res, False):
+                end = ("failed", bad)
+        except Cancelled as exc:
+            kept = ", ".join(f"{v} {k}" for k, v in (exc.result or {}).items() if isinstance(v, int)) or "nothing was placed"
+            self.log(f"grab {result_id}: cancelled ({kept})")
+            if jr is not None:
+                jr.close("cancelled")
+            return
         except Exception as exc:
-            ok, text, tags = False, f"{type(exc).__name__}: {exc}", ["warning"]
-        grabq.finish(conn, job_id, ok, text)
-        self.log(f"grab {job_id}: {text}")
+            text, tags = f"{type(exc).__name__}: {exc}", ["warning"]
+            end = ("failed", text)
+        if jr is not None:
+            jr.close(*end)
+        self.log(f"grab {result_id}: {text}")
         if self.notifier:
             try:
-                self.notifier.send("Manual grab finished", f"{row['label']}: {text}", [], tags)
+                self.notifier.send("Manual grab finished", text, [], tags)
             except Exception as exc:
-                self.log(f"grab {job_id}: notification not sent: {exc}")
+                self.log(f"grab {result_id}: notification not sent: {exc}")
+
+    def _grab_say(self, jr: _Job | None, words: tuple) -> None:
+        """What a grab prints: to the log, and the wait for the fetch lock to the job row (the one thing it shows that is not progress)."""
+        self.log(" ".join(str(w) for w in words))
+        if jr is not None and words and "waiting for another fetch" in str(words[0]):
+            jr.stage(self._wait_text())
+
+    def _wait_text(self) -> str:
+        """What a download that waits for the fetch lock shows: another PROCESS holding it is the scheduled fetch / upgrade."""
+        conn = None
+        try:
+            conn = self.connect()
+            held = fetch_lock.holder(conn)
+        except Exception:  # (the text is a courtesy: never let it break the download)
+            held = None
+        finally:
+            if conn is not None:
+                conn.close()
+        return ("waiting for the scheduled fetch to finish" if held is not None and held.get("pid") != os.getpid()
+                else "waiting for another download")
+
+    # ---- the download queue: find/get and search/grab, first in first out, one at a time ----
+
+    def _run_grab(self, result_id: int, only: list[int] | None, jr: _Job) -> None:
+        conn = self.connect()
+        try:
+            self._grab(conn, result_id, only, jr)
+        finally:
+            conn.close()
+
+    def enqueue_grab(self, result_id: int, only: list[int] | None) -> tuple[_Job, int]:
+        """Queue a grab (its row is stored with what to run, so a restart queues it again): (its row, downloads ahead).
+        Raises QueueFull."""
+        payload = json.dumps({"kind": "grab", "rid": result_id, "only": only})
+        return self._dl_enqueue(self.grab_target(result_id), lambda jr: self._run_grab(result_id, only, jr), payload=payload,
+                                artists=self._grab_artists(result_id))
+
+    def _grab_artists(self, result_id: int) -> frozenset | None:
+        """The artist a grab will place files for (the owner of its release, as `ManualSources.grab` publishes it), or None."""
+        conn = None
+        try:
+            conn = self.connect()
+            row = conn.execute("SELECT rel.artist_id FROM manual_search m JOIN release rel ON rel.id = m.release_id "
+                               "WHERE m.id = ?", (result_id,)).fetchone()
+            return frozenset({row[0]}) if row and row[0] is not None else None
+        except Exception:
+            return None
+        finally:
+            if conn is not None:
+                conn.close()
+
+    def _dl_enqueue(self, target: str, run: Callable, *, payload: str | None = None, job: dict | None = None,
+                    artists: frozenset | None = None, kind: str | None = None) -> tuple[_Job, int]:
+        """`kind` 'artist': refused (AlreadyQueued) while a queued or running discography of the same artist exists."""
+        with self._dl_enq:
+            with self._dl_cv:
+                if kind == "artist" and self._artist_busy_locked(artists):
+                    raise AlreadyQueued()
+                if len(self._dl_q) >= DOWNLOAD_QUEUE_MAX:
+                    raise QueueFull("the download queue is full")
+            jr = self.job_open(target, "queued", "waiting in line", payload=payload)
+            if job is not None:
+                job["job_row"] = jr.id
+            with self._dl_cv:
+                self._dl_q.append(_Dl(jr, run, job, artists, kind))
+                pos = len(self._dl_q) - 1
+                self._dl_cv.notify()
+        self._dl_restage()
+        return jr, pos
+
+    def _artist_busy_locked(self, artists) -> bool:
+        """(caller holds `_dl_cv`) a discography of this artist (a frozenset of one id) is waiting or running."""
+        return any(it.kind == "artist" and it.artists == artists and it.jr.state in ("queued", "running")
+                   for it in (*self._dl_q, self._dl_cur) if it is not None)
+
+    # ---- an artist's whole discography: /artist/preview (read-only) and /artist/queue ----
+
+    @staticmethod
+    def _disco_args(body: dict) -> tuple[int | None, list | None, str | None]:
+        """(artist id, types in the canonical order, None) from a preview / queue body, or (None, None, why not)."""
+        aid, types = body.get("artist_id"), body.get("types")
+        if type(aid) is not int or not 0 < aid <= 10**15:
+            return None, None, "artist_id must be the number of an artist"
+        if types is None:
+            types = DISCO_TYPES_DEFAULT
+        if not _types_ok(types):
+            return None, None, f"types must be a list of {', '.join(ARTIST_TYPES)}"
+        return aid, [t for t in ARTIST_TYPES if t in types], None
+
+    def _disco_view(self, conn, artist_id: int, types: list) -> dict | None:
+        """What a discography of this artist would download right now, from the ledger only (no Tidal call): plan_missing over
+        every release ('all' scope), cut to `types`, minus the tracks parked by the lossless wait and the FiiO-only ones (the run
+        fetches exactly these: plan.discography_items). None when there is no such artist."""
+        from cadence.fetch.plan import discography_items
+        a = conn.execute("SELECT id, name, tidal_match, tidal_id FROM artist WHERE id = ?", (artist_id,)).fetchone()
+        if a is None:
+            return None
+        matched = a["tidal_match"] in ("auto", "manual") and a["tidal_id"] is not None
+        by_type = {t: {"releases": 0, "tracks": 0} for t in types}
+        releases, fiio = set(), 0
+        if matched:
+            kinds = {r[0]: r[1] for r in conn.execute("SELECT id, type FROM release WHERE artist_id = ?", (artist_id,))}
+            items, fiio = discography_items(conn, artist_id, types)
+            for it in items:
+                t = kinds.get(it.release_id)
+                if t in by_type:
+                    by_type[t]["tracks"] += 1
+                    releases.add((t, it.release_id))
+            for t, _ in releases:
+                by_type[t]["releases"] += 1
+        n, m = len(releases), sum(v["tracks"] for v in by_type.values())
+        reason = ("Artist not matched on Tidal yet" if not matched
+                  else "too big: narrow the types" if n > DISCO_ALBUMS_MAX or m > DISCO_TRACKS_MAX
+                  else DISCO_FIIO_ONLY if not m and fiio
+                  else "nothing missing" if not m else None)
+        return {"artist": a["name"], "matched": matched, "releases": n, "tracks": m, "by_type": by_type, "reason": reason,
+                "per_run_cap": DISCO_ALBUMS_PER_RUN}
+
+    def artist_preview(self, body: dict) -> tuple[int, dict]:
+        """What queueing the artist's discography would do. Read-only."""
+        aid, types, err = self._disco_args(body)
+        if err:
+            return 400, {"error": err}
+        conn = self.connect()
+        try:
+            view = self._disco_view(conn, aid, types)
+        finally:
+            conn.close()
+        if view is None:
+            return 400, {"error": "no such artist"}
+        with self._dl_cv:
+            busy = self._artist_busy_locked(frozenset({aid}))
+        return 200, {**view, "already_queued": busy}
+
+    def artist_queue(self, body: dict) -> tuple[int, dict]:
+        """Queue the artist's whole missing discography as ONE download in the line (the run plans again when its turn
+        comes, so what is missing then is what it gets). 202 with its row, place in line and what the plan holds now."""
+        if body.get("confirm") is not True:
+            return 400, {"error": "confirm first: nothing is queued before you do"}
+        aid, types, err = self._disco_args(body)
+        if err:
+            return 400, {"error": err}
+        if self.discography is None:
+            return 503, {"error": "downloading an artist is not set up on this server"}
+        if not os.environ.get("CADENCE_LIBRARY") or not os.environ.get("CADENCE_STAGING"):  # (the run reads the same two)
+            return 503, {"error": "downloading needs CADENCE_LIBRARY and CADENCE_STAGING set on this server"}
+        conn = self.connect()
+        try:
+            view = self._disco_view(conn, aid, types)
+        finally:
+            conn.close()
+        if view is None:
+            return 400, {"error": "no such artist"}
+        who = frozenset({aid})
+        with self._dl_cv:
+            busy = self._artist_busy_locked(who)
+        if busy:
+            return 409, {"error": f"{view['artist']} is already queued or downloading"}
+        if view["reason"]:
+            return 400, {"error": view["reason"]}
+        payload = json.dumps({"kind": "artist", "artist_id": aid, "types": types})
+        target = f"{view['artist']} - discography ({view['releases']} albums, {view['tracks']} tracks)"
+        try:
+            jr, pos = self._dl_enqueue(target, lambda jr: self._run_artist(aid, types, jr), payload=payload, artists=who,
+                                       kind="artist")
+        except QueueFull as exc:
+            return 503, {"error": str(exc)}
+        except AlreadyQueued:  # (another request got in between the look above and the enqueue)
+            return 409, {"error": f"{view['artist']} is already queued or downloading"}
+        return 202, ({"job_row": jr.id} if jr.id is not None else {}) | {"position": pos, "releases": view["releases"],
+                                                                         "tracks": view["tracks"]}
+
+    def _run_artist(self, artist_id: int, types: list, jr: _Job) -> None:
+        """One queued discography, on the download worker: `self.discography` (cli.fetch_discography) plans again, then
+        fetches album by album under the fetch lock; this only opens and ends the row. A cancel ends it 'cancelled' (what
+        was placed stays), a failure only when nothing was placed and something was missed (the runner says so)."""
+        if not jr.begin():  # cancelled while it waited its turn: nothing starts
+            self.log(f"artist {artist_id}: cancelled before it started")
+            return
+        conn = self.connect()
+        try:
+            res = self.discography(conn, artist_id, types, cancel=jr.cancel, stage=jr.stage,
+                                   out=lambda *w: self._grab_say(jr, w))
+        except Cancelled as exc:
+            self.log(f"artist {artist_id}: cancelled ({(exc.result or {}).get('placed', 0)} tracks placed)")
+            jr.close("cancelled")
+            return
+        except Exception as exc:
+            why = f"{type(exc).__name__}: {str(exc)[:200]}"
+            self.log(f"artist {artist_id}: {why}")
+            jr.close("failed", why)
+            return
+        finally:
+            conn.close()
+        summary = res.get("summary") or "done"
+        if res.get("failure"):
+            jr.close("failed", res["failure"], stage=summary)
+        else:
+            jr.close("done", stage=summary)
+        self.log(f"artist {artist_id}: {summary}")
+        if self.notifier:
+            try:
+                self.notifier.send("Discography finished", summary, [], ["warning" if res.get("failure") else "tada"])
+            except Exception as exc:
+                self.log(f"artist {artist_id}: notification not sent: {exc}")
+
+    def _dl_restage(self) -> None:
+        """Every queued row says its place: 'waiting in line (#N)', N from 1 (so N - 1 downloads are ahead of it in the line)."""
+        with self._dl_stage_lock:
+            with self._dl_cv:
+                line = [it.jr for it in self._dl_q]
+            for n, jr in enumerate(line, 1):
+                jr.wait_stage(f"waiting in line (#{n})")
+
+    def queue_length(self) -> int:
+        with self._dl_cv:
+            return len(self._dl_q)
+
+    def _dl_position(self, row: int | None = None, job: dict | None = None) -> int | None:
+        """Downloads ahead of this one in the line (by job row id, or the find job dict), None when it is not waiting."""
+        with self._dl_cv:
+            for n, it in enumerate(self._dl_q):
+                if (row is not None and it.jr.id == row) or (job is not None and it.job is job):
+                    return n
+        return None
+
+    @staticmethod
+    def _dl_cancelled(it: _Dl) -> None:
+        if it.job is not None and it.job["state"] == "queued":
+            it.job["state"], it.job["kept"] = "cancelled", 0
+
+    def _dl_drop(self, job_id: int) -> bool:
+        """Take a waiting download out of the line (under the line's lock, so the worker cannot also take it)."""
+        with self._dl_cv:
+            hit = next((it for it in self._dl_q if it.jr.id == job_id), None)
+            if hit is not None:
+                self._dl_q.remove(hit)
+                self._dl_cv.notify_all()
+        if hit is None:
+            return False
+        self._dl_cancelled(hit)
+        self._dl_restage()
+        return True
+
+    def clear_queue(self) -> int:
+        """Cancel every WAITING download (the running one is left alone): how many ended. The line is emptied in one step."""
+        with self._dl_cv:
+            items = list(self._dl_q)
+            self._dl_q.clear()
+            self._dl_cv.notify_all()
+        cleared = 0
+        for it in items:
+            cleared += it.jr.request_cancel() == "cancelled"
+            self._dl_cancelled(it)
+        return cleared
+
+    def wait_downloads(self, timeout: float | None = None) -> bool:
+        """Block until the line is empty and nothing is running (False on timeout)."""
+        with self._dl_cv:
+            return self._dl_cv.wait_for(lambda: not self._dl_q and self._dl_cur is None, timeout)
+
+    def _dl_held_back(self, it: _Dl) -> bool:
+        """True while a hold (see `_dl_hold`) covers this download: its artists are unknown, or the hold's are. Caller holds `_dl_cv`."""
+        if self._dl_hold is None:
+            return False
+        held = self._dl_hold[0]
+        return held is None or it.artists is None or bool(held & it.artists)
+
+    @contextmanager
+    def _dl_holding(self, artists):
+        """For the block: no download that could touch these artists (a set; None = unknown, which stops every start) is
+        started. One already running is not interrupted; cancelling and clearing the line still work meanwhile."""
+        with self._dl_cv:
+            self._dl_hold = (None if artists is None else frozenset(artists),)
+        try:
+            yield
+        finally:
+            with self._dl_cv:
+                self._dl_hold = None
+                self._dl_cv.notify_all()
+
+    def _dl_work(self) -> None:
+        while True:
+            with self._dl_cv:
+                while not self._dl_stop and (not self._dl_q or self._dl_held_back(self._dl_q[0])):
+                    self._dl_cv.wait()  # (empty, or a delete holds the line for the artist of the next one: strictly first in first out)
+                if self._dl_stop:
+                    return
+                it = self._dl_cur = self._dl_q.popleft()
+            try:
+                self._dl_restage()
+                it.run(it.jr)
+            except Exception as exc:  # the worker keeps serving the next download
+                why = f"{type(exc).__name__}: {str(exc)[:200]}"
+                try:
+                    self.log(f"download {it.jr.id}: {why}")
+                    if it.job is not None and it.job["state"] in ("queued", "running"):
+                        it.job["state"], it.job["error"] = "failed", why
+                    it.jr.close("failed", why)
+                except Exception:
+                    pass
+            finally:
+                with self._dl_cv:
+                    self._dl_cur = None
+                    self._dl_cv.notify_all()
 
     def stop(self) -> None:
         self.jobs.put(None)
-        self.soulseek_jobs.put(None)
+        with self._dl_cv:  # wakes the download worker; it ends after the download it is running, if any
+            self._dl_stop = True
+            self._dl_cv.notify_all()
+
+    # ---- /add: one artist at a time from a Tidal search ----
+
+    def add_search(self, q) -> tuple[int, dict]:
+        try:
+            q = add.clean_query(q)
+        except add.AddError as exc:
+            return 400, {"error": str(exc)}
+        with self._add_lock:
+            wait = self._last_search + SEARCH_INTERVAL_S - time.monotonic()
+            if wait > 0:
+                return 429, {"error": f"one search every {SEARCH_INTERVAL_S:.0f} seconds; try again in a moment"}
+            self._last_search = time.monotonic()
+        conn = self.connect()
+        try:
+            if until := self.adder.paused_until(conn):
+                return 503, _cooling(until)
+            try:
+                found = add.search(conn, self.adder.catalog(conn), q)
+            except GatePaused as p:
+                return 503, _cooling(p.until)
+        finally:
+            conn.close()
+        with self._add_lock:
+            for m in found:
+                self._seen[m.tidal_id] = m.name
+                self._seen.move_to_end(m.tidal_id)
+            while len(self._seen) > 500:
+                self._seen.popitem(last=False)
+        return 200, {"results": add.to_json(found)}
+
+    def add_start(self, tidal_id) -> tuple[int, dict]:
+        """Add the artist now (a quick ledger write) and sync its catalogue on a thread of its own."""
+        if not isinstance(tidal_id, int) or isinstance(tidal_id, bool):
+            return 400, {"error": "tidal_id must be a number"}
+        with self._add_lock:  # reserve the one job slot before anything is written
+            name = self._seen.get(tidal_id)
+            running = next((j for j in self.add_jobs.values() if j["state"] in ("starting", "running")), None)
+            if name is None:
+                return 400, {"error": "search for the artist first (only an artist Tidal listed can be added)"}
+            if running is not None:
+                return 409, {"error": f"{running['name']} is still being added; one at a time", "job": running["id"]}
+            jid = max(self.add_jobs, default=0) + 1
+            job = {"id": jid, "artist_id": None, "name": name, "how": None, "state": "starting", "calls": 0,
+                   "summary": None, "error": None, "until": None, "_catalog": None}
+            self.add_jobs[jid] = job
+        conn = self.connect()
+        try:
+            if until := self.adder.paused_until(conn):
+                del self.add_jobs[jid]
+                return 503, _cooling(until)
+            try:
+                job["artist_id"], job["how"] = add.add_artist(conn, tidal_id, name)
+            except add.AddError as exc:
+                del self.add_jobs[jid]
+                return 409, {"error": str(exc)}
+        except BaseException:
+            self.add_jobs.pop(jid, None)
+            raise
+        finally:
+            conn.close()
+        job["state"] = "running"
+        try:
+            threading.Thread(target=self._add_work, args=(job,), name=f"cadence-add-{jid}", daemon=True).start()
+        except Exception as exc:  # no ghost 'running' job: later adds must not be refused until a restart
+            job["state"], job["error"] = "failed", f"the catalogue sync could not start ({type(exc).__name__}: {exc})"
+            self.log(f"add {job['name']}: {job['state']} ({job['error']})")
+            return 503, {"error": f"{job['name']} is in the ledger, but {job['error']}. Search and press Add again "
+                                  "to finish it.", "job": jid}
+        return 202, {"job": jid, "artist_id": job["artist_id"], "how": job["how"]}
+
+    def _add_work(self, job: dict) -> None:
+        conn = None
+        try:
+            conn = self.connect()
+            catalog = self.adder.catalog(conn)
+            job["_catalog"] = catalog
+            stats = add.sync_added(conn, catalog, job["artist_id"])
+            how = {"added": "added", "resumed": "already in the ledger, finished syncing its catalogue"}.get(
+                job["how"], "already in the ledger, now pinned to Tidal")
+            job["summary"] = (f"{how}; {stats['own']} release(s) and {stats['tracks']} track(s) from Tidal, nothing downloaded")
+            job["state"] = "done"
+        except GatePaused as p:
+            job["state"], job["until"] = "paused", p.until.isoformat(timespec="minutes")
+        except Exception as exc:  # the page shows it; the artist stays in the ledger for the next sync-catalog
+            job["state"], job["error"] = "failed", f"{type(exc).__name__}: {str(exc)[:200]}"
+        finally:
+            cat = job.get("_catalog")
+            job["calls"] = getattr(getattr(cat, "gate", None), "calls", job["calls"])
+            if conn is not None:
+                conn.close()
+            self.log(f"add {job['name']}: {job['state']}" + (f" ({job['error']})" if job["error"] else ""))
+
+    def add_job(self, jid: int) -> dict | None:
+        job = self.add_jobs.get(jid)
+        if job is None:
+            return None
+        cat = job.get("_catalog")
+        if job["state"] == "running" and cat is not None:
+            job["calls"] = getattr(getattr(cat, "gate", None), "calls", 0)
+        return {k: v for k, v in job.items() if not k.startswith("_")}
+
+    # ---- /find: one album search at a time (read-only: nothing is downloaded or written) ----
+
+    def _prune_find(self) -> None:
+        """(caller holds _find_lock) Keep FIND_KEEP jobs: the oldest FINISHED ones go; a waiting or running one never does."""
+        for k in sorted(self.find_jobs):
+            if len(self.find_jobs) <= FIND_KEEP:
+                break
+            if self.find_jobs[k]["state"] not in ("queued", "starting", "running"):
+                del self.find_jobs[k]
+
+    def find_start(self, body: dict) -> tuple[int, dict]:
+        def text(key: str, limit: int) -> str | None:
+            v = body.get(key)
+            return v.strip() if isinstance(v, str) and v.strip() and len(v) <= limit else None
+        for key in ("q", "artist", "album"):
+            if body.get(key) not in (None, "") and text(key, 200) is None:
+                return 400, {"error": f"{key} must be text of at most 200 characters"}
+        query, artist, album = text("q", 200), text("artist", 200), text("album", 200)
+        if not isinstance(body.get("fresh", False), bool):
+            return 400, {"error": "fresh must be true or false"}
+        if not query and not (artist and album):
+            return 400, {"error": "type an artist and album, e.g. neil young harvest"}
+        with self._find_lock:  # reserve the one SEARCH slot: a running or queued download never blocks a search
+            running = next((j for j in self.find_jobs.values()
+                            if j.get("kind") == "search" and j["state"] in ("starting", "running")), None)
+            if running is not None:
+                return 409, {"error": f"still searching for {running['query']!r}; one search at a time", "job": running["id"]}
+            jid = max(self.find_jobs, default=0) + 1
+            job = {"id": jid, "kind": "search", "query": query or f"{artist} {album}", "state": "starting", "result": None,
+                   "error": None, "partial": None}
+            self.find_jobs[jid] = job
+            self._prune_find()
+        job["state"] = "running"
+        try:
+            threading.Thread(target=self._find_work, args=(job, query or "", artist, album, bool(body.get("fresh"))),
+                             name=f"cadence-find-{jid}", daemon=True).start()
+        except Exception as exc:  # no ghost 'running' job: the next search must be able to start
+            job["state"], job["error"] = "failed", f"the search could not start ({type(exc).__name__}: {exc})"
+            return 503, {"error": job["error"], "job": jid}
+        return 202, {"job": jid}
+
+    def _find_work(self, job: dict, query: str, artist: str | None, album: str | None, fresh: bool = False) -> None:
+        conn = None
+        try:
+            conn = self.connect()
+            # job["partial"] is replaced as a whole with each snapshot (Soulseek's folders first, then the catalogue
+            # candidates and scores as they arrive); /find/job/<id> shows it while the search runs
+            job["result"] = self.finder.search(conn, query, artist, album, fresh=fresh,
+                                               on_update=lambda snap: job.__setitem__("partial", snap))
+            job["finished"] = self.now()
+            job["partial"] = None
+            job["state"] = "done"
+        except Exception as exc:  # shown on the page; the sources already catch their own failures
+            job["state"], job["error"] = "failed", f"{type(exc).__name__}: {str(exc)[:200]}"
+        finally:
+            if conn is not None:
+                conn.close()
+            self.log(f"find {job['query']!r}: {job['state']}" + (f" ({job['error']})" if job["error"] else ""))
+
+    def _find_target(self, body: dict) -> tuple[dict, int, int | None, str | None, bool]:
+        """(search result, folder index, candidate, source, override) from a /find/preview or /find/get body: only numbers
+        and a source name come from the browser; the result, with every file name, is the one the server kept."""
+        jid, folder, cand = body.get("job"), body.get("folder"), body.get("candidate")
+        source, override = body.get("source"), body.get("override", False)
+        isint = lambda v: isinstance(v, int) and not isinstance(v, bool)  # noqa: E731
+        if not isint(jid) or not isint(folder) or (cand is not None and not isint(cand)) or \
+                (source is not None and source not in ("tidal", "ytm", "musicbrainz")) or not isinstance(override, bool):
+            raise ValueError("job and folder must be numbers (candidate optional)")
+        job = self.find_job(jid)
+        if job is None or job.get("kind") != "search" or job["state"] != "done" or not job.get("result"):
+            raise ValueError("search first: that search is gone or has no results")
+        if self.now() - job.get("finished", 0) > RESULT_MAX_AGE_S:
+            raise ValueError("those results are more than 30 minutes old (the folder may be gone): search again")
+        return job["result"], folder, cand, source, override
+
+    def find_preview(self, body: dict) -> tuple[int, dict]:
+        from cadence.fetch.getalbum import GetAlbumError
+        try:
+            result, folder, cand, source, override = self._find_target(body)
+        except ValueError as exc:
+            return 400, {"error": str(exc)}
+        conn = self.connect()
+        try:
+            return 200, self.finder.preview(conn, result, folder, cand, source, override)
+        except GetAlbumError as exc:
+            return 400, {"error": str(exc)}
+        finally:
+            conn.close()
+
+    def get_start(self, body: dict) -> tuple[int, dict]:
+        """Queue getting a folder as an album: downloads run one at a time, first in first out, with the grabs (a queued or running get
+        never blocks a search: only another search holds the search slot). The preview is made again here and its refusals are the answer, so
+        nothing runs that the confirm panel did not allow. 202 with the job, its row and its `position` in the line."""
+        from cadence.fetch.getalbum import GetAlbumError
+        if body.get("confirm") is not True:
+            return 400, {"error": "confirm first: nothing is written before you do"}
+        try:
+            result, folder, cand, source, override = self._find_target(body)
+        except ValueError as exc:
+            return 400, {"error": str(exc)}
+        conn = self.connect()
+        try:
+            pv = self.finder.preview(conn, result, folder, cand, source, override)
+        except GetAlbumError as exc:
+            return 400, {"error": str(exc)}
+        finally:
+            conn.close()
+        if not pv["can_execute"]:
+            return 400, {"error": "; ".join(pv["refusals"]) or "nothing in the folder matches the album"}
+        with self._find_lock:  # (the job is listed before it is queued, so the page can poll it at once)
+            jid = max(self.find_jobs, default=0) + 1
+            job = {"id": jid, "kind": "get", "query": f"{pv['identity']['title']} by {pv['artist']['name']}",
+                   "state": "queued", "result": None, "error": None, "summary": None, "waiting": False,
+                   "progress": {"done": 0, "total": pv["files"], "current": ""}, "job_row": None}
+            self.find_jobs[jid] = job
+            self._prune_find()
+        idx = pv["identity"]["idx"]
+        try:  # Activity's row (and the cancel Event) is made here, queued
+            jr, pos = self._dl_enqueue(f"{pv['artist']['name']} - {pv['identity']['title']}",
+                                       lambda jr: self._get_work(job, result, folder, idx, source, override, jr), job=job)
+        except QueueFull as exc:
+            with self._find_lock:
+                self.find_jobs.pop(jid, None)
+            return 503, {"error": str(exc)}
+        return 202, {"job": jid} | ({"job_row": jr.id} if jr.id is not None else {}) | {"position": pos}  # no row (insert failed): nothing to cancel
+
+    @staticmethod
+    def _miss_reasons(conn, since: int, peer: str) -> list[str]:
+        """The reasons of the `fetch.fallback_miss` events written after event `since` ("peer: Completed, Rejected" -> the part
+        after the peer's name). [] when none can be read: the caller then goes by the counts alone."""
+        out = []
+        try:
+            for (raw,) in conn.execute("SELECT data_json FROM event_log WHERE id > ? AND kind = 'fetch.fallback_miss' ORDER BY id",
+                                       (since,)).fetchall():
+                reason = str((json.loads(raw or "{}") or {}).get("reason") or "")
+                out.append(reason[len(peer) + 2:] if reason.startswith(peer + ": ") else reason)
+        except (sqlite3.Error, ValueError, AttributeError):
+            return []
+        return out
+
+    @staticmethod
+    def _why(reasons: list[str]) -> str:
+        """A short human reason for an attempt that placed nothing."""
+        if not reasons:
+            return "nothing usable"
+        low = reasons[0].lower()
+        kind = ("refused" if re.search(r"rejected|denied|not shared|refus", low) else "timed out" if "timed" in low
+                else "errored" if re.search(r"errored|aborted", low) else "")
+        return f"{kind} ({reasons[0][:80]})" if kind else reasons[0][:100]
+
+    def _next_sources(self, conn, result: dict, orig: int, cand: int, tried: set, override: bool):
+        """Folders of the same search, in the popup's order (the list is already ranked), that are worth a retry: another peer
+        than any tried, scored against this very identity, lossless/FLAC when the first one was, and that the preview allows
+        (complete enough, nothing refused). Lazy: the preview is made only for a folder that is really about to be tried."""
+        from cadence.fetch.getalbum import GetAlbumError
+        folders = (result.get("soulseek") or {}).get("folders") or []
+        first = folders[orig] if isinstance(orig, int) and 0 <= orig < len(folders) else {}
+        for i, f in enumerate(folders):
+            if f["peer"] in tried or f.get("total") is None or f.get("candidate") != cand:
+                continue
+            if (first.get("lossless") and not f.get("lossless")) or (first.get("flac") and not f.get("flac")):
+                continue
+            try:
+                if self.finder.preview(conn, result, i, cand, None, override)["can_execute"]:
+                    yield i
+            except GetAlbumError:
+                continue
+
+    def _get_retrying(self, conn, job: dict, result: dict, folder: int, cand: int, override: bool, jr: _Job,
+                      progress, say) -> dict:
+        """finder.get, and when a peer refused every file (nothing placed, files missed because of a refusal, error or timeout)
+        the next best folder of the same search from another peer, up to GET_MAX_SOURCES peers in all. A partial placement, a
+        conflict-only outcome (no misses), a stop and a cancel are never retried. The summary carries `attempts`."""
+        from cadence.fetch.cancel import check
+        from cadence.fetch.fallback import note_peer_failure
+        from cadence.ledger.db import log_event
+        folders = (result.get("soulseek") or {}).get("folders") or []
+
+        def peer_of(i):
+            return str(folders[i].get("peer") or "?") if isinstance(i, int) and 0 <= i < len(folders) else "?"
+        tried, attempts, nxt = set(), [], None
+        idx, candidates = folder, None
+        while True:
+            peer = peer_of(idx)
+            tried.add(peer)
+            since = conn.execute("SELECT COALESCE(MAX(id), 0) FROM event_log").fetchone()[0]
+            summary = self.finder.get(conn, result, idx, cand, None, override, cancel=jr.cancel, out=say,
+                                      progress=lambda d, t, c, n=len(attempts) + 1: progress(d, t, c, n))
+            placed, missed = int(summary.get("placed") or 0), int(summary.get("missed") or 0)
+            reasons = self._miss_reasons(conn, since, peer) if not placed and missed else []
+            refused = [r for r in reasons if _PEER_REFUSED.search(r)]
+            attempts.append({"peer": peer, "placed": placed, "missed": missed, "why": self._why(refused or reasons) if not placed else ""})
+            if not placed and missed and refused and len(refused) >= missed:
+                note_peer_failure(peer)  # every file refused: one failure of the peer (the pinned grab itself counts none)
+            retry = (not placed and missed > 0 and not summary.get("stopped") and not summary.get("unrecorded")
+                     and (bool(refused) or not reasons))
+            nxt = None
+            if retry and len(attempts) < GET_MAX_SOURCES:
+                check(jr.cancel)  # between attempts the owner's cancel wins
+                candidates = candidates or self._next_sources(conn, result, folder, cand, tried, override)
+                nxt = next(candidates, None)
+            if nxt is None:
+                break
+            text = f"copy {len(attempts)} refused, trying another source (peer {len(attempts) + 1} of {GET_MAX_SOURCES})"
+            total = (job.get("progress") or {}).get("total", 0)
+            job["progress"] = {"done": 0, "total": total, "current": text}
+            jr.stage(text)
+            log_event(conn, "album.retry", peer, f"{peer} placed nothing ({attempts[-1]['why']}); trying {peer_of(nxt)} "
+                      f"(peer {len(attempts) + 1} of {GET_MAX_SOURCES})", {"from": peer, "to": peer_of(nxt)})
+            conn.commit()
+            idx = nxt
+        if len(attempts) > 1 or not summary.get("placed"):
+            summary["attempts"] = attempts
+        return summary
+
+    def _get_work(self, job: dict, result: dict, folder: int, cand: int, source, override: bool, jr: _Job) -> None:
+        from cadence.fetch.getalbum import GetAlbumError
+        conn = None
+        end = ("failed", "the download ended unexpectedly")  # (the `job` row's final state, its error)
+
+        def progress(done, total, current, attempt=1):  # a retry's stage says which peer it is: "peer 2: downloading 1/11"
+            job["waiting"] = False
+            job["progress"] = {"done": done, "total": total, "current": str(current)[-200:]}
+            tail = str(current).replace("\\", "/").rsplit("/", 1)[-1]
+            jr.stage((f"peer {attempt}: " if attempt > 1 else "") + f"downloading {done}/{total}" + (f" - {tail}" if tail else ""))
+
+        def say(*words):  # the lock wait is the only thing the run says that the page shows
+            if words and "waiting for another download" in str(words[0]):
+                job["waiting"] = True
+                jr.stage(self._wait_text())
+        if not jr.begin():  # cancelled while it waited its turn: nothing starts
+            job["state"], job["kept"] = "cancelled", 0
+            self.log(f"get {job['query']!r}: cancelled before it started")
+            return
+        job["state"] = "running"
+        try:
+            conn = self.connect()
+            job["summary"] = self._get_retrying(conn, job, result, folder, cand, override, jr, progress, say)
+            job["state"] = "done"
+            end = ("failed", bad) if (bad := _problem(job["summary"], True)) else ("done", None)
+            if bad and len(job["summary"].get("attempts") or ()) > 1:
+                end = ("failed", f"{bad} ({len(job['summary']['attempts'])} sources tried)")
+        except Cancelled as exc:  # the owner's choice, not a failure: what was placed stays in the library
+            res = exc.result or {}
+            job["state"], job["kept"] = "cancelled", int(res.get("placed") or 0) + int(res.get("adopted") or 0)
+            end = ("cancelled", None)
+        except GetAlbumError as exc:
+            job["state"], job["error"] = "failed", str(exc)[:300]
+            end = ("failed", job["error"])
+        except Exception as exc:  # shown on the page; what was placed stays placed and a re-run finishes the rest
+            job["state"], job["error"] = "failed", f"{type(exc).__name__}: {str(exc)[:200]}"
+            end = ("failed", job["error"])
+        finally:
+            if conn is not None:
+                conn.close()
+            jr.close(*end)
+            self.log(f"get {job['query']!r}: {job['state']}" + (f" ({job['error']})" if job["error"] else ""))
+
+    def find_job(self, jid: int) -> dict | None:
+        with self._find_lock:  # (find_start adds and prunes jobs under this lock)
+            job = self.find_jobs.get(jid)
+            out = None if job is None else dict(job)
+        if out is not None and out["kind"] == "get":
+            out["queue_length"] = self.queue_length()
+            if out["state"] == "queued":  # live from the line (0: it is next, or being started right now)
+                pos = self._dl_position(job=job)
+                out["position"] = 0 if pos is None else pos
+        return out
+
+    def running_find(self) -> int | None:
+        with self._find_lock:
+            return next((j["id"] for j in self.find_jobs.values() if j["state"] in ("starting", "running")), None)
+
+    def running_search(self) -> int | None:
+        """The running SEARCH (not a download): the find page picks that one up after a reload. A download shows on Activity,
+        and must not take over the page: you can search and queue another album while one downloads."""
+        with self._find_lock:
+            return next((j["id"] for j in self.find_jobs.values()
+                         if j.get("kind") == "search" and j["state"] in ("starting", "running")), None)
+
+    def running_add(self) -> int | None:
+        return next((j["id"] for j in self.add_jobs.values() if j["state"] in ("starting", "running")), None)
+
+    # ---- /lossy and /trash: lossy files picked by hand go to a quarantine folder, restorable ----
+
+    def trash_unavailable(self) -> str | None:
+        if not self.trash_root or not os.path.isdir(self.trash_root):
+            return "the trash is not set up on this server (CADENCE_TRASH)"
+        return None
+
+    def lossy_data(self, all_files: bool = False) -> dict:
+        """The lossy `file` rows; with all_files every file, each row then also says whether it is `lossy`."""
+        cap = LOSSY_ALL_MAX if all_files else LOSSY_MAX
+        conn = self.connect()
+        try:
+            found = conn.execute(
+                "SELECT f.id, f.path, COALESCE(a.name, f.tag_artist) AS artist, f.tag_album, f.tag_title, f.codec, "
+                "f.bitrate, f.size, f.lossy, COALESCE(r.canon_id, r.id) AS canon FROM file f "
+                "LEFT JOIN artist a ON a.id = f.artist_id LEFT JOIN recording r ON r.id = f.recording_id "
+                + ("" if all_files else "WHERE f.lossy = 1 ") +
+                "ORDER BY COALESCE(a.name, f.tag_artist, '') COLLATE NOCASE, "
+                "COALESCE(f.tag_album, '') COLLATE NOCASE, CAST(f.tag_disc AS INTEGER), CAST(f.tag_track AS INTEGER), "
+                "f.path LIMIT ?", (cap + 1,)).fetchall()
+            # a lossless twin counts only when its file is really on disk (a stale ledger row must not hide the
+            # "no lossless copy" warning); with no library folder known nothing can be checked, so nothing counts
+            library = self.library or os.environ.get("CADENCE_LIBRARY")
+            twins = trash.twin_ids(conn, library, [r["id"] for r in found[:cap] if r["lossy"] == 1]) if library else set()
+        finally:
+            conn.close()
+        rows = [{"id": r["id"], "path": r["path"], "artist": r["artist"] or "(unknown artist)",
+                 "album": r["tag_album"] or (r["path"].rsplit("/", 2)[-2] if r["path"].count("/") >= 1 else "(unknown album)"),
+                 "title": r["tag_title"] or r["path"].rsplit("/", 1)[-1], "codec": r["codec"], "bitrate": r["bitrate"],
+                 "size": r["size"] or 0, "twin": r["id"] in twins} for r in found[:cap]]
+        if all_files:
+            for row, r in zip(rows, found):
+                row["lossy"] = r["lossy"] == 1
+        return {"rows": rows, "truncated": len(found) > cap}
+
+    def trash_data(self, batch: int | None) -> tuple[int, dict]:
+        conn = self.connect()
+        try:
+            if batch is None:
+                # what can still be restored (and what "empty" would delete for good): trashed items of finished batches
+                left = {r["batch_id"]: r["b"] for r in conn.execute(
+                    "SELECT i.batch_id, COALESCE(SUM(i.size), 0) AS b FROM trash_item i JOIN trash_batch b ON b.id = i.batch_id "
+                    "WHERE i.state = 'trashed' AND b.n_files > 0 GROUP BY i.batch_id")}
+                batches = [{**b, "bytes_trashed": left.get(b["id"], 0)} for b in trash.list_batches(conn)]
+                n_files, n_bytes = conn.execute(
+                    "SELECT COUNT(*), COALESCE(SUM(i.size), 0) FROM trash_item i JOIN trash_batch b ON b.id = i.batch_id "
+                    "WHERE i.state = 'trashed' AND b.n_files > 0").fetchone()
+                return 200, {"batches": batches, "totals": {"batches": len(left), "files": n_files, "bytes": n_bytes}}
+            try:
+                b = trash.show_batch(conn, batch)
+            except trash.TrashError:
+                return 404, {"error": "no such batch"}
+            more = len(b["items"]) > TRASH_ITEMS_MAX
+            b["items"] = [{"id": i["id"], "path": i["path"], "state": i["state"], "size": i["size"]}
+                          for i in b["items"][:TRASH_ITEMS_MAX]]
+            return 200, {"batch": {k: b[k] for k in ("id", "created_at", "note", "n_files", "bytes", "state", "items")},
+                         "truncated": more}
+        finally:
+            conn.close()
+
+    def _trash_run(self, fn, artist_ids=None, what: str = "deleted") -> tuple[int, dict]:
+        """fn(conn, library, trash_root) -> dict, under the fetch lock. While a download holds the lock: when it says whose
+        files it places (a set of artist ids) and `artist_ids` (a set, or a callable(conn) giving one; looked at only then)
+        is non-empty, has no None (a file without an artist, or a snapshot without one) and shares no artist with it, fn runs
+        WITHOUT the fetch lock; otherwise 409 naming the artist(s). A process-level mutex keeps two trash runs from
+        interleaving either way (so a run that did not need the flock is not racing one that took it)."""
+        library = self.library or os.environ.get("CADENCE_LIBRARY")
+        if not library:
+            return 503, {"error": "quarantine needs the library folder (CADENCE_LIBRARY) on this server"}
+        conn = self.connect()
+        try:
+            with self._trash_mutex:
+                for _ in range(3):
+                    try:
+                        with fetch_lock.held(conn, wait=False):
+                            return 200, fn(conn, library, self.trash_root)
+                    except fetch_lock.Busy:
+                        pass
+                    info = fetch_lock.holder(conn)
+                    if info is None:   # it finished between our try and the look: try the lock again
+                        continue
+                    mine = artist_ids(conn) if callable(artist_ids) else artist_ids
+                    theirs = info["artists"]
+                    if theirs is not None and mine and None not in mine and not (theirs & mine):
+                        # The download worker must not start the next queued download for these artists while fn runs; the
+                        # holder is looked at again once the hold is set (it may have finished and a next one begun).
+                        # Residual: a cron fetch or an approved request takes the flock with its artists unknown, unseen here.
+                        with self._dl_holding(mine):
+                            again = fetch_lock.holder(conn)
+                            if again is None:
+                                continue
+                            theirs = again["artists"]
+                            if theirs is not None and not (theirs & mine):
+                                return 200, fn(conn, library, self.trash_root)
+                    return 409, {"error": self._busy_text(conn, theirs, mine, what)}
+                return 409, {"error": "A download is running, try again when it finishes"}
+        except trash.TrashError as exc:
+            return 400, {"error": str(exc)[:300]}
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _busy_text(conn, theirs, mine, what: str) -> str:
+        """Why a delete / undo is refused: the artist(s) of the running download (those it shares with this request when
+        it shares any; at most 3 names), or the plain text when it is not known whose files it places."""
+        ids = sorted((theirs & mine if theirs and mine else set()) or theirs or ())
+        names = [r[0] for r in conn.execute(
+            f"SELECT name FROM artist WHERE id IN ({','.join('?' * len(ids))}) ORDER BY name", ids)] if ids else []
+        if not names:
+            return "A download is running, try again when it finishes"
+        shown = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+        return f"A download for {shown} is running, so that can't be {what} until it finishes"
+
+    @staticmethod
+    def _file_artists(ids: list[int]):
+        """A callable(conn) -> the artist ids these `file` ids touch (ids not in the ledger are ignored; a file without an
+        artist puts None in the set). A recording is owned by its whole cluster (COALESCE(canon_id, id)) across artists, so the
+        set also holds the artist of every release with a track in the cluster of a recording these files are linked to.
+        More than FILE_CLUSTERS_MAX clusters: unknown (None), which blocks."""
+        def get(conn):
+            out = {r[0] for r in conn.execute(
+                f"SELECT DISTINCT artist_id FROM file WHERE id IN ({','.join('?' * len(ids))})", ids)}
+            clusters = [r[0] for r in conn.execute(
+                "SELECT DISTINCT COALESCE(r.canon_id, r.id) FROM file f JOIN recording r ON r.id = f.recording_id "
+                f"WHERE f.id IN ({','.join('?' * len(ids))})", ids)]
+            if len(clusters) > FILE_CLUSTERS_MAX:
+                return out | {None}
+            if clusters:
+                q = ",".join("?" * len(clusters))
+                out |= {r[0] for r in conn.execute(  # (id IN or canon_id IN: indexed, and a superset of the cluster test)
+                    "SELECT DISTINCT rel.artist_id FROM recording r JOIN track t ON t.recording_id = r.id "
+                    f"JOIN release rel ON rel.id = t.release_id WHERE r.id IN ({q}) OR r.canon_id IN ({q})", clusters * 2)}
+            return out
+        return get
+
+    @staticmethod
+    def _batch_artists(batch, items):
+        """A callable(conn) -> the artist ids in the file_row snapshots of the trash items /trash/restore would restore
+        (a snapshot that cannot be read, or has no artist_id, puts None in the set)."""
+        def get(conn):
+            sql, args = "SELECT file_row FROM trash_item WHERE state = 'trashed'", []
+            if batch is not None:
+                sql, args = sql + " AND batch_id = ?", args + [batch]
+            if items is not None:
+                sql, args = sql + f" AND id IN ({','.join('?' * len(items))})", args + list(items)
+            out = set()
+            for (snap,) in conn.execute(sql, args):
+                try:
+                    a = json.loads(snap).get("artist_id")
+                except (ValueError, AttributeError):
+                    a = None
+                out.add(a if type(a) is int else None)
+            return out
+        return get
+
+    def trash_plan(self, body: dict) -> tuple[int, dict]:
+        if bad := _trash_body(body, {"ids"}):
+            return 400, {"error": bad}
+        ids, problem = _id_list(body.get("ids"), "ids")
+        if problem:
+            return 400, {"error": problem}
+        library = self.library or os.environ.get("CADENCE_LIBRARY")
+        if not library:
+            return 503, {"error": "quarantine needs the library folder (CADENCE_LIBRARY) on this server"}
+        conn = self.connect()
+        try:
+            return 200, trash.plan(conn, library, ids)
+        finally:
+            conn.close()
+
+    def trash_move(self, body: dict) -> tuple[int, dict]:
+        if bad := _trash_body(body, {"ids", "note", "confirm"}):
+            return 400, {"error": bad}
+        ids, problem = _id_list(body.get("ids"), "ids")
+        if problem:
+            return 400, {"error": problem}
+        if len(ids) > TRASH_MOVE_MAX:
+            return 400, {"error": f"move at most {TRASH_MOVE_MAX} files per request"}
+        note = body.get("note")
+        if note is not None and (not isinstance(note, str) or len(note) > 200):
+            return 400, {"error": "note must be text of at most 200 characters"}
+        return self._trash_run(lambda conn, lib, root: trash.move(conn, lib, root, ids, note=(note or "").strip() or None,
+                                                                   dry_run=False), self._file_artists(ids), "moved")
+
+    def trash_delete(self, body: dict) -> tuple[int, dict]:
+        """One-click delete: files of ANY kind go to the trash (restorable). No confirm; same ids rules as /trash/move.
+        A row whose file is already gone from the disk is dropped from the ledger (`forgotten`; nothing to restore)."""
+        if bad := _trash_body(body, {"ids"}):
+            return 400, {"error": bad}
+        ids, problem = _id_list(body.get("ids"), "ids")
+        if problem:
+            return 400, {"error": problem}
+        if len(ids) > TRASH_MOVE_MAX:
+            return 400, {"error": f"delete at most {TRASH_MOVE_MAX} files per request"}
+
+        def run(conn, lib, root):
+            res = trash.move(conn, lib, root, ids, note="deleted from the web", dry_run=False, lossy_only=False,
+                             forget_missing=True)     # a row whose file is already gone is removed, not skipped
+            return {"batch": res["batch"], "moved": res["moved"], "bytes": res["bytes"], "failed": res["failed"],
+                    "no_lossless": res["twins_missing"], "skipped": res["skipped"], "forgotten": res["forgotten"]}
+        return self._trash_run(run, self._file_artists(ids))
+
+    def trash_empty(self, body: dict) -> tuple[int, dict]:
+        """Permanently delete what is in the trash (finished batches only: trash.empty). The one call that cannot be undone."""
+        if bad := _trash_body(body, {"confirm"}):
+            return 400, {"error": bad}
+
+        def run(conn, lib, root):
+            res = trash.empty(conn, root, older_than_days=0, dry_run=False)
+            return {"files": res["files"], "bytes": res["bytes"]}
+        return self._trash_run(run, what="emptied")
+
+    def trash_restore(self, body: dict) -> tuple[int, dict]:
+        if bad := _trash_body(body, {"batch", "items", "confirm"}):
+            return 400, {"error": bad}
+        if ("batch" in body) == ("items" in body):
+            return 400, {"error": 'send either "batch" or "items"'}
+        batch, items = body.get("batch"), None
+        if "items" in body:
+            items, problem = _id_list(body["items"], "items")
+            if problem:
+                return 400, {"error": problem}
+        elif type(batch) is not int or not 0 < batch <= 10**15:
+            return 400, {"error": '"batch" must be a positive whole number'}
+
+        def run(conn, lib, root):
+            if batch is not None and not conn.execute("SELECT 1 FROM trash_batch WHERE id = ?", (batch,)).fetchone():
+                raise trash.TrashError("no such batch")
+            return trash.restore(conn, lib, root, batch_id=batch, item_ids=items, dry_run=False)
+        return self._trash_run(run, self._batch_artists(batch, items), "restored")
+
+    def card_build_start(self, sync: bool = False) -> tuple[int, dict]:
+        """Start building the card copy from the ticks, unless one is already running (then that one is the answer).
+        With sync, only for a card that is plugged into the Mac and waiting: a good build tells its helper to copy."""
+        if self.card_builder is None:
+            return 503, {"error": "Building the card copy is not set up on this server "
+                                  "(it needs CADENCE_LIBRARY and CADENCE_CARD_DIR)."}
+        with self._card_lock:
+            job = self.card_job
+            running = job is not None and job["state"] == "running"
+            uuid = None
+            if running and not sync:
+                return 409, {**self.card_build_status(), "error": "The card copy is already being built."}
+            if sync:
+                conn = self.connect()
+                try:
+                    if running:  # only a session that really is 'requested' is the build that is running
+                        c = session.current(conn)
+                        mine = bool(c and c["plugged"] and c["state"] == "requested")
+                        return 409, {**self.card_build_status(), "requested": mine,
+                                     "error": ("The card copy is already being built." if mine else
+                                               "A card copy is still being prepared; try again in a minute.")}
+                    uuid = session.waiting_card(conn)
+                    if uuid is None:
+                        return 409, {"error": "Plug the card into your Mac first; it then shows up here."}
+                    if not session.set_state(conn, uuid, "requested", "preparing the files on the server",
+                                             only_from=("waiting",)):  # the helper may have moved it on just now
+                        return 409, {"error": "The card is not waiting for Sync to card any more; check the card box."}
+                finally:
+                    conn.close()
+            self.card_job = job = {"state": "running", "started": time.time(), "done": 0, "current": None,
+                                   "summary": None, "error": None, "counts": None, "_sync": uuid}
+        try:
+            threading.Thread(target=self._card_work, args=(job,), name="cadence-card-build", daemon=True).start()
+        except Exception as exc:  # no ghost 'running' job: the next press must be able to start a build
+            job["state"], job["error"] = "failed", f"the build could not start ({type(exc).__name__}: {exc})"
+            self._card_session_outcome(job)
+            self.log(f"card build: {job['error']}")
+            return 503, {"error": f"Could not start the card copy ({exc}). Try again in a minute."}
+        return 202, self.card_build_status()
+
+    def _card_session_outcome(self, job: dict, conn=None) -> None:
+        """Tell the waiting card session how its build ended: 'ready' for the helper, or back to 'waiting' with the
+        reason and a fresh wait window (so a deadline that already passed does not make the helper copy the stale
+        picks over the message). Never raises: the build's own outcome matters more."""
+        if not job.get("_sync"):
+            return
+        own = None
+        try:
+            if conn is None:
+                conn = own = self.connect()
+            if job["state"] == "done":
+                session.set_state(conn, job["_sync"], "ready", "copying starts in a moment", only_from=("requested",))
+            else:
+                session.set_state(conn, job["_sync"], "waiting", f"could not prepare the files: {job['error']}",
+                                  only_from=("requested",), wait_s=session.WAIT_S)
+        except Exception as exc:
+            self.log(f"card build: could not update the card session ({exc})")
+        finally:
+            if own is not None:
+                own.close()
+
+    def _card_session_touch(self, job: dict) -> None:
+        """A build that is still making progress is not a build that never finished (`session.poll` gives up on a
+        'requested' session whose clock stopped). Own connection; never raises: the build matters more."""
+        own = None
+        try:
+            own = self.connect()
+            session.touch_requested(own, job["_sync"])
+        except Exception as exc:
+            self.log(f"card build: could not refresh the card session ({exc})")
+        finally:
+            if own is not None:
+                own.close()
+
+    def _card_work(self, job: dict) -> None:
+        last_touch = [time.monotonic()]  # the press of Sync to card has just set the session's clock
+
+        def progress(what, rel):
+            if what in ("made", "transcoded", "up_to_date"):
+                job["done"] += 1
+                job["current"] = rel
+            if job.get("_sync") and time.monotonic() - last_touch[0] >= CARD_TOUCH_S:
+                last_touch[0] = time.monotonic()
+                self._card_session_touch(job)
+        conn = None
+        try:
+            conn = self.connect()
+            res = self.card_builder(conn, progress)
+            job["counts"] = {k: v for k, v in res.items() if isinstance(v, int)}
+            job["state"] = "failed" if res.get("no_space") else "done"
+            if res.get("no_space"):
+                job["error"] = "The server's disk is nearly full; the build stopped early (what was made is kept)."
+        except Exception as exc:  # the page shows it
+            job["state"], job["error"] = "failed", str(exc)[:300] or type(exc).__name__
+        finally:
+            job["current"] = None
+            self._card_session_outcome(job, conn)  # the waiting helper copies on 'ready'; a failure lets the owner retry
+            if conn is not None:
+                conn.close()
+            self.log(f"card build: {job['state']}" + (f" ({job['error']})" if job["error"] else ""))
+
+    def card_build_status(self) -> dict:
+        job = self.card_job
+        if job is None:
+            return {"state": "idle", "ready": self.card_builder is not None}
+        out = {k: v for k, v in job.items() if k != "started" and not k.startswith("_")}
+        out["seconds"] = int(time.time() - job["started"])
+        out["ready"] = True
+        return out
+
+    def source_status(self) -> list:
+        now = time.monotonic()
+        if self._sources is None or now - self._sources[0] > SOURCES_TTL_S:
+            self._sources = (now, self.adder.status())
+        return self._sources[1]
+
+
+def _cooling(until) -> dict:
+    when = until.isoformat(timespec="minutes") if hasattr(until, "isoformat") else str(until)
+    return {"error": f"Tidal is cooling until {when}; try again then", "until": when}
+
+
+_STATIC = Path(__file__).resolve().parent.parent / "web" / "static"
+_FONT = re.compile(r"/static/fonts/[a-z0-9-]+\.woff2")
 
 
 def make_handler(inbox: Inbox):
@@ -154,6 +1641,7 @@ def make_handler(inbox: Inbox):
         server_version = "cadence"
         timeout = 30  # a client that stops sending mid-request does not hold a thread forever
         _replied = False
+        _cors: dict = {}  # CORS headers of this reply (only _CORS_POST, only for the web UI's origin)
 
         def end_headers(self):
             self._replied = True
@@ -165,6 +1653,7 @@ def make_handler(inbox: Inbox):
         def _guarded(self, fn) -> None:
             """Run one route; an unexpected error is logged and answered with a 500, never a dropped connection."""
             self._replied = False
+            self._cors = {}
             try:
                 fn()
             except (BrokenPipeError, ConnectionResetError):
@@ -184,22 +1673,55 @@ def make_handler(inbox: Inbox):
         def do_POST(self):
             self._guarded(self._post)
 
-        def _same_site(self) -> bool:
+        def _web_origin(self) -> str | None:
+            """The Origin of this request when it is exactly the koi web UI's: http://<the Host header's hostname>:8484."""
+            origin = self.headers.get("Origin")
+            try:
+                host = urlsplit("//" + (self.headers.get("Host") or "")).hostname
+            except ValueError:
+                return None
+            if not origin or not host:
+                return None
+            return origin if origin == f"http://{f'[{host}]' if ':' in host else host}:{WEB_PORT}" else None
+
+        def _cors_headers(self) -> dict:
+            """For the _CORS_POST routes only (/trash/delete, /trash/restore, /jobs/cancel, /jobs/clear-queue, /artist/preview, /artist/queue): the headers that let the web UI call them with its cookie.
+            Never "*": the one origin that asked, and only when it is the web UI's."""
+            origin = self._web_origin() if self.path in _CORS_POST else None
+            return {} if origin is None else {"Access-Control-Allow-Origin": origin, "Access-Control-Allow-Credentials": "true",
+                                              "Access-Control-Allow-Headers": "content-type",
+                                              "Access-Control-Allow-Methods": "POST, OPTIONS", "Vary": "Origin"}
+
+        def do_OPTIONS(self):  # the preflight of the web UI's calls (_CORS_POST); everything else stays unsupported, as before
+            def run():
+                if not (cors := self._cors_headers()):
+                    return self.send_error(501, "Unsupported method ('OPTIONS')")
+                self.send_response(204)
+                self.send_header("Content-Length", "0")
+                for k, v in cors.items():
+                    self.send_header(k, v)
+                self.end_headers()
+            self._guarded(run)
+
+        def _same_site(self, cors: bool = False) -> bool:
             """For the cookie-authenticated routes: a JSON body (a plain form cannot send one) and, when the browser
-            names an Origin, this server's own."""
+            names an Origin, this server's own (with cors: or the web UI's, for the routes that answer it)."""
             if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
                 return False
             origin = self.headers.get("Origin")
-            return origin is None or urlsplit(origin).netloc == (self.headers.get("Host") or "")
+            return (origin is None or urlsplit(origin).netloc == (self.headers.get("Host") or "")
+                    or (cors and origin == self._web_origin()))
 
         def log_message(self, fmt, *args):  # method, path and status only: no bodies, so no tokens
             inbox.log(f"{self.address_string()} {_KEY_IN_URL.sub('key=***', fmt % args)}")
 
-        def _send(self, code: int, payload: dict) -> None:
+        def _send(self, code: int, payload: dict, headers: dict | None = None) -> None:
             body = json.dumps(payload).encode()
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
+            for k, v in ({**self._cors, **(headers or {})}).items():
+                self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
 
@@ -214,6 +1736,9 @@ def make_handler(inbox: Inbox):
             self.end_headers()
             self.wfile.write(body)
 
+        def _cookie(self) -> str:
+            return f"{COOKIE}={inbox.ui_token()}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000"
+
         def _ui_ok(self) -> bool:
             return inbox.ui_authorized(self.headers.get("Cookie"), self.headers.get("Authorization"))
 
@@ -222,8 +1747,7 @@ def make_handler(inbox: Inbox):
             if key:  # trade the key for the cookie, then drop it from the address bar and history
                 if not inbox.authorized(key):
                     return self._html(401, _LOCKED)
-                return self._html(303, "", {"Location": "/card", "Set-Cookie": f"{COOKIE}={inbox.ui_token()}; Path=/; "
-                                            "HttpOnly; SameSite=Strict; Max-Age=31536000"})
+                return self._html(303, "", {"Location": "/card", "Set-Cookie": self._cookie()})
             if not self._ui_ok():
                 return self._html(401, _LOCKED)
             conn = inbox.connect()
@@ -232,12 +1756,12 @@ def make_handler(inbox: Inbox):
             finally:
                 conn.close()
 
-        def _body(self) -> dict | None:
-            try:
-                n = int(self.headers.get("Content-Length") or 0)
-            except ValueError:
+        def _body(self, limit: int = MAX_BODY) -> dict | None:
+            raw = (self.headers.get("Content-Length") or "0").strip()
+            if not (raw.isascii() and raw.isdigit()):  # negative or not a number: read(-n) would wait for the socket timeout
                 return None
-            if n > MAX_BODY:
+            n = int(raw)
+            if n > limit:
                 return None
             try:
                 data = json.loads(self.rfile.read(n) or b"{}")
@@ -245,18 +1769,123 @@ def make_handler(inbox: Inbox):
                 return None
             return data if isinstance(data, dict) else None
 
+        def _podcast_data(self) -> dict:
+            """Shows, and the folders of the podcasts root that are not shows yet. Reads only; 200 even when the feature is off."""
+            if why := podcasts.unavailable():
+                return {"enabled": False, "message": why, "shows": [], "unregistered": []}
+            conn = inbox.connect()
+            try:
+                return {"enabled": True, "message": "", "shows": podcasts.list_shows(conn),
+                        "unregistered": podcasts.list_unregistered(conn, podcasts.root())}
+            finally:
+                conn.close()
+
+        def _podcast_write(self, body: dict) -> None:
+            """POST /podcasts/add and /podcasts/scan (already authorised): one at a time with any upload."""
+            if why := podcasts.unavailable():
+                return self._send(503, {"error": why})
+            folder = body.get("folder")
+            if set(body) != ({"folder"} if self.path == "/podcasts/add" else set()) or (
+                    self.path == "/podcasts/add" and not isinstance(folder, str)):
+                return self._send(400, {"error": 'send {"folder": "<name>"}' if self.path == "/podcasts/add" else "send {}"})
+            if not podcasts.LOCK.acquire(blocking=False):
+                return self._send(409, {"error": "another podcast upload or scan is running"})
+            conn = inbox.connect()
+            try:
+                top = podcasts.root()
+                return self._send(200, podcasts.add_show(conn, top, folder) if self.path == "/podcasts/add"
+                                  else podcasts.rescan(conn, top))
+            except podcasts.PodcastError as exc:
+                return self._send(exc.status, {"error": str(exc)})
+            finally:
+                conn.close()
+                podcasts.LOCK.release()
+
+        def _podcast_upload(self) -> None:
+            """POST /podcasts/upload: the raw body is the file. Every refusal that can be decided from the headers comes
+            before a byte of the body is read (the connection then closes: this server speaks HTTP/1.0)."""
+            origin = self.headers.get("Origin")
+            if (self.headers.get("X-Cadence-Upload") != "1"  # a custom header: a page on another site cannot send it without a preflight, which is refused
+                    or not (origin is None or urlsplit(origin).netloc == (self.headers.get("Host") or ""))):
+                return self._send(403, {"error": "cross-site request refused"})
+            if not self._ui_ok():
+                return self._send(401, {"error": "open /card?key=... once in this browser"})
+            if why := podcasts.unavailable():
+                return self._send(503, {"error": why})
+            raw = (self.headers.get("Content-Length") or "").strip()
+            if not raw:
+                return self._send(411, {"error": "Content-Length is required (chunked uploads are not accepted)"})
+            if not (raw.isascii() and raw.isdigit()) or len(raw) > 15:
+                return self._send(400, {"error": "Content-Length is not a number"})
+            length = int(raw)
+            try:
+                filename = unquote(self.headers.get("X-Filename") or "", errors="strict")
+                show = unquote(self.headers.get("X-Show") or "", errors="strict")
+            except UnicodeDecodeError:
+                return self._send(400, {"error": "X-Filename and X-Show must be percent-encoded UTF-8"})
+            if not filename or len(filename) > 255:
+                return self._send(400, {"error": "X-Filename is required (at most 255 characters)"})
+            if not 1 <= len(show) <= podcasts.SHOW_MAX:
+                return self._send(400, {"error": f"X-Show is required (1 to {podcasts.SHOW_MAX} characters)"})
+            if length > podcasts.UPLOAD_MAX:
+                return self._send(413, {"error": f"the file is bigger than {podcasts.UPLOAD_MAX // 1024 ** 3} GiB"})
+            if length == 0:
+                return self._send(400, {"error": "the file is empty"})
+            if not podcasts.LOCK.acquire(blocking=False):
+                return self._send(409, {"error": "another upload is running"})
+            tmp = None
+            conn = None
+            try:
+                top = podcasts.root()
+                try:
+                    tmp = podcasts.receive_upload(self.rfile, length, top)
+                    conn = inbox.connect()
+                    out = podcasts.register_upload(conn, top, show, filename, tmp)
+                except podcasts.PodcastError as exc:
+                    return self._send(exc.status, {"error": str(exc)})
+                except (ConnectionError, TimeoutError):
+                    self.close_connection = True  # the browser went away or stalled: the partial file is removed below, no reply
+                    return None
+                return self._send(200, out)
+            finally:
+                if tmp is not None:
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
+                if conn is not None:
+                    conn.close()
+                podcasts.LOCK.release()
+
+        def _static(self, path: str) -> None:
+            """The web UI's colour tokens and pixel fonts, so serve's pages share its look. Public: nothing secret."""
+            f = _STATIC / path.removeprefix("/static/")
+            if not f.is_file():
+                return self._send(404, {"error": "not found"})
+            body = f.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/css; charset=utf-8" if path.endswith(".css") else "font/woff2")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "public, max-age=86400")
+            self.end_headers()
+            self.wfile.write(body)
+
         def _get(self):
             url = urlsplit(self.path)
             if self.path == "/healthz":
                 return self._send(200, {"ok": True})
+            if url.path == "/static/tokens.css" or _FONT.fullmatch(url.path):
+                return self._static(url.path)
             if url.path == "/card":
                 return self._card(url)
-            if url.path == "/search/queue":
+            if url.path in ("/card/build", "/card/status"):
                 if not self._ui_ok():
                     return self._send(401, {"error": "open /card?key=... once in this browser"})
+                if url.path == "/card/build":
+                    return self._send(200, inbox.card_build_status())
                 conn = inbox.connect()
                 try:
-                    return self._send(200, {"jobs": [grabq.as_dict(r) for r in grabq.recent(conn)]})
+                    return self._send(200, {"build": inbox.card_build_status(), "card": session.current(conn)})
                 finally:
                     conn.close()
             if url.path == "/search" or _SEARCH.match(url.path):
@@ -266,10 +1895,63 @@ def make_handler(inbox: Inbox):
                 try:
                     if url.path == "/search":
                         return self._html(200, search_page.find_page(conn, (parse_qs(url.query).get("q") or [""])[0]))
-                    html = search_page.release_page(conn, int(_SEARCH.match(url.path).group(1)))
+                    q = parse_qs(url.query)
+                    track = (q.get("track") or [""])[0]
+                    html = search_page.release_page(conn, int(_SEARCH.match(url.path).group(1)),
+                                                    track=int(track) if _DIGITS.fullmatch(track) else None,
+                                                    popup=(q.get("popup") or [""])[0] == "1")
                     return self._html(200, html) if html else self._html(404, "no such release")
                 finally:
                     conn.close()
+            if url.path == "/add" or url.path == "/add/sources" or _ADD_JOB.match(url.path):
+                if not self._ui_ok():
+                    return self._html(401, _LOCKED) if url.path == "/add" else self._send(401, {"error": "unauthorized"})
+                if inbox.adder is None:
+                    return (self._html(503, "adding from Tidal is not set up on this server") if url.path == "/add"
+                            else self._send(503, {"error": "adding from Tidal is not set up on this server"}))
+                if url.path == "/add":
+                    return self._html(200, add_page.render(inbox.running_add()))
+                if url.path == "/add/sources":
+                    return self._send(200, {"sources": inbox.source_status()})
+                job = inbox.add_job(int(_ADD_JOB.match(url.path).group(1)))
+                return self._send(200, job) if job else self._send(404, {"error": "no such job"})
+            if url.path == "/find" or _FIND_JOB.match(url.path):
+                if not self._ui_ok():
+                    return self._html(401, _LOCKED) if url.path == "/find" else self._send(401, {"error": "unauthorized"})
+                if inbox.finder is None:
+                    return (self._html(503, "album search is not set up on this server") if url.path == "/find"
+                            else self._send(503, {"error": "album search is not set up on this server"}))
+                if url.path == "/find":
+                    return self._html(200, find_page.render(inbox.running_search()))
+                job = inbox.find_job(int(_FIND_JOB.match(url.path).group(1)))
+                return self._send(200, job) if job else self._send(404, {"error": "no such job"})
+            if _JOBS_ROW.match(url.path):
+                if not self._ui_ok():
+                    return self._send(401, {"error": "unauthorized"})
+                row = inbox.job_row(int(_JOBS_ROW.match(url.path).group(1)))
+                return self._send(200, row) if row else self._send(404, {"error": "no such job"})
+            if url.path in ("/lossy", "/trash", "/lossy/data", "/trash/data"):
+                is_page = url.path in ("/lossy", "/trash")
+                if not self._ui_ok():
+                    return self._html(401, _LOCKED) if is_page else self._send(401, {"error": "unauthorized"})
+                if why := inbox.trash_unavailable():
+                    return self._html(503, escape(why)) if is_page else self._send(503, {"error": why})
+                if url.path == "/lossy":
+                    return self._html(200, trash_page.lossy_page())
+                if url.path == "/trash":
+                    return self._html(200, trash_page.trash_page())
+                if url.path == "/lossy/data":
+                    return self._send(200, inbox.lossy_data(all_files=(parse_qs(url.query).get("all") or [""])[0] == "1"))
+                b = (parse_qs(url.query).get("batch") or [None])[0]
+                if b is not None and not _DIGITS.fullmatch(b):
+                    return self._send(400, {"error": "batch must be a number"})
+                return self._send(*inbox.trash_data(int(b) if b is not None else None))
+            if url.path in ("/podcasts", "/podcasts/data"):
+                if not self._ui_ok():
+                    return self._html(401, _LOCKED) if url.path == "/podcasts" else self._send(401, {"error": "unauthorized"})
+                if url.path == "/podcasts":
+                    return self._html(200, podcast_page.podcasts_page())
+                return self._send(200, self._podcast_data())
             if self.path == "/api/card/manifest":
                 if not inbox.authorized(self.headers.get("Authorization")):
                     return self._send(401, {"error": "unauthorized"})
@@ -293,9 +1975,13 @@ def make_handler(inbox: Inbox):
             self._send(404, {"error": "not found"})
 
         def _post(self):
-            body = self._body()
+            self._cors = self._cors_headers()
+            if self.path == "/podcasts/upload":  # a raw body of up to 2 GiB: its own streaming reader, never _body()
+                return self._podcast_upload()
+            limit = TRASH_BODY_MAX if self.path in _TRASH_POST + _PODCAST_POST else MAX_BODY
+            body = self._body(limit)
             if body is None:
-                return self._send(400, {"error": "a JSON object of at most 4 KB is expected"})
+                return self._send(400, {"error": f"a JSON object of at most {limit // 1024} KB is expected"})
             if (m := _SEARCH_RUN.match(self.path)) or (g := _GRAB.match(self.path)):
                 if not self._same_site():
                     return self._send(403, {"error": "cross-site request refused"})
@@ -304,20 +1990,105 @@ def make_handler(inbox: Inbox):
                 if inbox.manual is None:
                     return self._send(503, {"error": "manual search is not set up on this server"})
                 if not m:
-                    conn = inbox.connect()
+                    only = None
+                    if "tracks" in body:
+                        only, problem = _track_ids(body["tracks"])
+                        if problem:
+                            return self._send(400, {"error": problem})
                     try:
-                        jid, new = inbox.enqueue_grab(conn, int(g.group(1)))
-                        return self._send(202, {"queued": jid, "new": new})
-                    except manual_mod.SearchError as exc:
-                        return self._send(400, {"error": str(exc)})
-                    finally:
-                        conn.close()
+                        jr, pos = inbox.enqueue_grab(int(g.group(1)), only)
+                    except QueueFull as exc:
+                        return self._send(503, {"error": str(exc)})
+                    return self._send(202, {"queued": int(g.group(1))} | ({"job_row": jr.id} if jr.id is not None else {})
+                                      | {"position": pos} | ({"tracks": len(only)} if only else {}))
                 conn = inbox.connect()
                 try:
                     res = inbox.manual.search(conn, int(m.group(1)), dsd=body.get("dsd") is True)
                     return self._send(200, {"results": len(res["results"]), "errors": res["errors"]})
                 except Exception as exc:
                     return self._send(400, {"error": str(exc)})
+                finally:
+                    conn.close()
+            if self.path in ("/find/search", "/find/preview", "/find/get"):
+                if not self._same_site():
+                    return self._send(403, {"error": "cross-site request refused"})
+                if not self._ui_ok():
+                    return self._send(401, {"error": "open /card?key=... once in this browser"})
+                if inbox.finder is None:
+                    return self._send(503, {"error": "album search is not set up on this server"})
+                return self._send(*{"/find/search": inbox.find_start, "/find/preview": inbox.find_preview,
+                                    "/find/get": inbox.get_start}[self.path](body))
+            if self.path == "/jobs/cancel":  # cookie, same-site or the web UI's own origin (CORS), like /trash/delete
+                if not self._same_site(cors=True):
+                    return self._send(403, {"error": "cross-site request refused"})
+                if not self._ui_ok():
+                    return self._send(401, {"error": "open /card?key=... once in this browser"})
+                job = body.get("job")
+                if set(body) != {"job"} or type(job) is not int or not 0 < job <= 10**15:
+                    return self._send(400, {"error": 'send {"job": <the number of the download>}'})
+                return self._send(*inbox.job_cancel(job))
+            if self.path == "/jobs/clear-queue":  # same checks as /jobs/cancel
+                if not self._same_site(cors=True):
+                    return self._send(403, {"error": "cross-site request refused"})
+                if not self._ui_ok():
+                    return self._send(401, {"error": "open /card?key=... once in this browser"})
+                return self._send(200, {"cleared": inbox.clear_queue()})
+            if self.path in ("/artist/preview", "/artist/queue"):  # same checks as /jobs/cancel
+                if not self._same_site(cors=True):
+                    return self._send(403, {"error": "cross-site request refused"})
+                if not self._ui_ok():
+                    return self._send(401, {"error": "open /card?key=... once in this browser"})
+                return self._send(*(inbox.artist_preview if self.path == "/artist/preview" else inbox.artist_queue)(body))
+            if self.path in _TRASH_POST:
+                if not self._same_site(cors=self.path in _CORS_POST):
+                    return self._send(403, {"error": "cross-site request refused"})
+                if not self._ui_ok():
+                    return self._send(401, {"error": "open /card?key=... once in this browser"})
+                if why := inbox.trash_unavailable():
+                    return self._send(503, {"error": why})
+                return self._send(*{"/trash/plan": inbox.trash_plan, "/trash/move": inbox.trash_move,
+                                    "/trash/restore": inbox.trash_restore, "/trash/delete": inbox.trash_delete,
+                                    "/trash/empty": inbox.trash_empty}[self.path](body))
+            if self.path in _PODCAST_POST:  # cookie or Bearer, JSON, same-site; no CORS (not in _CORS_POST)
+                if not self._same_site():
+                    return self._send(403, {"error": "cross-site request refused"})
+                if not self._ui_ok():
+                    return self._send(401, {"error": "open /card?key=... once in this browser"})
+                return self._podcast_write(body)
+            if self.path in ("/add/search", "/add/artist"):
+                if not self._same_site():
+                    return self._send(403, {"error": "cross-site request refused"})
+                if not self._ui_ok():
+                    return self._send(401, {"error": "open /card?key=... once in this browser"})
+                if inbox.adder is None:
+                    return self._send(503, {"error": "adding from Tidal is not set up on this server"})
+                code, out = (inbox.add_search(body.get("q")) if self.path == "/add/search"
+                             else inbox.add_start(body.get("tidal_id")))
+                return self._send(code, out)
+            if self.path == "/card/login":  # the locked page's form: trade the key for the cookie, as /card?key= does
+                if not self._same_site():
+                    return self._send(403, {"error": "cross-site request refused"})
+                key = body.get("key")
+                try:
+                    ok = isinstance(key, str) and inbox.authorized(key)
+                except UnicodeError:  # a lone surrogate cannot be encoded: not the key
+                    ok = False
+                if not ok:
+                    return self._send(401, {"error": "that is not the key"})
+                return self._send(200, {"ok": True}, {"Set-Cookie": self._cookie()})
+            if self.path in ("/card/build", "/card/sync", "/card/keep"):
+                if not self._same_site():
+                    return self._send(403, {"error": "cross-site request refused"})
+                if not self._ui_ok():
+                    return self._send(401, {"error": "open /card?key=... once in this browser"})
+                if self.path != "/card/keep":
+                    return self._send(*inbox.card_build_start(sync=self.path == "/card/sync"))
+                conn = inbox.connect()
+                try:  # tick every library album that is on the card now
+                    for key in session.library_matches(conn, session.current(conn)):
+                        picks.pick(conn, "album", key, "include")
+                    conn.commit()
+                    return self._send(200, page.state(conn))
                 finally:
                     conn.close()
             if self.path == "/card/pick":
@@ -371,9 +2142,33 @@ def make_handler(inbox: Inbox):
     return Handler
 
 
-_LOCKED = ("<!doctype html><meta name=viewport content='width=device-width'><title>FiiO card</title>"
-           "<body style='background:#0F2B33;color:#DDF3EC;font:16px system-ui;padding:16px'>"
-           "<p>Open <code>/card?key=</code> followed by CADENCE_API_KEY once in this browser.</p>")
+_LOCKED = """<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>
+<title>Cadence key</title><link rel="stylesheet" href="/static/tokens.css"><style>
+body{margin:0;min-height:100vh;background:var(--pond-base,#0F2B33);color:var(--foam,#DDF3EC);
+font:16px/1.5 var(--font-body,system-ui);display:grid;place-items:center;padding:16px;box-sizing:border-box}
+.box{max-width:420px;width:100%;background:var(--pond-shallow,#163C46);padding:22px;box-sizing:border-box;
+clip-path:polygon(0 6px,6px 6px,6px 0,calc(100% - 6px) 0,calc(100% - 6px) 6px,100% 6px,100% calc(100% - 6px),
+calc(100% - 6px) calc(100% - 6px),calc(100% - 6px) 100%,6px 100%,6px calc(100% - 6px),0 calc(100% - 6px))}
+.lbl{font:11px var(--font-label,monospace);letter-spacing:1px;text-transform:uppercase;color:var(--teal-light,#9FF2DF)}
+h1{font:600 24px var(--font-display,system-ui);margin:6px 0 10px;text-shadow:2px 2px 0 var(--pond-deep,#0B1F26)}
+p{color:var(--mist,#B9D8D1);margin:0 0 14px}code{color:var(--teal-light,#9FF2DF)}
+input{width:100%;box-sizing:border-box;padding:12px;font:inherit;background:var(--pond-deep,#0B1F26);color:inherit;
+border:2px solid var(--pond-reed,#1F5560)}input:focus{outline:none;border-color:var(--teal,#4FE0C1)}
+button{margin-top:12px;padding:12px 18px;font:600 17px var(--font-display,system-ui);background:var(--teal,#4FE0C1);
+color:var(--pond-deep,#0B1F26);border:0;cursor:pointer;box-shadow:inset -3px -3px 0 var(--teal-shade,#2BB89A)}
+button:active{box-shadow:inset 3px 3px 0 var(--teal-shade,#2BB89A)}#e{color:var(--koi,#F4A640);margin:10px 0 0}
+</style><div class=box><span class=lbl>Cadence</span><h1>Enter your Cadence key</h1>
+<p>This page can add artists, download music and change what goes on your FiiO card, so it asks for your key
+(<code>CADENCE_API_KEY</code> on the server) once. This browser then remembers it.</p>
+<form id=f><input id=k type=password autocomplete=current-password placeholder='CADENCE_API_KEY' aria-label='Cadence key' required>
+<button>Unlock this page</button><p id=e role=alert></p></form></div>
+<script>
+document.getElementById('f').addEventListener('submit',async ev=>{ev.preventDefault();
+  const r=await fetch('/card/login',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({key:document.getElementById('k').value})}).catch(()=>null);
+  if(r&&r.ok){const u=new URL(location.href);u.searchParams.delete('key');location.replace(u);}
+  else{document.getElementById('e').textContent=r&&r.status===401?'That is not the key.':'Could not reach the server.';}});
+</script>"""
 
 
 def serve(inbox: Inbox, bind: str, port: int) -> ThreadingHTTPServer:
