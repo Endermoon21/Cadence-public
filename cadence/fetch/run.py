@@ -501,9 +501,10 @@ def _isrc(code: str) -> str:
 
 
 def _spectral_miss(path: Path, item: FetchItem, ffmpeg: str) -> None:
-    """FallbackMiss when the FLAC's spectrum has a lossy encoder's cutoff (spectral.py): a transcode, not lossless."""
+    """FallbackMiss when the file's spectrum (a FLAC's, or a DSD file's) has a lossy encoder's cutoff (spectral.py): a
+    transcode, not lossless."""
     try:
-        rate = getattr(mutagen.flac.FLAC(path).info, "sample_rate", None)
+        rate = getattr(mutagen.File(path).info, "sample_rate", None)
         found = spectral.analyse(path, ffmpeg, item.duration_s, rate)
     except Exception as exc:
         raise _ToolingMiss(f"spectral check failed ({_safe_message(exc)})") from None

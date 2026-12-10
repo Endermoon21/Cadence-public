@@ -8,6 +8,7 @@ are injectable so tests never touch the network."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import time
@@ -18,7 +19,9 @@ from collections.abc import Callable
 
 from cadence.identity.normalize import norm_artist
 
-USER_AGENT = "Cadence/0.1 (personal music library tool)"
+# MusicBrainz asks clients to identify themselves with a way to reach the operator. Set CADENCE_CONTACT to your own
+# email or URL; the default points at the project page.
+USER_AGENT = f"Cadence/0.1 ({os.environ.get('CADENCE_CONTACT') or 'https://github.com/Endermoon21/cadence'})"
 _MBID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _LUCENE_SPECIAL = re.compile(r'([+\-&|!(){}\[\]^"~*?:\\/])')
 _LUCENE_WORDS = {"AND", "OR", "NOT"}

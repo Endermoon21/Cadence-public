@@ -1,12 +1,12 @@
 # Cadence: complete project documentation
 
-Self-contained reference for putting Cadence into another Claude chat or project. Snapshot: **2026-10-27**, repo `~/music-manager` at commit `ab49bb5` on branch `fetch-ledger-planner`. Where this disagrees with the code, the code wins. No secrets are in this file; secrets are only ever named by variable.
+Self-contained reference for Cadence. Snapshot: **2026-10-27**, repo `~/music-manager` at commit `ab49bb5` on branch `fetch-ledger-planner`. Where this disagrees with the code, the code wins. No secrets are in this file; secrets are only ever named by variable.
 
 ---
 
 ## 0. TL;DR
 
-Cadence is a **private music ledger and fetcher for one person** (the owner, "the owner"). It replaces Lidarr + Aurral. Tidal's catalogue is the source of truth, a SQLite ledger records which recordings are owned, and a planner works out what is missing and downloads it. The library is **lossless-only**: when Tidal serves a track as lossy AAC, Cadence now tries other Tidal editions, then OrpheusDL and Soulseek (behind a Mullvad VPN), and only then holds the AAC in staging.
+Cadence is a **private music ledger and fetcher for one person** (the owner). It replaces Lidarr + Aurral. Tidal's catalogue is the source of truth, a SQLite ledger records which recordings are owned, and a planner works out what is missing and downloads it. The library is **lossless-only**: when Tidal serves a track as lossy AAC, Cadence now tries other Tidal editions, then OrpheusDL and Soulseek (behind a Mullvad VPN), and only then holds the AAC in staging.
 
 | Area | State |
 |---|---|
@@ -28,65 +28,35 @@ Cadence is a **private music ledger and fetcher for one person** (the owner, "th
 
 ---
 
-## 1. How to access the code
-
-### 1.1 Where it lives
-
-| What | Where | Notes |
-|---|---|---|
-| **Main repo (Mac)** | `~/music-manager` | The working copy. Python 3.13.9 venv at `.venv/`. |
-| **GitHub remote** | `https://github.com/Endermoon21/cadence` (`origin`) | **Private** (an unauthenticated API call returns 404). Branches on it: `main` and `fetch-ledger-planner`, both at the same commit (`main` was fast-forwarded from `d2a54e8` on 2026-10-27 at the owner's request) and in sync with the Mac. |
-| **Current branch** | `fetch-ledger-planner` (code `ab49bb5`, plus docs commits on top) | The branch to use. Also local only: `fetch-planner-wip` (`8fde791`, an abandoned WIP). |
-| **UI design repo** | `~/cadence-koi-ui` and `https://github.com/Endermoon21/cadence-koi-ui` | Private. One commit, `fd97a25`. Design source only. |
-| **Live design canvas** | https://claude.ai/artifact/6YfnW56BrZAwfcMyhB8yPh | Anyone-with-the-link. Same files as `cadence-koi-ui/design/`. |
-| **Production (Unraid)** | host `Tower`: LAN `192.168.1.10`, Tailscale `100.64.0.10` | Runs Cadence in containers. Code there is at `6968b87` (before the fallbacks). |
-
-> **Backup state:** the latest code is on GitHub on both `main` and `fetch-ledger-planner` (identical), and on the Mac. Day-to-day work still happens on `fetch-ledger-planner`.
-
-### 1.2 Get a working copy
+## 1. Getting the code
 
 ```bash
-# from GitHub (private repo: needs a login first)
-gh auth login -h github.com          # the saved gh token is currently invalid
-git clone https://github.com/Endermoon21/cadence.git && cd cadence   # main = fetch-ledger-planner
-
-# on the Mac, the real thing
-cd ~/music-manager
-git switch fetch-ledger-planner
-```
-
-### 1.3 Run it
-
-```bash
-cd ~/music-manager
-python3.13 -m venv .venv && .venv/bin/pip install -e '.[dev]'   # deps: tidalapi==0.8.11, mutagen; dev: pytest
-.venv/bin/python -m pytest -q                                   # 934 tests, ~75 s, zero live network
+git clone https://github.com/Endermoon21/cadence.git && cd cadence
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev,web]'   # deps: tidalapi==0.8.11, mutagen; dev: pytest, httpx
+.venv/bin/python -m pytest -q                                    # no live network
 .venv/bin/python -m cadence --help
 ```
 
-`pyproject.toml` requires Python >= 3.11 (the suite passes on 3.11 and 3.13) and exposes the console script `cadence = cadence.cli:main`. Pytest config: `testpaths = ["tests"]`, `pythonpath = ["."]`. External tools needed at runtime: **ffmpeg** (verify + DASH remux), and for fallbacks a separate OrpheusDL checkout and a slskd + gluetun stack.
+`pyproject.toml` requires Python >= 3.11 and exposes the console script `cadence = cadence.cli:main`. Pytest config: `testpaths = ["tests"]`, `pythonpath = ["."]`. External tools needed at runtime: **ffmpeg** (verify + DASH remux), and for fallbacks a separate OrpheusDL checkout and a slskd + gluetun stack.
 
-### 1.4 Reaching Unraid (production)
+### 1.1 Deployment shape (example)
 
-- SSH as `root` to `100.64.0.10` (Tailscale; it may ask for a browser check) or `192.168.1.10` (LAN). The password and all other secrets are in `~/.claude-secrets/credentials.env` (chmod 600) and referenced as `$VARIABLES`. **Never paste their values into chat or a file.** The owner's Obsidian vault `~/.claude/context/` (`unraid.md`, `infrastructure.md`) has the host reference.
-- Paths on Unraid: library `/mnt/user/Movies_TV/Music` (mounted as `/library`), staging `/mnt/user/Movies_TV/_fetch_staging` (`/staging`), app + DB + backups `/mnt/cache/appdata/cadence` (`/app`), Tidal token file `/app/secrets/token.json` (**never print it**).
-- Containers use image `ytdlp-fallback:local`, run `--user 99:100`, with `HOME=/tmp`, `PYTHONPATH=/app/.pydeps:/app`, `CADENCE_TIDAL_TOKEN=/app/secrets/token.json`. Staging and library are on different filesystems, so placement is cross-device (copy + link).
-- Reading the live DB safely (WAL mode): `scp` it to the Mac, then `sqlite3.connect("file:<path>?mode=ro&immutable=1", uri=True)`. Never open the live file for writing while a fetch runs.
+Cadence is built to run as containers on a home server (Unraid in the original deployment) with the library on the array:
 
-### 1.5 What to give another Claude chat
-
-Give: this file, `DESIGN.md`, `docs/FALLBACK_SPEC.md`, `cadence-koi-ui/HANDOFF.md`, `cadence-koi-ui/tokens.css`, and optionally `cadence/` + `tests/` (about 14k lines of Python, no secrets).
-Do **not** give: `data/` (copies of the library database and logs), `.venv/`, `~/.claude-secrets/`, any `token.json`, any `*.env`, `m1/data/`, `spikes/out/`. These are all in `.gitignore` except the secrets folder, which is outside the repo.
+- Library mounted as `/library`, fetch staging as `/staging`, app code + DB + backups under an appdata share mounted as `/app`, and the Tidal session file at `/app/secrets/token.json` (**never print it**).
+- Containers set `HOME=/tmp`, `PYTHONPATH=/app/.pydeps:/app` and `CADENCE_TIDAL_TOKEN=/app/secrets/token.json`. Staging and library may be on different filesystems, so placement is cross-device (copy + link).
+- Example addresses in these docs (`192.168.1.10` LAN, `100.64.0.10` Tailscale) are placeholders; use your own.
+- Reading a live DB safely (WAL mode): copy it elsewhere, then `sqlite3.connect("file:<path>?mode=ro&immutable=1", uri=True)`. Never open the live file for writing while a fetch runs.
+- Secrets live in environment files outside the repo (see `.env.example`), never in git.
 
 ### 1.6 Related documents
 
 | File | What it is | Status |
 |---|---|---|
 | `DESIGN.md` | Original design: goals, architecture, data model, FiiO card sync, backend plan (§11), UI plan (§12), milestones (§13) | Header says "no code yet" and §3 says Python 3.12 + tiddl: **both out of date**. The visual-direction decision (§12.4) is now settled: koi pond. |
-| `docs/CADENCE.md` | Earlier (2026-10-27) reference snapshot | **Untracked in git.** Predates the fallbacks and UI work. This file supersedes it. |
-| `docs/M1_SPEC.md`, `docs/M2_SPEC.md` | Milestone specs | Historical. |
+| `docs/archive/CADENCE.md` | Earlier (2026-10-27) reference snapshot | **Untracked in git.** Predates the fallbacks and UI work. This file supersedes it. |
+| `docs/archive/M1_SPEC.md`, `docs/archive/M2_SPEC.md` | Milestone specs | Historical. |
 | `docs/FALLBACK_SPEC.md` | Spec for the OrpheusDL/Soulseek/Mullvad work | Current, matches the code. |
-| `cadence-koi-ui/HANDOFF.md` | Full UI design handoff | Current. |
 
 ---
 
@@ -157,7 +127,7 @@ tests/                (~7.5k lines, 767 tests) plus fakes.py, fetch_fakes.py, le
 deploy/slskd/run-slskd.sh   slskd behind gluetun/Mullvad (Unraid)
 m1/scan_library.py          read-only library scan -> library_scan.jsonl
 spikes/                     throwaway M0 experiments
-docs/                       CADENCE.md, PROJECT.md, FALLBACK_SPEC.md, M1_SPEC.md, M2_SPEC.md
+docs/                       PROJECT.md, FALLBACK_SPEC.md, archive/ (older specs)
 ```
 
 **Design rule:** `sources/*` are the only modules allowed to import tidalapi (or any downloader). `cadence link` is the only thing that matches files to recordings; the planner never matches files.
@@ -314,6 +284,8 @@ What should be on the card, chosen by checkbox. The unit is the library's folder
 ## 8.10 Manual search (`fetch/manual.py`, `inbox/search_page.py`, migration 014)
 Lidarr's interactive search for one release's missing tracks (`plan_missing(release_id=...)`, variants included). **Tidal:** every ledger edition in the release's group; with a session, one playbackinfo call per edition (first missing track, nothing downloaded) shows what Tidal streams, and a lossy answer is a rejection. **Soulseek:** one slskd search for "artist album" after the VPN check; responses grouped by (peer, folder); each missing track matched to a file by the fallback's own rule (`_usable`: FLAC, length ±3 s, title and artist words, no extra variant words); a folder with only lossy matches is listed, never grabbable; partial folders are grabbable and say how many tracks they cover. OrpheusDL has only a first-hit search, so it is not listed. Results are stored (each search replaces the release's earlier ones) and grabbed by id: a Tidal result re-points the planned items at that edition's track ids and runs `fetch_items` (no fallbacks; a lossy stream is held, never placed); a Soulseek result runs each item through `_try_fallbacks` with `PinnedSoulseek` (exactly the picked file from that peer: verify, tags, length, fake-FLAC check, `_place`, never overwrites). The plan is made again at grab time. `grab ID` is a dry run unless `--execute`; the page's Grab button (after a confirm) is the owner's go-ahead and queues the grab on `serve`'s worker, with an ntfy notice when done. Events `search.run`, `search.grab`.
 
+### 8.10a The DSD copy for the HiBy (`fetch/dsd_copy.py`, `dsd.py`)
+DSD (.dsf, .dff) is only for the HiBy, so it never enters the library: the library, the web UI, the planner and the FiiO card stay FLAC. DSD files live in their own folder, `CADENCE_DSD_DIR` (must exist, must be outside the library so `scan` never takes them in), laid out like the library (`Artist/Album/NN - Title.dsf`) so it can be copied onto the HiBy's own card as it is. Filled only by hand: `cadence search ARTIST ALBUM --dsd` (or the **Search DSD** button on `/search/<release>`, shown when `CADENCE_DSD_DIR` is set) asks Soulseek for "artist album dsf" (then "... dff" if nothing fits) and matches every track of the release that has no DSD file yet, owned in FLAC or not (`plan_missing(ignore_owned=True)`), with the fallback's own rule (`_usable` with `.dsf`/`.dff`; a file whose peer reports no length passes on its name and is length-checked after the download). Results are marked `[DSD]` (`Result.kind = 'dsd'`, kept in `data_json`, no migration) and stored beside the FLAC results; each kind of search replaces only its own kind. A grab downloads the picked files, checks each (DSF or plain DSDIFF, not DST; ISRC if both have one; ffmpeg decode; planned length ±3 s; the spectral check, weaker on DSD because of its ultrasonic noise), tags a staged copy (ALBUMARTIST, TITLE, ALBUM, TRACK, DISC, ISRC as ID3; its own cover is kept) and links it into the DSD folder, never overwriting. The `file` table is not written; events `dsd.placed`, `dsd.miss`. SACD `.iso` images are not handled (a whole disc; needs sacd_extract). Should a DSD file ever be in the library, `scan` reads it (codec `dsd`, label `DSD64`/`DSD128`...) and the FiiO card build turns it into 16/44.1 FLAC.
 ## 8.11 Add an artist from Tidal (`catalog/add.py`, `inbox/add_page.py`; phase 1 of `docs/ADD_FROM_INDEXERS_PLAN.md`)
 The `/add` page of `serve` (port 8765, behind the same key cookie as `/card` and `/search`; the web UI's `/add` links to
 it as "+ Add a new artist from Tidal"). **Search** (`POST /add/search {"q"}`): one gated Tidal artist search
@@ -369,6 +341,7 @@ Phases 2-4 (per-release "Find files", OrpheusDL as a manual-search result type, 
 | `upgrade [--artist NAME] [--execute] [--limit N] [--fallback ...] [--ignore-wait]` | look for lossless copies of lossy library files; FLAC goes beside the lossy file | only with `--execute` |
 | `waiting [--days N]` | tracks with no lossless copy yet and their next try; set the wait | no |
 | `search ARTIST ALBUM \| --release-id ID [--no-probe] [--no-soulseek]` | manual search: every source's offers for the release's missing tracks, with quality, coverage and rejections | Tidal playbackinfo, slskd search |
+| `search ARTIST ALBUM \| --release-id ID --dsd` | DSD search for the HiBy's DSD copy (Soulseek only; every track without a DSD file in `CADENCE_DSD_DIR`); grab the `[DSD]` result with `grab ID --execute` | slskd search |
 | `grab ID [--execute]` | fetch one manual search result (dry run unless `--execute`) | only with `--execute` |
 | `scan [--execute] [--forget-missing]` | record files added to the library by hand (and changed or gone ones), then link them; reads the library only | no |
 | `backup [--dir D] [--keep N]` | copy the ledger to `backups/cadence-<time>.db`, keep the newest 14 (only its own files are removed) | no |
@@ -397,6 +370,7 @@ Phases 2-4 (per-release "Find files", OrpheusDL as a manual-search result type, 
 | `CADENCE_GLUETUN_URL`, `CADENCE_GLUETUN_API_KEY` | required for soulseek (VPN gate) |
 | `CADENCE_SLSKD_VPN` | only `off` is valid: explicit opt-out of the VPN gate |
 | `CADENCE_SPECTRAL_CHECK` | fake-FLAC check: `soulseek` (default), `all`, `off` |
+| `CADENCE_DSD_DIR` | the DSD copy for the HiBy (outside the library); needed for `search --dsd` and DSD grabs. `deploy/cadence/run-cadence-serve.sh` mounts `CADENCE_HOST_DSD` (default `/mnt/user/Movies_TV/Music_DSD`) there when that folder exists |
 | `CADENCE_MA_URL`, `CADENCE_MA_TOKEN` | Music Assistant `music/sync` after placing |
 | `CADENCE_JELLYFIN_URL`, `CADENCE_JELLYFIN_TOKEN`, `CADENCE_JELLYFIN_ROOT` | Jellyfin `Library/Media/Updated` for each placed album folder (root = the library path as Jellyfin sees it, default `/music`) |
 | `CADENCE_NAVIDROME_URL`, `CADENCE_NAVIDROME_USER`, `CADENCE_NAVIDROME_PASSWORD` | Navidrome Subsonic `startScan` (salted token; the password is never sent) |
@@ -500,7 +474,7 @@ Settled direction: a quiet koi pond at night, heavy teal/green highlights, laid-
 - Smoke leftovers on Unraid await the owner's OK to delete.
 
 **Repo hygiene**
-- `DESIGN.md` is partly historical (banner added); `docs/CADENCE.md` is superseded (banner added). The saved `gh` token is invalid; the sandbox also blocks writes to `.git/config`, so `git init`/`push -u` need the sandbox off.
+- `DESIGN.md` is partly historical (banner added); `docs/archive/CADENCE.md` is superseded (banner added).
 
 ---
 

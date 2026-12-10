@@ -1,72 +1,96 @@
 # Cadence
 
-A private music ledger and fetcher for one person's library. Tidal's catalogue is the source of truth, a SQLite ledger records which recordings are owned, and a planner works out what is missing and downloads it. It replaces Lidarr and Aurral.
+**A self-hosted music library manager: a SQLite ledger of what you own, a catalogue to compare it against, and a planner that works out what is missing and fetches it, lossless only.**
 
-The library is **lossless-only**. When Tidal serves a track as lossy AAC, Cadence tries other Tidal editions of the same recording, then OrpheusDL and Soulseek (the latter only behind a Mullvad VPN), and only then holds the AAC in staging instead of placing it.
+Cadence is a personal project that grew out of running a large FLAC library on a home server (Unraid). It replaces a Lidarr-style stack with one auditable ledger and a "dry run by default" workflow. It also drives a small web UI (a pixel-art koi pond), a Soulseek/slskd fallback behind a VPN kill switch, and one-way sync to a portable player's microSD card.
 
-> Personal project, private repo. No licence; not intended for others to run as-is.
+<!-- screenshots: add images under docs/img/ and uncomment
+![Library page](docs/img/library.png)
+![Player / card page](docs/img/player.png)
+-->
+> Screenshots: _placeholder, add `docs/img/library.png` and `docs/img/player.png`._
 
-## Status
+## Features
 
-| Area | State |
+- **Ledger.** SQLite database (versioned migrations in `cadence/ledger/migrations/`) recording every file, recording, release group and artist, with no-clobber placement and a full event log.
+- **Identity matching.** Normalisation, release grouping, alias handling and a fuzzy matcher link files on disk to catalogue recordings; ambiguous matches go to a review queue instead of being guessed.
+- **Catalogue sync.** Pulls an artist's catalogue from Tidal (and gap reports from MusicBrainz) so "owned vs missing" is a query, not a guess.
+- **Planner and fetcher.** `cadence fetch` prints a plan and touches nothing; `--execute` downloads, verifies (ffmpeg, FLAC signature, spectral fake-FLAC check) and places files.
+- **Lossless gate with fallbacks.** If a source serves lossy audio, Cadence tries other editions, then OrpheusDL and Soulseek (slskd behind gluetun with a VPN gate), and only then holds the file in staging.
+- **Request flow.** Plain-words requests ("get the new ... album") become plans you approve from the web UI or an ntfy push; Home Assistant can post requests to the API.
+- **Release watcher.** Follow artists and get new releases offered for approval; nothing downloads without a go-ahead.
+- **Web UI.** FastAPI + Jinja + htmx PWA: Library, Artist, Add, Activity, Inbox, Lossy, Diagnostics and a Player page for the card meter and card picks.
+- **Portable-player card sync.** Choose albums by checkbox against a size budget, build a card-ready copy (16-bit FLAC, clean tags, baseline covers) and rsync it to the card with a macOS launchd agent that only writes to a marked card and never deletes.
+- **Media-server hooks.** After files land: Music Assistant, Jellyfin, Navidrome and Home Assistant are told.
+- **Operations.** Library rescan, integrity-checked ledger backups, health alerts, scheduled-job container wrapper, optional local-LLM suggestions (suggest-only; you accept).
+
+## Architecture
+
+```
+            Tidal / MusicBrainz            slskd (+ gluetun VPN)     OrpheusDL
+                   |                              |                      |
+                   v                              v                      v
+  cadence/sources  ---->  cadence/fetch (plan -> gate -> stream/fallback -> place)
+        |                         |
+        v                         v
+  cadence/catalog          cadence/ledger  <----  cadence/identity (match files <-> recordings)
+        |                    (SQLite, migrations, naming, quality)
+        +---------------------------+
+                                    |
+        cadence/cli.py  <-----------+-----------> cadence/web (FastAPI UI)  /  cadence/inbox (requests API, ntfy)
+                                    |
+                           cadence/card -> deploy/mac (rsync to the player's card)
+```
+
+| Path | What it holds |
 |---|---|
-| Ledger, legacy import, catalogue sync, identity (`link`) | built |
-| Fetch planner and executor, lossless gate, edition fallback | built, deployed |
-| OrpheusDL + Soulseek fallbacks, Mullvad VPN gate | built, tested against fakes only, **not deployed** |
-| Web UI (koi pond) | read-only first cut: Inbox, Library, Artist, Add, Activity, FiiO; run `python -m cadence.web` (`pip install -e '.[web]'`) |
-| FiiO card sync, scheduler, notifications, library hooks | not built |
+| `cadence/` | the package: `cli`, `sources/` (the only Tidal/MusicBrainz imports), `gate/`, `identity/`, `catalog/`, `fetch/`, `ledger/`, `card/`, `assist/`, `inbox/`, `web/` |
+| `tests/` | ~1,000 tests with fakes; no live network |
+| `deploy/` | scripts for the server (`cadence/`, `slskd/`) and the Mac card-sync agent (`mac/`) |
+| `docs/` | [PROJECT.md](docs/PROJECT.md) (full reference), [FALLBACK_SPEC.md](docs/FALLBACK_SPEC.md), [PRODUCTION.md](docs/PRODUCTION.md), [FIIO.md](docs/FIIO.md), [HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md), [LOCAL_MODEL.md](docs/LOCAL_MODEL.md), `archive/` (older snapshots) |
+| `m1/`, `spikes/` | the library-scan script and early experiments |
+| `DESIGN.md` | the original design document (partly historical) |
 
-## Quick start
+## Setup
+
+Needs Python 3.11+ and ffmpeg.
 
 ```bash
-python3.13 -m venv .venv && .venv/bin/pip install -e '.[dev]'   # needs Python >= 3.12 and ffmpeg
-.venv/bin/python -m pytest -q                                   # 767 tests, ~35 s, no network
+python3 -m venv .venv
+.venv/bin/pip install -e '.[dev,web]'
+.venv/bin/python -m pytest -q          # no network needed
 .venv/bin/python -m cadence --help
 ```
 
-Typical flow (each step has `--help`):
+Configuration is by flags or environment variables only. Copy [`.env.example`](.env.example) to `cadence.env`, fill in your own values and keep it out of git (`*.env` is ignored). The full variable reference is in [docs/PROJECT.md](docs/PROJECT.md#10-cli-and-configuration).
+
+Typical flow (every step has `--help`):
 
 ```bash
 cadence init                              # create / migrate the ledger
-cadence import-legacy library_scan.jsonl  # import a scan made by m1/scan_library.py
-cadence sync-catalog --artist "Name"      # pull Tidal catalogues (network, gated)
+python m1/scan_library.py ...             # scan an existing library to JSONL (see docs)
+cadence import-legacy library_scan.jsonl  # import the scan
+cadence sync-catalog --artist "Name"      # pull catalogues (network, rate-gated)
 cadence link --rematch                    # match files to recordings
 cadence report --artist "Name"            # what is owned / missing
 cadence fetch --artist "Name"             # DRY RUN: prints the plan, touches nothing
 cadence fetch --artist "Name" --execute   # really download and place files
+cadence serve                             # request API, card page, search page
+python -m cadence.web                     # the web UI
 ```
 
-`fetch` is a dry run unless you pass `--execute`. Add `--fallback orpheus --fallback soulseek` (or set `CADENCE_FALLBACKS`) to use the lossless fallbacks.
-
-## Configuration
-
-Everything comes from flags or environment variables; no paths are built in. Secrets are never stored in this repo.
-
-`CADENCE_DB`, `CADENCE_LIBRARY`, `CADENCE_STAGING`, `CADENCE_TIDAL_TOKEN`, `CADENCE_FALLBACKS`, and the `CADENCE_ORPHEUS_*`, `CADENCE_SLSKD_*` and `CADENCE_GLUETUN_*` families. The full table is in [docs/PROJECT.md](docs/PROJECT.md#10-cli-and-configuration).
-
-## Safety rules
+## Safety rules the code is built around
 
 1. Never delete or overwrite a user file (placement is no-clobber; replacements would go through a trash directory).
-2. Dry run is the default for every stage.
-3. No `fetch --execute` without an explicit go-ahead.
-4. Never print secrets (the Tidal token file, API keys).
-5. Runs beside Lidarr until cutover.
+2. Dry run is the default for every stage that changes anything.
+3. No download without an explicit `--execute` or approval.
+4. Secrets are never stored in the repo and never printed.
+5. Soulseek traffic only ever leaves through the VPN container; if the VPN is down, the stage stops.
 
-## Layout
+## Status
 
-```
-cadence/        the package: cli, sources/ (the only tidalapi import), gate/, identity/, catalog/,
-                fetch/ (plan, run, stream, fallback), ledger/ (db, naming, quality, migrations/)
-tests/          767 tests plus fakes; no live network
-deploy/slskd/   run-slskd.sh: slskd behind gluetun / Mullvad on Unraid
-m1/, spikes/    library scan script and throwaway experiments
-docs/           PROJECT.md (full reference), FALLBACK_SPEC.md, M1_SPEC.md, M2_SPEC.md, CADENCE.md (superseded)
-DESIGN.md       original design doc (partly historical)
-```
+Personal project in active use by its author; APIs and schema change without notice. The Tidal, OrpheusDL and Soulseek integrations talk to third-party services under their own terms: use them only with accounts and content you are entitled to use. This repository is provided as-is, without any commitment to support.
 
-## Documentation
+## License
 
-- **[docs/PROJECT.md](docs/PROJECT.md)**: the complete, current reference (architecture, data model, planner, executor, fallbacks, deploy runbook, known issues, decisions).
-- [docs/FALLBACK_SPEC.md](docs/FALLBACK_SPEC.md): spec for the OrpheusDL / Soulseek / Mullvad work.
-- [DESIGN.md](DESIGN.md): the original design, including the UI/UX plan.
-- UI design (koi pond): the separate private repo `Endermoon21/cadence-koi-ui`.
+[MIT](LICENSE)

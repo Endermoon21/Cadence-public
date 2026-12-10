@@ -59,8 +59,8 @@ def test_sends_the_contact_user_agent_and_a_timeout():
     op = FakeOpener()
     client(op).search_artists("Arsenal")
     req, timeout = op.requests[0]
-    assert req.get_header("User-agent") == USER_AGENT == \
-        "Cadence/0.1 (personal use; contact@example.com)"
+    assert req.get_header("User-agent") == USER_AGENT
+    assert USER_AGENT.startswith("Cadence/0.1 (")
     assert timeout == 20
     q = urllib.parse.parse_qs(urllib.parse.urlparse(req.full_url).query)
     assert q["query"] == ['artist:"Arsenal"'] and req.full_url.startswith("https://musicbrainz.org/ws/2/artist/?")

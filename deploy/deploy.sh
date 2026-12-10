@@ -19,14 +19,14 @@
 # *.env, logs and scratch files there are never touched. The commit goes in $APPDATA/VERSION on the server.
 #
 # Configuration (environment, or ~/.config/cadence-deploy/config which is sourced if present):
-#   CADENCE_DEPLOY_HOST   ssh target, default root@192.168.1.10
+#   CADENCE_DEPLOY_HOST   ssh target (required), e.g. root@192.168.1.10
 #   CADENCE_APPDATA       code folder on Unraid, default /mnt/cache/appdata/cadence
 set -euo pipefail
 
 CONF=${CADENCE_DEPLOY_CONFIG:-$HOME/.config/cadence-deploy/config}
 # shellcheck disable=SC1090
 [ -f "$CONF" ] && . "$CONF"
-HOST=${CADENCE_DEPLOY_HOST:-root@192.168.1.10}
+HOST=${CADENCE_DEPLOY_HOST:-}
 APPDATA=${CADENCE_APPDATA:-/mnt/cache/appdata/cadence}
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST")
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -48,6 +48,7 @@ while [ $# -gt 0 ]; do
 done
 
 die() { echo "deploy: $*" >&2; exit 1; }
+[ -n "$HOST" ] || die "set CADENCE_DEPLOY_HOST to the ssh target, e.g. root@192.168.1.10 (or put it in $CONF)"
 hash256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 remote() { "${SSH[@]}" "$@"; }
 

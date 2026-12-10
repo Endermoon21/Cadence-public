@@ -2,7 +2,7 @@
 
 Written 2026-11-03, updated 2026-11-04 (branch `handoff-continue`). You have the repository and nothing else: no server, no Tidal, no Soulseek, no card, no
 secrets. That is on purpose. Everything below is about what you can do safely from raw code, and what you must
-leave for the owner ("the owner") or an instance that has access.
+leave for the owner or an instance that has access.
 
 ## Read first, in this order
 

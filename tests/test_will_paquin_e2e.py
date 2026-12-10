@@ -1,4 +1,4 @@
-"""Acceptance test from docs/M1_SPEC.md: ledger -> legacy import -> catalog sync -> link -> report."""
+"""Acceptance test from docs/archive/M1_SPEC.md: ledger -> legacy import -> catalog sync -> link -> report."""
 import pytest
 
 from cadence import report

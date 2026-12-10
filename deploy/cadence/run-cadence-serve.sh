@@ -15,7 +15,7 @@
 #     CADENCE_DB=/app/data/cadence.db   only if the ledger is not at that default
 #   $APPDATA/secrets/token.json   the Tidal session (mounted read-write: tidalapi refreshes it)
 #
-# Ports: CADENCE_PUBLISH lists host address:port pairs to publish 8765 on (default the LAN address). Add the
+# Ports: CADENCE_PUBLISH lists host address:port pairs to publish 8765 on (required: your LAN address). Add the
 # Tailscale address for the phone away from home, e.g. CADENCE_PUBLISH="192.168.1.10:8765 100.64.0.10:8765"; Docker
 # can only bind a Tailscale address once Tailscale is up, so after a reboot rerun this script if it is not.
 #
@@ -37,8 +37,14 @@ STAGING=${CADENCE_HOST_STAGING:-/mnt/user/Movies_TV/_fetch_staging}
 SLSKD_DOWNLOADS=/mnt/user/Movies_TV/_slskd/downloads   # mounted read-only when it exists
 TRASH=${CADENCE_HOST_TRASH:-/mnt/user/Movies_TV/_quarantine/cadence-trash}   # quarantine for lossy files, mounted at /trash when it exists
 PODCASTS=${CADENCE_HOST_PODCASTS:-/mnt/user/Movies_TV/Podcasts}   # podcast files, kept apart from the music library; mounted at /podcasts when it exists
+DSD=${CADENCE_HOST_DSD:-/mnt/user/Movies_TV/Music_DSD}  # the DSD copy for the HiBy (outside the library); mounted
+                                                        # read-write as /dsd (CADENCE_DSD_DIR) when it exists
 IMAGE=${CADENCE_IMAGE:-ytdlp-fallback:local}
-PUBLISH=${CADENCE_PUBLISH:-192.168.1.10:8765 100.64.0.10:8765}
+# Host address:port pairs to publish 8765 on: CADENCE_PUBLISH, else the ones the running (or stopped) serve container
+# already has, so a redeploy keeps its addresses without any written into this script.
+PUBLISH=${CADENCE_PUBLISH:-$(docker inspect -f '{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}{{.HostIp}}:{{.HostPort}} {{end}}{{end}}' cadence-serve 2>/dev/null || true)}
+PUBLISH=$(echo $PUBLISH | sed -E "s/(^| ):/\1/g")  # an all-addresses binding has no HostIp
+[ -n "$PUBLISH" ] || { echo 'FAIL: set CADENCE_PUBLISH to the host address:port pairs to publish on, e.g. "192.168.1.10:8765"' >&2; exit 2; }
 NAME=cadence-serve
 LABEL=cadence.managed=serve
 
@@ -96,6 +102,8 @@ trashenv=()
 if [ -d "$TRASH" ]; then mounts+=(-v "$TRASH:/trash"); trashenv=(-e CADENCE_TRASH=/trash); fi
 podenv=()
 if [ -d "$PODCASTS" ]; then mounts+=(-v "$PODCASTS:/podcasts"); podenv=(-e CADENCE_PODCASTS=/podcasts); fi
+case "$DSD/" in "$LIBRARY"/*) fail "CADENCE_HOST_DSD ($DSD) must be outside the library ($LIBRARY)" ;; esac
+[ -d "$DSD" ] && mounts+=(-v "$DSD:/dsd" -e CADENCE_DSD_DIR=/dsd)
 
 if [ $APPLY = 0 ]; then
   echo "checks passed. --apply would: migrate the ledger (backed up first), then (re)start $NAME publishing $PUBLISH"

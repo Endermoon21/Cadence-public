@@ -2003,7 +2003,7 @@ def make_handler(inbox: Inbox):
                                       | {"position": pos} | ({"tracks": len(only)} if only else {}))
                 conn = inbox.connect()
                 try:
-                    res = inbox.manual.search(conn, int(m.group(1)))
+                    res = inbox.manual.search(conn, int(m.group(1)), dsd=body.get("dsd") is True)
                     return self._send(200, {"results": len(res["results"]), "errors": res["errors"]})
                 except Exception as exc:
                     return self._send(400, {"error": str(exc)})

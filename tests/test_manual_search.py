@@ -195,7 +195,7 @@ class FakeManual:
     def __init__(self):
         self.grabbed = []
 
-    def search(self, conn, release_id):
+    def search(self, conn, release_id, dsd=False):
         return manual.search(conn, release_id, quality="LOSSLESS", soulseek=FakeSoulseek())
 
     def grab(self, conn, result_id, out=print):

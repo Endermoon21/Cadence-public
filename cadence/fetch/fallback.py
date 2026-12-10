@@ -311,23 +311,30 @@ def _title_ratio(item: FetchItem, stem: str, want_t: list[str], want_a: list[str
     return best if best >= TITLE_RATIO_MIN else 0.0
 
 
-def _match_ratio(item: FetchItem, f: dict, want_t: list[str], want_a: list[str]) -> float | None:
+def _match_ratio(item: FetchItem, f: dict, want_t: list[str], want_a: list[str], exts: tuple[str, ...] = (".flac",),
+                 length_optional: bool = False) -> float | None:
     """None unless `f` is usable (see _usable); else how well its name says the title (_title_ratio: 1.0 is exact)."""
     name = f.get("filename") or ""
-    if f.get("isLocked") or not name.lower().endswith(".flac") or f.get("length") is None:
+    if f.get("isLocked") or not name.lower().endswith(exts):
         return None
-    if abs(f["length"] - item.duration_s) > DURATION_TOLERANCE_S:
+    if f.get("length") is None:
+        if not length_optional:
+            return None
+    elif abs(f["length"] - item.duration_s) > DURATION_TOLERANCE_S:
         return None
     if not _names_artist(name, want_a) or _variants(_tokens(name)) - _allowed_variants(item):
         return None
-    return _title_ratio(item, _basename(name)[:-5], want_t, want_a) or None
+    return _title_ratio(item, _basename(name).rsplit(".", 1)[0], want_t, want_a) or None
 
 
-def _usable(item: FetchItem, f: dict, want_t: list[str], want_a: list[str]) -> bool:
-    """An unlocked FLAC whose length is within tolerance, whose file name is the title (bar a track number and the artist,
-    and spelling differences up to TITLE_RATIO_MIN, see _title_ratio), whose folder or file prefix is the artist, and whose
-    whole path has no variant word (live, remix ...) the plan lacks."""
-    return _match_ratio(item, f, want_t, want_a) is not None
+def _usable(item: FetchItem, f: dict, want_t: list[str], want_a: list[str], exts: tuple[str, ...] = (".flac",),
+            length_optional: bool = False) -> bool:
+    """An unlocked FLAC (or a file with one of `exts`: the DSD copy asks for .dsf/.dff) whose length is within tolerance,
+    whose file name is the title (bar a track number and the artist, and spelling differences up to TITLE_RATIO_MIN, see
+    _title_ratio), whose folder or file prefix is the artist, and whose whole path has no variant word (live, remix ...)
+    the plan lacks. With `length_optional` (a DSD grab the owner picks by hand) a file whose peer reports no length
+    passes on its name: its real length is checked after the download."""
+    return _match_ratio(item, f, want_t, want_a, exts, length_optional) is not None
 
 
 # A peer that let two downloads fail, or sent two files that failed the checks, in this run is not asked a third time. Module

@@ -1,10 +1,12 @@
 """The /search pages of `cadence serve`: find a release in the ledger, run a manual search, grab a result.
 
 Self-contained HTML in the card page's style. "Search" asks the sources (Tidal stream lookups, one Soulseek search)
-and can take up to a minute; "Grab" only queues the fetch on the server's worker, and the result arrives as an ntfy
+and can take up to a minute; "Look for DSD" (shown when CADENCE_DSD_DIR is set) asks Soulseek for .dsf/.dff files for the
+DSD copy that goes on the HiBy (fetch/dsd_copy.py), its results marked [DSD]; "Grab" only queues the fetch on the server's worker, and the result arrives as an ntfy
 notification and in the event log."""
 from __future__ import annotations
 
+import os
 from html import escape
 from urllib.parse import quote
 
@@ -255,7 +257,18 @@ def release_page(conn, release_id: int, track: int | None = None, popup: bool = 
         return None
     missing = manual.missing_items(conn, release_id, "LOSSLESS")
     results = manual.stored(conn, release_id)
-    cover = {r.id: manual.result_tracks(r, missing, lambda i: manual._cluster(conn, i.recording_id)) for r in results}
+    dsd_items, dsd_btn = [], ""
+    if os.environ.get("CADENCE_DSD_DIR"):
+        from cadence.fetch import dsd_copy
+        try:
+            dsd_items = dsd_copy.wanted(conn, release_id, dsd_copy.dsd_dir())
+            dsd_btn = (f"<button id='run-dsd' data-label='Look for DSD'{'' if dsd_items else ' disabled'}>Look for DSD"
+                       f"</button><span class='m'> {plural(len(dsd_items), 'track')} without a DSD copy (for the HiBy)"
+                       "</span>")
+        except dsd_copy.DsdSetupError as exc:
+            dsd_btn = f"<span class='rej'>{escape(str(exc))}</span>"
+    cover = {r.id: manual.result_tracks(r, dsd_items if r.kind == "dsd" else missing,
+                                        lambda i: manual._cluster(conn, i.recording_id)) for r in results}
     focus = None  # (title, is it still missing) of the song `track` names on this release, else no track focus
     if track is not None and (hit := conn.execute(
             "SELECT t.title FROM track t JOIN recording rec ON rec.id = t.recording_id WHERE t.release_id = ? AND "
@@ -297,17 +310,20 @@ def release_page(conn, release_id: int, track: int | None = None, popup: bool = 
             f"{plural(len(missing), 'track')} missing · <a href='/search?q={escape(quote(rel['artist'], safe=''), True)}'>"
             f"other albums by {escape(rel['artist'])}</a></div>{banner}"
             f"<div class='actions'><button id='run' data-label='{run}'{'' if missing else ' disabled'}>{run}</button>"
+            + dsd_btn
             + ("" if popup else "<p class='hint'>Asks Tidal and Soulseek for this album (up to a minute). Nothing "
                "downloads until you press Download on a result, or Grab selected for the ticked tracks.</p>")
             + f"</div><div id='err' role='alert'></div><div id='done'></div><div id='qjobs'></div></header><main>{table}</main>")
     script = ("const POPUP=" + ("true" if popup else "false") + ";" + DL_JS + """
 const err=document.getElementById('err');
-document.getElementById('run').addEventListener('click',async e=>{e.target.disabled=true;
+for(const [id,dsd] of [['run',false],['run-dsd',true]]){const btn=document.getElementById(id);if(!btn)continue;
+ btn.addEventListener('click',async e=>{e.target.disabled=true;
   e.target.textContent='Looking… (up to a minute)';
-  const r=await fetch(location.pathname+'/run',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+  const r=await fetch(location.pathname+'/run',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({dsd})});
   const j=await r.json().catch(()=>({error:'no answer'}));
   if(r.ok)location.reload();else{err.textContent=j.error||'search failed';e.target.disabled=false;
-  e.target.textContent=e.target.dataset.label;}});
+  e.target.textContent=e.target.dataset.label;}});}
 const qbox=document.getElementById('qjobs'),qq=new Map(),holds=new Map();let shown=null;  // queued grabs of this page; the one in the status box
 function qtext(j){return j.position>0?'Queued ('+j.position+' ahead)':j.position===0?(/^waiting for/.test(j.stage||'')?j.stage:'Starting next'):'Waiting in line…';}
 function qdraw(){  // one line per queued grab (title, place, Cancel); rebuilt only when the set changes, else the text is updated in place

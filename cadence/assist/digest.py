@@ -88,7 +88,7 @@ def opening(f: dict, llm) -> str | None:
         text = str(llm.json(SYSTEM, json.dumps(f, ensure_ascii=False)).get("opening") or "").strip()
     except LLMError:
         return None
-    allowed = _numbers(json.dumps(f))
+    allowed = _numbers(json.dumps({k: v for k, v in f.items() if k != "since"}))  # the timestamp is not a fact to quote
     return text[:300] if text and _numbers(text) <= allowed else None
 
 

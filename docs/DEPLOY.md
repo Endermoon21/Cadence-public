@@ -1,6 +1,6 @@
 # Deploying Cadence to Unraid
 
-One command, from a checkout on the Mac (or any machine that can `ssh root@192.168.1.10` without a prompt):
+One command, from a checkout on the Mac (or any machine that can `ssh` to Unraid (set `CADENCE_DEPLOY_HOST`, e.g. `root@192.168.1.10`, or put it in `~/.config/cadence-deploy/config`) without a prompt):
 
 ```sh
 deploy/deploy.sh            # checks only: builds the release from origin/main, copies it over, runs every check, changes nothing live

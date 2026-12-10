@@ -64,7 +64,7 @@ PODCAST_SAVE_EVERY = 25                          # the manifest is also written 
 PODCAST_PART = re.compile(r"\.cadence-[0-9a-f]{8}(\.[A-Za-z0-9]{1,5})?")   # a temp file's name (see _part_name)
 PODCAST_ENTRY_KEYS = ("tag_sig", "tag_fail", "src_size", "src_mtime")   # extra manifest keys of a tagged copy or a cover.jpg
 MAX_TRACKS = 8192
-LOSSLESS_CODECS = {"flac", "alac", "wav", "pcm", "aiff", "ape", "wavpack"}
+LOSSLESS_CODECS = {"flac", "alac", "wav", "pcm", "aiff", "ape", "wavpack", "dsd"}
 _COVER_NAMES = ("cover", "folder", "front", "album", "albumart")
 _LRC_STAMP = re.compile(r"^\s*\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]", re.M)
 _KEEP = ("title", "artist", "album", "albumartist", "tracknumber", "discnumber", "date", "genre")
@@ -246,6 +246,9 @@ def clean_tags(src_path: Path) -> dict[str, str]:
     """The few tags the player uses, from any format mutagen reads (easy keys)."""
     f = mutagen.File(src_path, easy=True)
     tags = f.tags if f is not None else None
+    if isinstance(tags, mutagen.id3.ID3):  # a DSF / DSDIFF: easy mode leaves its ID3 tags as frames
+        from cadence import dsd
+        tags = dsd.easy_tags(tags)
     out = {k: v for k in _KEEP if (v := _first(tags, k))}
     for k in ("tracknumber", "discnumber"):
         if k in out:
