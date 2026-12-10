@@ -61,6 +61,9 @@
                                 find/get and search/grab share ONE first-in-first-out download queue (at most DOWNLOAD_QUEUE_MAX,
                                 else 503); their 202 answers carry "position" (downloads ahead of this one, 0 = next), and
                                 GET /find/job/<id> and GET /jobs/<id> show "state", "position" (while queued) and "queue_length".
+  GET  /search/<id>/data[?kind=dsd|flac]
+                                cookie or Bearer: one release's stored manual-search results as JSON (what /search/<id>
+                                shows), with how many tracks miss a FLAC and a DSD copy; read-only, searches nothing.
   GET  /suggest?q=&kind=album|artist[&artist=][&limit=]
                                 cookie or Bearer: type-ahead names from Tidal, MusicBrainz and YouTube Music for the koi Add
                                 page (catalog/suggest.py): {"results": [{kind, title, artist, year, type | name, detail,
@@ -109,6 +112,7 @@ _DECIDE = re.compile(r"^/requests/(\d{1,15})/(approve|reject)$")
 _STATUS = re.compile(r"^/api/requests/(\d{1,15})$")
 _SEARCH = re.compile(r"^/search/(\d{1,15})$")
 _SEARCH_RUN = re.compile(r"^/search/(\d{1,15})/run$")
+_SEARCH_DATA = re.compile(r"^/search/(\d{1,15})/data$")
 _GRAB = re.compile(r"^/search/grab/(\d{1,15})$")
 _DIGITS = re.compile(r"[0-9]{1,15}")
 GRAB_TRACKS_MAX = 200  # track ids in one POST /search/grab body
@@ -1894,6 +1898,18 @@ def make_handler(inbox: Inbox):
                     return self._send(200, {"build": inbox.card_build_status(), "card": session.current(conn)})
                 finally:
                     conn.close()
+            if m := _SEARCH_DATA.match(url.path):  # the stored results of one release as JSON (the koi Add page's DSD panel)
+                if not self._ui_ok():
+                    return self._send(401, {"error": "unauthorized"})
+                kind = (parse_qs(url.query).get("kind") or ["all"])[0]
+                if kind not in ("all", "dsd", "flac"):
+                    return self._send(400, {"error": "kind must be all, dsd or flac"})
+                conn = inbox.connect()
+                try:
+                    out = search_page.release_data(conn, int(m.group(1)), kind)
+                finally:
+                    conn.close()
+                return self._send(200, out) if out else self._send(404, {"error": "no such release"})
             if url.path == "/search" or _SEARCH.match(url.path):
                 if not self._ui_ok():
                     return self._html(401, _LOCKED)

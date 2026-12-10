@@ -46,6 +46,23 @@
   </section>
   <noscript><p class="note notch">Finding copies needs JavaScript.</p></noscript>
   <script src="/static/add-album.js" defer></script>
+
+  <details class="dsdbox notch bevel" id="dsd"{% if have %} data-release="{{ have[0].id }}"{% endif %}>
+    <summary><span class="dsd-title"><svg class="px" viewBox="0 0 9 9" aria-hidden="true" fill="currentColor"><path d="M2 0h5v1h1v1h1v5H8v1H7v1H2V8H1V7H0V2h1V1h1zM3 3v3h3V3z"/></svg>DSD copy for the HiBy</span>
+      <span class="label" id="dsd-sum">{% if have %}Open to check{% else %}Needs the album in your library{% endif %}</span></summary>
+    {% if have %}
+    <div class="stack dsd-in">
+      <p class="dsd-lead">A separate .dsf/.dff copy that goes only on the HiBy&rsquo;s card, never into the library. Any track can get one, even if you own it in FLAC.</p>
+      <div class="copy-acts"><button class="btn notch bevel press" type="button" id="dsd-run" disabled>Look for DSD</button><span class="copy-why" id="dsd-why"></span></div>
+      <div id="dsd-get" aria-live="polite"></div>
+      <p class="note gold notch" id="dsd-err" role="alert" hidden></p>
+      <div id="dsd-results" class="stack"></div>
+    </div>
+    <script src="/static/add-dsd.js" defer></script>
+    {% else %}
+    <p class="dsd-lead">Cadence makes DSD copies of albums in your library. Get this album above first (or add the artist), then come back here.</p>
+    {% endif %}
+  </details>
   {% else %}
   <p class="note notch">This web UI cannot ask Cadence's search server yet: set <code>CADENCE_SERVE_URL</code> and <code>CADENCE_API_KEY</code> for it, the same as for Sync to card.</p>
   {% endif %}
