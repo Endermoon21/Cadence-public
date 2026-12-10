@@ -3,6 +3,7 @@ the appdata, a real SQLite ledger, a fake `ssh` (runs the command locally) and a
 in files and runs the image's Python locally). Nothing real is contacted."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sqlite3
@@ -60,6 +61,8 @@ if cmd == "inspect":
         print("true" if c["running"] else "false")
     elif "Health" in fmt and "Status" in fmt and "index" not in fmt:
         print("unhealthy" if unhealthy() else "healthy")
+    elif "Mounts" in fmt:
+        print("".join(m + "|" for m in c.get("mounts", [])))
     elif "Labels" in fmt:
         print(c.get("label", ""))
     else:
@@ -307,6 +310,18 @@ def test_downloads_in_progress_are_refused_unless_forced(rig):
     assert r.returncode != 0 and "container:cadence-fetch-full3" in out(r)
     r = rig.deploy("--apply", "--force-busy")
     assert r.returncode == 0, out(r)
+
+
+def test_a_same_image_container_that_mounts_no_cadence_appdata_is_not_a_download(rig):
+    (rig.fake / "containers").mkdir(exist_ok=True)
+    (rig.fake / "containers" / "ytdlp-fallback").write_text(json.dumps({"running": True, "mounts": ["/mnt/user/Music_Staging"]}))
+    (rig.fake / "containers" / "cadence-fetch-x").write_text(json.dumps({"running": True, "mounts": [str(rig.app)]}))
+    (rig.fake / "ps").write_text("ytdlp-fallback|ytdlp-fallback:local\n")
+    r = rig.deploy()
+    assert r.returncode == 0 and "ignored container ytdlp-fallback" in out(r), out(r)
+    (rig.fake / "ps").write_text("ytdlp-fallback|ytdlp-fallback:local\ncadence-fetch-x|ytdlp-fallback:local\n")
+    r = rig.deploy()
+    assert r.returncode != 0 and "container:cadence-fetch-x" in out(r) and "container:ytdlp-fallback" not in out(r)
 
 
 def test_a_release_that_does_not_come_up_healthy_puts_everything_back(rig):

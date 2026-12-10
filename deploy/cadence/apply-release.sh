@@ -239,6 +239,12 @@ if [ -n "$pending" ]; then ok "migrations to apply (after a backup):${pending}";
 # --- nothing downloading
 busy=""
 for n in $(docker ps --format '{{.Names}}|{{.Image}}' 2>/dev/null | awk -F'|' -v img="$IMAGE" -v s="$SERVE" -v w="$WEB" '$2==img && $1!=s && $1!=w {print $1}'); do
+  # A container of the same image that mounts no Cadence appdata (the old ytdlp-fallback daemon) runs no Cadence
+  # code and holds no grab: it is not a download this deploy could cut short. One whose mounts can't be read counts.
+  m=$(docker inspect -f '{{range .Mounts}}{{.Source}}|{{end}}' "$n" 2>/dev/null) || m="?"
+  if [ "$m" != "?" ] && [ -n "$m" ] && ! printf '%s' "$m" | grep -qF -e "$APPDATA" -e "${APPDATA#/mnt/*/}"; then
+    ok "ignored container $n: same image, but it mounts no Cadence appdata"; continue
+  fi
   busy="$busy container:$n"
 done
 jobs=$(sql "SELECT COUNT(*) FROM job WHERE state IN ('queued','running')" 2>/dev/null || echo 0)
