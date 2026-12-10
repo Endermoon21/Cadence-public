@@ -366,7 +366,7 @@ def test_catalogue_results_drop_albums_the_ledger_has_and_say_which_source_was_s
     c = TestClient(create_app(seeded, serve_link=fake))
     html = c.get("/add/catalog", params={"q": "gamma"}).text
     assert "Harvest" in html and "Gamma" not in html.split("From the catalogues")[1].split("Harvest")[0]
-    assert "YouTube Music was slow" in html and "8765/find?artist=Neil%20Young&amp;album=Harvest" in html
+    assert "YouTube Music was slow" in html and "/add/album?artist=Neil%20Young&amp;album=Harvest" in html
     assert fake.calls[-1] == ("/suggest", {"kind": "album", "limit": 24, "q": "gamma", "artist": None})
     c.get("/add/catalog", params={"artist": "Neil Young", "album": "Harvest"})
     assert fake.calls[-1][1] == {"kind": "album", "limit": 24, "q": "Harvest", "artist": "Neil Young"}
@@ -433,3 +433,49 @@ def test_serve_link_keeps_the_key_out_of_errors_and_refuses_redirects(monkeypatc
         httpd.shutdown()
     assert ServeLink.from_env({"CADENCE_SERVE_URL": "ftp://x", "CADENCE_API_KEY": "k"}) is None
     assert ServeLink.from_env({"CADENCE_SERVE_URL": "http://x:8765"}) is None
+
+
+class _FakeServePost(_FakeServe):
+    def __init__(self):
+        super().__init__()
+        self.posts = []
+
+    def post(self, path, body, timeout=150):
+        self.posts.append((path, body))
+        if path == "/find/search":
+            return 202, {"job": 7}
+        if path == "/jobs/cancel":
+            return 200, {"cancelled": body["job"]}
+        return 400, {"error": "search first"}
+
+    def get(self, path, params=None, timeout=10):
+        self.calls.append((path, params))
+        return 200, {"id": 7, "kind": "search", "state": "running", "partial": None}
+
+
+def test_album_page_shows_what_the_ledger_has_and_loads_the_finder(seeded):
+    c = TestClient(create_app(seeded, serve_link=_FakeServePost()))
+    html = c.get("/add/album", params={"artist": "Artist 2", "album": "Gamma"}).text
+    assert "GET AN ALBUM" in html and "/static/add-album.js" in html and 'data-artist="Artist 2"' in html
+    assert 'href="/album/' in html and "All results for Artist 2" in html
+    assert c.get("/add/album", follow_redirects=False).status_code == 303
+    html = TestClient(create_app(seeded, serve_link=None)).get("/add/album?artist=A&album=B").text
+    assert "CADENCE_SERVE_URL" in html and "add-album.js" not in html
+
+
+def test_album_forwards_carry_only_known_fields_and_refuse_other_sites(seeded):
+    fake = _FakeServePost()
+    c = TestClient(create_app(seeded, serve_link=fake))
+    r = c.post("/add/find/search", json={"artist": "Neil Young", "album": "Harvest", "evil": 1})
+    assert r.status_code == 202 and r.json() == {"job": 7}
+    assert fake.posts[-1] == ("/find/search", {"artist": "Neil Young", "album": "Harvest"})
+    assert c.get("/add/find/job/7").json()["state"] == "running" and fake.calls[-1] == ("/find/job/7", None)
+    r = c.post("/add/find/get", json={"job": 7, "folder": 0, "confirm": True, "path": "/etc"})
+    assert r.status_code == 400 and fake.posts[-1] == ("/find/get", {"job": 7, "folder": 0, "confirm": True})
+    assert c.post("/add/find/delete", json={}).status_code == 404
+    assert c.post("/add/find/search", content=b"q=x", headers={"content-type": "application/x-www-form-urlencoded"}).status_code == 415
+    assert c.post("/add/find/search", json={"q": "x"}, headers={"origin": "http://evil.example"}).status_code == 403
+    assert c.post("/add/jobs/cancel", json={"job": "1"}).status_code == 400
+    assert c.post("/add/jobs/cancel", json={"job": 12}).json() == {"cancelled": 12}
+    off = TestClient(create_app(seeded, serve_link=None)).post("/add/find/search", json={"q": "x"})
+    assert off.status_code == 503 and "CADENCE_SERVE_URL" in off.json()["error"]

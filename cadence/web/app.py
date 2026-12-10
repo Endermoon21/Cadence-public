@@ -382,6 +382,78 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
                     break
         return JSONResponse({"results": rows, "sources": out.get("sources") or {}}, headers={"Cache-Control": "no-store"})
 
+    @app.get("/add/album", response_class=HTMLResponse)
+    def add_album(request: Request, q: str = "", artist: str = "", album: str = ""):
+        """One album: copies on Soulseek scored against the catalogues' tracklists, a confirm panel, then the download's
+        progress (static/add-album.js, through the /add/find/* forwards below). What the ledger already has is on top."""
+        q, artist, album = _find_args(q, artist, album)
+        if not (artist and album) and not q:
+            return RedirectResponse("/add", status_code=303)
+
+        def go(c):
+            have = data.find_releases(c, q, artist, album, limit=3) if artist and album else []
+            return render(request, "add_album.html", c, "add", tab="album", q=q, artist=artist, album=album,
+                          shown=f"{artist} \u2013 {album}" if artist and album else q, have=have, serve_ok=link is not None,
+                          dl=data.add_downloads(c))
+        return with_conn(go)
+
+    async def _json_in(request: Request):
+        """(body, None) for a JSON object posted by this site, else (None, the refusal): the same guard as /player/pick."""
+        from urllib.parse import urlsplit
+        if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
+            return None, JSONResponse({"error": "a JSON body is expected"}, status_code=415)
+        origin = request.headers.get("origin")
+        if origin is not None and urlsplit(origin).netloc != (request.headers.get("host") or ""):
+            return None, JSONResponse({"error": "cross-site request refused"}, status_code=403)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            return None, JSONResponse({"error": "a JSON object is expected"}, status_code=400)
+        return body, None
+
+    # what each forward may carry to serve, and how long serve may take to answer (a search answers at once with a job)
+    _FORWARD = {"search": ("/find/search", ("q", "artist", "album", "fresh"), 20),
+                "preview": ("/find/preview", ("job", "folder", "candidate", "source", "override"), 90),
+                "get": ("/find/get", ("job", "folder", "candidate", "source", "override", "confirm"), 30)}
+
+    async def _forward(path: str, body: dict, timeout: float, method: str = "post") -> JSONResponse:
+        if link is None:
+            return JSONResponse({"error": "This web UI cannot reach Cadence's search server yet (CADENCE_SERVE_URL and "
+                                          "CADENCE_API_KEY are not set for it)."}, status_code=503)
+        try:
+            code, out = await run_in_threadpool(link.post if method == "post" else link.get, path, body, timeout)
+        except ServeError as exc:
+            code, out = exc.status, {"error": str(exc)}
+        return JSONResponse(out, status_code=code, headers={"Cache-Control": "no-store"})
+
+    @app.post("/add/find/{action}")
+    async def add_find(request: Request, action: str):
+        """Forward a search, a preview or a get to serve's /find/*: only the known fields go, with the key added here."""
+        if action not in _FORWARD:
+            return JSONResponse({"error": "not found"}, status_code=404)
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+        path, keys, timeout = _FORWARD[action]
+        return await _forward(path, {k: body[k] for k in keys if k in body}, timeout)
+
+    @app.get("/add/find/job/{jid:int}")
+    async def add_find_job(jid: int):
+        return await _forward(f"/find/job/{jid}", None, 15, method="get")
+
+    @app.post("/add/jobs/cancel")
+    async def add_jobs_cancel(request: Request):
+        """Cancel a download of serve's line (its job row), forwarded with the key: no :8765 sign-in needed."""
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+        job = body.get("job")
+        if type(job) is not int or not 0 < job <= 10**15:
+            return JSONResponse({"error": 'send {"job": <the number of the download>}'}, status_code=400)
+        return await _forward("/jobs/cancel", {"job": job}, 15)
+
     @app.get("/add/artist", response_class=HTMLResponse)
     def add_artist(request: Request, q: str = ""):
         """Add, second tab: an artist. Library artists here; adding a new one still happens on serve's /add (phase 4

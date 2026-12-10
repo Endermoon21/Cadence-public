@@ -7,7 +7,7 @@
   {% call pond(tall=True) %}<h1>{{ al.title }}</h1><span class="label"><a href="/artist/{{ al.artist.id }}">{{ al.artist.name }}</a>{% if al.date %} &middot; {{ al.date }}{% endif %} &middot; {{ al.owned }}/{{ al.total }} owned</span>{% endcall %}
 
   <div class="chips" aria-label="Actions">
-    <a class="chip notch" data-grab href="{{ serve }}/find?artist={{ al.artist.name|urlencode }}&amp;album={{ al.title|urlencode }}&amp;popup=1" target="_blank" rel="noopener" title="Find this album on Tidal">Grab album</a>
+    <a class="chip notch" href="/add/album?artist={{ al.artist.name|urlencode }}&amp;album={{ al.title|urlencode }}" title="Find copies of this album and get one">Grab album</a>
     <a class="chip notch" data-grab href="{{ serve }}/search/{{ al.release }}?popup=1" target="_blank" rel="noopener" title="Pick a source by hand">Interactive search</a>
     {% if al.file_ids %}<button class="chip notch" type="button" data-delete='{{ al.file_ids|tojson }}' title="Move every file of this album to the Trash">Delete album{% if al.file_where %} (files are in {{ al.file_where|join(", ") }}){% endif %}</button>{% endif %}
   </div>
