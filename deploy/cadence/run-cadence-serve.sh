@@ -35,6 +35,8 @@ APPDATA=${CADENCE_APPDATA:-/mnt/cache/appdata/cadence}
 LIBRARY=${CADENCE_HOST_LIBRARY:-/mnt/user/Movies_TV/Music}
 STAGING=${CADENCE_HOST_STAGING:-/mnt/user/Movies_TV/_fetch_staging}
 SLSKD_DOWNLOADS=/mnt/user/Movies_TV/_slskd/downloads   # mounted read-only when it exists
+DSD=${CADENCE_HOST_DSD:-/mnt/user/Movies_TV/Music_DSD}  # the DSD copy for the HiBy (outside the library); mounted
+                                                        # read-write as /dsd (CADENCE_DSD_DIR) when it exists
 IMAGE=${CADENCE_IMAGE:-ytdlp-fallback:local}
 PUBLISH=${CADENCE_PUBLISH:?set CADENCE_PUBLISH to the host address:port pairs to publish on, e.g. "192.168.1.10:8765"}
 NAME=cadence-serve
@@ -90,6 +92,8 @@ ports=()
 for p in $PUBLISH; do ports+=(-p "$p:8765"); done
 mounts=(-v "$APPDATA:/app" -v "$LIBRARY:/library" -v "$STAGING:/staging")
 [ -d "$SLSKD_DOWNLOADS" ] && mounts+=(-v "$SLSKD_DOWNLOADS:/slskd-downloads:ro")
+case "$DSD/" in "$LIBRARY"/*) fail "CADENCE_HOST_DSD ($DSD) must be outside the library ($LIBRARY)" ;; esac
+[ -d "$DSD" ] && mounts+=(-v "$DSD:/dsd" -e CADENCE_DSD_DIR=/dsd)
 
 if [ $APPLY = 0 ]; then
   echo "checks passed. --apply would: migrate the ledger (backed up first), then (re)start $NAME publishing $PUBLISH"

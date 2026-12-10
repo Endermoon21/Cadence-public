@@ -4,7 +4,7 @@ from __future__ import annotations
 import sqlite3
 
 _LOSSY = {"aac": "AAC", "mp3": "MP3", "opus": "Opus", "vorbis": "Vorbis", "ogg": "Vorbis"}
-_LOSSLESS = {"flac": "FLAC", "alac": "ALAC", "pcm": "PCM"}
+_LOSSLESS = {"flac": "FLAC", "alac": "ALAC", "pcm": "PCM", "dsd": "DSD"}
 
 
 def _key(codec: str | None) -> str:
@@ -29,11 +29,14 @@ def _khz(sample_rate: int) -> str:
 
 
 def describe(codec: str | None, sample_rate: int | None, bit_depth: int | None, bitrate: int | None) -> str:
-    """'FLAC 16/44.1', 'FLAC 24/192', 'AAC 320'. Unknown codec -> ''. Bitrate is bits per second."""
+    """'FLAC 16/44.1', 'FLAC 24/192', 'AAC 320', 'DSD64'. Unknown codec -> ''. Bitrate is bits per second."""
     k = _key(codec)
     name = _LOSSY.get(k) or _LOSSLESS.get(k)
     if name is None:
         return ""
+    if k == "dsd":
+        from cadence.dsd import label
+        return label(sample_rate)
     if k in _LOSSY:
         return f"{name} {round(bitrate / 1000)}" if bitrate else name
     if bit_depth and sample_rate:

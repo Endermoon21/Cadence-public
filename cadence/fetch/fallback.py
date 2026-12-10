@@ -233,18 +233,24 @@ def _strip_number(text: str) -> str:
     return re.sub(r"^\s*\d{1,3}(?:\s*[-.]\s*\d{1,3})?\s*[-._)]*\s*", "", text)
 
 
-def _usable(item: FetchItem, f: dict, want_t: list[str], want_a: list[str]) -> bool:
-    """An unlocked FLAC whose length is within tolerance, whose file name is the title and nothing more (bar a track
-    number and the artist), whose folder or file prefix is the artist, and whose whole path has no variant word (live, remix ...) the
-    plan lacks."""
+def _usable(item: FetchItem, f: dict, want_t: list[str], want_a: list[str], exts: tuple[str, ...] = (".flac",),
+            length_optional: bool = False) -> bool:
+    """An unlocked FLAC (or a file with one of `exts`: the DSD copy asks for .dsf/.dff) whose length is within
+    tolerance, whose file name is the title and nothing more (bar a track number and the artist), whose folder or file
+    prefix is the artist, and whose whole path has no variant word (live, remix ...) the plan lacks. With
+    `length_optional` (a DSD grab the owner picks by hand) a file whose peer reports no length passes on its name: its
+    real length is checked after the download."""
     name = f.get("filename") or ""
-    if f.get("isLocked") or not name.lower().endswith(".flac") or f.get("length") is None:
+    if f.get("isLocked") or not name.lower().endswith(exts):
         return False
-    if abs(f["length"] - item.duration_s) > DURATION_TOLERANCE_S:
+    if f.get("length") is None:
+        if not length_optional:
+            return False
+    elif abs(f["length"] - item.duration_s) > DURATION_TOLERANCE_S:
         return False
     if not _names_artist(name, want_a) or _variants(_tokens(name)) - _allowed_variants(item):
         return False
-    return tuple(want_t) in _title_forms(_basename(name)[:-5], want_a)
+    return tuple(want_t) in _title_forms(_basename(name).rsplit(".", 1)[0], want_a)
 
 
 def rank_candidates(item: FetchItem, responses: list[dict]) -> list[tuple[dict, dict]]:

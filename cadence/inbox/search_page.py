@@ -1,11 +1,13 @@
 """The /search pages of `cadence serve`: find a release in the ledger, run a manual search, grab a result.
 
 Self-contained HTML in the card page's style. "Search" asks the sources (Tidal stream lookups, one Soulseek search)
-and can take up to a minute; it never waits for a download. "Grab" adds the result to the grab queue (shown on every
+and can take up to a minute; it never waits for a download. "Search DSD" (shown when CADENCE_DSD_DIR is set) asks
+Soulseek for .dsf/.dff files for the DSD copy that goes on the HiBy (fetch/dsd_copy.py); its results are marked [DSD]. "Grab" adds the result to the grab queue (shown on every
 search page and refreshed every few seconds, so another release can be searched meanwhile); the finished result also
 arrives as an ntfy notification and in the event log."""
 from __future__ import annotations
 
+import os
 from html import escape
 
 from cadence.card.page import STYLE
@@ -93,6 +95,15 @@ def release_page(conn, release_id: int) -> str | None:
         return None
     missing = manual.missing_items(conn, release_id, "LOSSLESS")
     results = manual.stored(conn, release_id)
+    dsd_btn = ""
+    if os.environ.get("CADENCE_DSD_DIR"):
+        from cadence.fetch import dsd_copy
+        try:
+            n = len(dsd_copy.wanted(conn, release_id, dsd_copy.dsd_dir()))
+            dsd_btn = (f" <button id='run-dsd'{'' if n else ' disabled'}>Search DSD</button> "
+                       f"<span class='m'>{n} track(s) without a DSD copy (for the HiBy)</span>")
+        except dsd_copy.DsdSetupError as exc:
+            dsd_btn = f" <span class='rej'>{escape(str(exc))}</span>"
     rows = "".join(
         f"<tr><td class='hide-s'>{escape(r.source)}</td><td><b>{escape(r.label)}</b><div class='m'>"
         f"<span class='show-s'>{escape(r.source)} · {escape(r.quality)} · </span>{escape(' · '.join(r.notes[:3]))}</div>"
@@ -105,16 +116,18 @@ def release_page(conn, release_id: int) -> str | None:
              f"<th></th></tr>{rows}</table>") if results else "<p class='m'>No results yet: press Search.</p>"
     body = (f"<header><h1>{escape(rel['title'])}</h1><div id='sum'>{escape(rel['artist'])} · {len(missing)} missing "
             f"track(s) · <a href='/search?q={escape(rel['artist'], True)}'>other releases</a></div>"
-            f"<div style='margin-top:8px'><button id='run'{'' if missing else ' disabled'}>Search</button></div>"
+            f"<div style='margin-top:8px'><button id='run'{'' if missing else ' disabled'}>Search</button>{dsd_btn}</div>"
             f"<div id='err'></div>{queue_box(conn)}</header><main>{table}</main>")
     script = QUEUE_SCRIPT + """
 const err=document.getElementById('err');
-document.getElementById('run').addEventListener('click',async e=>{e.target.disabled=true;
+for(const [id,dsd] of [['run',false],['run-dsd',true]]){const btn=document.getElementById(id);if(!btn)continue;
+ const label=btn.textContent;btn.addEventListener('click',async e=>{e.target.disabled=true;
   e.target.textContent='Searching… (up to a minute)';
-  const r=await fetch(location.pathname+'/run',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+  const r=await fetch(location.pathname+'/run',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({dsd})});
   const j=await r.json().catch(()=>({error:'no answer'}));
   if(r.ok)location.reload();else{err.textContent=j.error||'search failed';e.target.disabled=false;
-  e.target.textContent='Search';}});
+  e.target.textContent=label;}});}
 for(const b of document.querySelectorAll('[data-grab]'))b.addEventListener('click',async()=>{
   if(!confirm('Queue this download? It runs in the background.'))return;b.disabled=true;
   const r=await fetch('/search/grab/'+b.dataset.grab,{method:'POST',headers:{'Content-Type':'application/json'},

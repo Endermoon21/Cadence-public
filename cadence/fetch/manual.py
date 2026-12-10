@@ -8,6 +8,11 @@ Sources:
             folder, each missing track matched to a file there by title and length, as the fallback matches.
 OrpheusDL only has a first-hit search, so it cannot list results; it stays a fallback.
 
+A DSD search (`dsd_dir` given; fetch/dsd_copy.py) asks Soulseek only, for .dsf/.dff files of every track of the release
+that has no DSD copy yet, owned in FLAC or not; its results have kind 'dsd' and a grab of one places files in the DSD
+folder, never in the library. FLAC and DSD results of a release are stored side by side; each search replaces only its
+own kind.
+
 A search writes only its results (table manual_search, migration 014). A grab fetches the release's missing tracks
 from the chosen result and nothing else, through the usual checks: Tidal items go through fetch_items (lossless-only
 placement, a lossy stream is held in staging), Soulseek files through the fallback acceptance (verify, tags, length,
@@ -22,6 +27,7 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from cadence import dsd
 from cadence.fetch.fallback import Acquired, FallbackMiss, VpnDown, _planned, _usable
 from cadence.fetch.plan import FetchItem, plan_missing
 from cadence.fetch.stream import StreamRefused, ext_for_quality
@@ -47,6 +53,7 @@ class Result:
     rejections: list[str] = field(default_factory=list)  # why the automatic fetch would not take it
     picks: dict = field(default_factory=dict)            # cluster id (str) -> what to fetch for it
     id: int | None = None
+    kind: str = "flac"          # 'flac': fills the library; 'dsd': the DSD copy for the HiBy (fetch/dsd_copy.py)
 
     @property
     def grabbable(self) -> bool:
@@ -107,6 +114,8 @@ def tidal_results(conn: sqlite3.Connection, release_id: int, items: list[FetchIt
 def _quality(files: list[dict]) -> str:
     def one(f):
         ext = Path((f.get("filename") or "").replace("\\", "/")).suffix.lower()
+        if ext in dsd.EXTENSIONS:
+            return dsd.label(f.get("sampleRate"))
         if ext == ".flac":
             return f"FLAC {f.get('bitDepth') or '?'}/{(f.get('sampleRate') or 0) / 1000:g}" if f.get("sampleRate") \
                 else "FLAC"
@@ -115,8 +124,12 @@ def _quality(files: list[dict]) -> str:
     return ", ".join(q for q, _ in c.most_common(2)) or "?"
 
 
-def soulseek_results(item_list: list[FetchItem], responses: list[dict], cluster_of, limit: int = 25) -> list[Result]:
-    """Group slskd responses by (peer, folder) and match each missing item to a file there."""
+def soulseek_results(item_list: list[FetchItem], responses: list[dict], cluster_of, limit: int = 25,
+                     kind: str = "flac") -> list[Result]:
+    """Group slskd responses by (peer, folder) and match each missing item to a file there: a FLAC, or with
+    kind='dsd' a .dsf/.dff (the highest DSD rate the folder has; other formats are not looked at)."""
+    exts = dsd.EXTENSIONS if kind == "dsd" else (".flac",)
+    others = () if kind == "dsd" else LOSSY_EXT
     folders: dict[tuple, tuple[dict, list]] = {}
     for resp in responses:
         for f in resp.get("files") or []:
@@ -125,7 +138,7 @@ def soulseek_results(item_list: list[FetchItem], responses: list[dict], cluster_
             folders.setdefault((resp.get("username") or "?", folder), (resp, []))[1].append(f)
     out = []
     for (user, folder), (resp, files) in folders.items():
-        audio = [f for f in files if (f.get("filename") or "").lower().endswith((".flac", *LOSSY_EXT))]
+        audio = [f for f in files if (f.get("filename") or "").lower().endswith((*exts, *others))]
         if not audio:
             continue
         picks, lossy_hits = {}, 0
@@ -133,12 +146,14 @@ def soulseek_results(item_list: list[FetchItem], responses: list[dict], cluster_
             want_t, want_a = _planned(it)
             if it.duration_s is None or not want_t or not want_a:
                 continue
-            flac = [f for f in audio if _usable(it, f, want_t, want_a)]
+            flac = [f for f in audio if _usable(it, f, want_t, want_a, exts, length_optional=kind == "dsd")]
             if flac:
                 f = max(flac, key=lambda f: (f.get("bitDepth") or 0, f.get("sampleRate") or 0))
                 picks[str(cluster_of(it))] = {"filename": f["filename"], "size": f["size"]}
+                if kind == "dsd":
+                    picks[str(cluster_of(it))]["length"] = f.get("length")
                 continue
-            for f in audio:  # a lossy file of the track: shown, never grabbed
+            for f in audio if others else ():  # a lossy file of the track: shown, never grabbed
                 stem, dot, _ = (f.get("filename") or "").rpartition(".")
                 if dot and _usable(it, {**f, "filename": stem + ".flac", "isLocked": False}, want_t, want_a):
                     lossy_hits += 1
@@ -147,17 +162,20 @@ def soulseek_results(item_list: list[FetchItem], responses: list[dict], cluster_
         if not covers and not lossy_hits:
             continue
         chosen = [f for f in audio if any(p["filename"] == f["filename"] for p in picks.values())] or audio
-        r = Result("soulseek", f"{user}: {folder.rsplit('/', 1)[-1] or folder}", _quality(chosen), covers,
+        r = Result("soulseek", ("[DSD] " if kind == "dsd" else "") + f"{user}: {folder.rsplit('/', 1)[-1] or folder}",
+                   _quality(chosen), covers,
                    len(item_list), sum(p["size"] or 0 for p in picks.values()) or None,
                    notes=["free slot" if resp.get("hasFreeUploadSlot") else f"queue {resp.get('queueLength') or 0}",
                           f"{(resp.get('uploadSpeed') or 0) // 1024} KiB/s", folder],
-                   picks={"user": user, "files": picks} if picks else {})
+                   picks={"user": user, "files": picks} if picks else {}, kind=kind)
         if lossy_hits and not covers:
             r.rejections.append(f"lossy only ({lossy_hits} track(s)): never placed")
         elif lossy_hits:
             r.rejections.append(f"{lossy_hits} more track(s) only lossy here")
         if any(f.get("isLocked") for f in audio):
             r.rejections.append("some files are locked (peer only shares them with friends)")
+        if no_length := sum(1 for p in picks.values() if p.get("length") is None and kind == "dsd"):
+            r.rejections.append(f"{no_length} file(s) without a length from the peer: checked after the download")
         if 0 < covers < len(item_list):
             r.rejections.append(f"has {covers} of the {len(item_list)} missing track(s)")
         out.append(r)
@@ -167,35 +185,51 @@ def soulseek_results(item_list: list[FetchItem], responses: list[dict], cluster_
 
 # ---- search, store, grab ----
 
-def search(conn: sqlite3.Connection, release_id: int, *, quality: str, probe=None, soulseek=None) -> dict:
-    """Run every source and store the results (replacing this release's earlier ones). {release, items, results,
-    errors}."""
+def search(conn: sqlite3.Connection, release_id: int, *, quality: str, probe=None, soulseek=None,
+           dsd_dir: Path | None = None) -> dict:
+    """Run every source and store the results (replacing this release's earlier ones of the same kind). {release,
+    items, results, errors}. With `dsd_dir` it is a DSD search: Soulseek only, every track without a DSD copy."""
     rel = conn.execute("SELECT rel.*, a.name AS artist FROM release rel JOIN artist a ON a.id = rel.artist_id "
                        "WHERE rel.id = ?", (release_id,)).fetchone()
     if rel is None:
         raise SearchError(f"no release {release_id}")
-    items = missing_items(conn, release_id, quality)
-    results, errors = tidal_results(conn, release_id, items, probe), []
+    kind = "flac" if dsd_dir is None else "dsd"
+    if kind == "dsd":
+        from cadence.fetch import dsd_copy
+        items, results, errors = dsd_copy.wanted(conn, release_id, Path(dsd_dir)), [], []
+    else:
+        items = missing_items(conn, release_id, quality)
+        results, errors = tidal_results(conn, release_id, items, probe), []
     if soulseek is not None and items:
         try:
             soulseek._require_vpn()
-            responses = soulseek.search_text(f"{rel['artist']} {rel['title']}")
-            results += soulseek_results(items, responses, lambda i: _cluster(conn, i.recording_id))
+            if kind == "dsd":  # DSD folders are rare beside FLAC ones: ask for the extension, .dsf then .dff
+                for ext in ("dsf", "dff"):
+                    responses = soulseek.search_text(f"{rel['artist']} {rel['title']} {ext}")
+                    results = soulseek_results(items, responses, lambda i: _cluster(conn, i.recording_id), kind="dsd")
+                    if any(r.grabbable for r in results):
+                        break
+            else:
+                responses = soulseek.search_text(f"{rel['artist']} {rel['title']}")
+                results += soulseek_results(items, responses, lambda i: _cluster(conn, i.recording_id))
         except (FallbackMiss, VpnDown) as exc:
             errors.append(f"soulseek: {exc}")
-    conn.execute("DELETE FROM manual_search WHERE release_id = ?", (release_id,))
+    for row in conn.execute("SELECT * FROM manual_search WHERE release_id = ?", (release_id,)).fetchall():
+        if _load(row).kind == kind:
+            conn.execute("DELETE FROM manual_search WHERE id = ?", (row["id"],))
     for r in results:
         r.id = conn.execute("INSERT INTO manual_search(release_id, source, data_json) VALUES (?, ?, ?)",
                             (release_id, r.source, json.dumps(_dump(r)))).lastrowid
-    log_event(conn, "search.run", f"{rel['artist']}/{rel['title']}", f"Manual search for {rel['title']} by "
-              f"{rel['artist']}: {len(results)} result(s)", {"release_id": release_id, "errors": errors})
+    what = "DSD search" if kind == "dsd" else "Manual search"
+    log_event(conn, "search.run", f"{rel['artist']}/{rel['title']}", f"{what} for {rel['title']} by "
+              f"{rel['artist']}: {len(results)} result(s)", {"release_id": release_id, "errors": errors, "kind": kind})
     conn.commit()
-    return {"release": dict(rel), "items": items, "results": results, "errors": errors}
+    return {"release": dict(rel), "items": items, "results": results, "errors": errors, "kind": kind}
 
 
 def _dump(r: Result) -> dict:
     return {k: getattr(r, k) for k in ("source", "label", "quality", "covers", "missing", "size", "notes", "rejections",
-                                       "picks")}
+                                       "picks", "kind")}
 
 
 def stored(conn: sqlite3.Connection, release_id: int) -> list[Result]:
@@ -216,17 +250,25 @@ def get(conn: sqlite3.Connection, result_id: int) -> tuple[int, Result]:
     return row["release_id"], _load(row)
 
 
-def grab_items(conn: sqlite3.Connection, result_id: int, quality: str, found: tuple[int, Result] | None = None
-               ) -> tuple[Result, list[FetchItem]]:
+def grab_items(conn: sqlite3.Connection, result_id: int, quality: str, found: tuple[int, Result] | None = None,
+               dsd_dir: Path | None = None) -> tuple[Result, list[FetchItem]]:
     """The missing items this result covers, pointed at its Tidal edition when it is one. The plan is made again now,
-    so a track owned since the search is not fetched twice. `found` is (release id, result) as a queued job kept it,
-    for when the stored results have since been replaced by a new search."""
+    so a track owned since the search is not fetched twice (for a DSD result: a track that got a DSD file since, which
+    needs `dsd_dir`). `found` is (release id, result) as a queued job kept it, for when the stored results have since
+    been replaced by a new search."""
     release_id, r = found or get(conn, result_id)
     if not r.grabbable:
         raise SearchError("this result has nothing to grab: " + "; ".join(r.rejections or ["no usable files"]))
+    if r.kind == "dsd":
+        if dsd_dir is None:
+            raise SearchError("a DSD grab needs CADENCE_DSD_DIR")
+        from cadence.fetch import dsd_copy
+        todo = dsd_copy.wanted(conn, release_id, Path(dsd_dir))
+    else:
+        todo = missing_items(conn, release_id, quality)
     picks = r.picks if r.source == "tidal" else r.picks["files"]
     out = []
-    for it in missing_items(conn, release_id, quality):
+    for it in todo:
         pick = picks.get(str(_cluster(conn, it.recording_id)))
         if pick is not None:
             out.append(replace(it, tidal_track_id=pick) if r.source == "tidal" else it)
@@ -267,10 +309,11 @@ class PinnedSoulseek:
 
 def grab(conn: sqlite3.Connection, result_id: int, *, quality: str, staging, library, gate, session=None,
          soulseek=None, out=print, fetch_items=None, try_fallbacks=None, ffmpeg: str | None = None,
-         found: tuple[int, Result] | None = None) -> dict:
-    """Fetch the chosen result's tracks. Returns counts. `fetch_items` / `try_fallbacks` are run.py's (injectable)."""
+         found: tuple[int, Result] | None = None, dsd_dir: Path | None = None) -> dict:
+    """Fetch the chosen result's tracks. Returns counts. `fetch_items` / `try_fallbacks` are run.py's (injectable).
+    A DSD result is placed in `dsd_dir` by fetch/dsd_copy.py, never in the library."""
     from cadence.fetch import run as runmod
-    r, items = grab_items(conn, result_id, quality, found)
+    r, items = grab_items(conn, result_id, quality, found, dsd_dir)
     log_event(conn, "search.grab", r.label, f"Grab {r.source} '{r.label}': {len(items)} track(s)",
               {"result_id": result_id, "source": r.source, "items": [i.tidal_track_id for i in items]})
     conn.commit()
@@ -286,6 +329,9 @@ def grab(conn: sqlite3.Connection, result_id: int, *, quality: str, staging, lib
         raise SearchError(f"soulseek: {problem}")
     staging, library = Path(staging), Path(library)
     ffmpeg = ffmpeg or shutil.which("ffmpeg")
+    if r.kind == "dsd":
+        from cadence.fetch import dsd_copy
+        return dsd_copy.grab(conn, items, pinned, staging, Path(dsd_dir), ffmpeg, out=out)
     res, dirs = Counter(), []
     for it in items:
         done, _ = (try_fallbacks or runmod._try_fallbacks)(conn, gate, it, [pinned], staging, library, quality, ffmpeg)

@@ -905,9 +905,31 @@ class ManualSources:
             return None
         return fbs[0]
 
-    def search(self, conn, release_id: int) -> dict:
+    @staticmethod
+    def dsd_dir():
+        """The DSD folder (CADENCE_DSD_DIR) or None when it is not set; a bad setting is a SearchError."""
+        from cadence.fetch import dsd_copy, manual
+        if not os.environ.get(dsd_copy.ENV):
+            return None
+        try:
+            return dsd_copy.dsd_dir()
+        except dsd_copy.DsdSetupError as exc:
+            raise manual.SearchError(str(exc)) from None
+
+    def search(self, conn, release_id: int, dsd: bool = False) -> dict:
+        """`dsd`: a DSD search (Soulseek only, for the DSD copy in CADENCE_DSD_DIR)."""
         from cadence.fetch import manual
         from cadence.fetch.run import _resolve
+        if dsd:
+            from cadence.fetch import dsd_copy
+            try:
+                root = dsd_copy.dsd_dir()
+            except dsd_copy.DsdSetupError as exc:
+                raise manual.SearchError(str(exc)) from None
+            res = manual.search(conn, release_id, quality=self.quality, soulseek=self.soulseek(True), dsd_dir=root)
+            res["errors"] = self.notes + res["errors"]
+            self.notes = []
+            return res
         session = self.session(conn)
         gate = _gate(conn)
         probe = (lambda tid: _resolve(gate, session, tid, self.quality)) if session is not None else None
@@ -931,7 +953,8 @@ class ManualSources:
         with guard:
             res = manual.grab(conn, result_id, quality=self.quality, staging=staging, library=library,
                               gate=_gate(conn), session=self.session(conn, True) if r.source == "tidal" else None,
-                              soulseek=self.soulseek(True) if r.source == "soulseek" else None, out=out, found=found)
+                              soulseek=self.soulseek(True) if r.source == "soulseek" else None, out=out, found=found,
+                              dsd_dir=self.dsd_dir() if r.kind == "dsd" else None)
         _announce(conn, res.get("placed_dirs"), out=out)
         return {k: v for k, v in res.items() if k in _COUNTS and v}
 
@@ -976,17 +999,21 @@ def cmd_search(args, conn) -> int:
     if err:
         print(f"search: {err}", file=sys.stderr)
         return 1
-    src = ManualSources(args.quality, tidal=not args.no_probe, soulseek=not args.no_soulseek)
+    if args.dsd and args.no_soulseek:
+        print("search: --dsd searches Soulseek only, so it cannot go with --no-soulseek", file=sys.stderr)
+        return 2
+    src = ManualSources(args.quality, tidal=not args.no_probe and not args.dsd, soulseek=not args.no_soulseek)
     try:
-        res = src.search(conn, rel["id"])
+        res = src.search(conn, rel["id"], dsd=args.dsd)
     except manual.SearchError as exc:
         print(f"search: {exc}", file=sys.stderr)
         return 1
-    print(f"search: {rel['title']} (release {rel['id']}): {len(res['items'])} missing track(s)")
+    what = "track(s) without a DSD copy" if args.dsd else "missing track(s)"
+    print(f"search: {rel['title']} (release {rel['id']}): {len(res['items'])} {what}")
     for e in res["errors"]:
         print(f"search: {e}")
     if not res["items"]:
-        print("search: nothing missing on this release")
+        print("search: every track already has a DSD copy" if args.dsd else "search: nothing missing on this release")
         return 0
     print(*_result_lines(res["results"]), sep="\n")
     print("grab one with: cadence grab ID (dry run), then cadence grab ID --execute")
@@ -996,13 +1023,17 @@ def cmd_search(args, conn) -> int:
 def cmd_grab(args, conn) -> int:
     from cadence.fetch import manual
     try:
-        r, items = manual.grab_items(conn, args.id, args.quality)
+        _, found = manual.get(conn, args.id)
+        r, items = manual.grab_items(conn, args.id, args.quality,
+                                     dsd_dir=ManualSources.dsd_dir() if found.kind == "dsd" else None)
     except manual.SearchError as exc:
         print(f"grab: {exc}", file=sys.stderr)
         return 1
-    print(f"grab: {r.source} '{r.label}': {len(items)} missing track(s)")
+    ext = ".dsf" if r.kind == "dsd" else ".flac"
+    print(f"grab: {r.source} '{r.label}': {len(items)} " + ("track(s) for the DSD copy" if r.kind == "dsd"
+                                                           else "missing track(s)"))
     for i in items:
-        print(f"  {i.target('.flac')}" + (f"  [tidal {i.tidal_track_id}]" if r.source == "tidal" else ""))
+        print(f"  {i.target(ext)}" + (f"  [tidal {i.tidal_track_id}]" if r.source == "tidal" else ""))
     if not args.execute:
         print("grab: dry run; nothing downloaded (add --execute)")
         return 0
@@ -1387,6 +1418,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--quality", choices=("LOSSLESS", "HI_RES_LOSSLESS"), default="LOSSLESS")
     s.add_argument("--no-probe", action="store_true", help="do not ask Tidal what each edition streams")
     s.add_argument("--no-soulseek", action="store_true")
+    s.add_argument("--dsd", action="store_true", help="look for DSD (.dsf/.dff) on Soulseek for the DSD copy in "
+                                                     "CADENCE_DSD_DIR (for the HiBy): every track without one, owned "
+                                                     "in FLAC or not; the library is not touched")
     s.set_defaults(fn=cmd_search)
     s = sub.add_parser("grab", help="fetch a manual search result's tracks (dry run unless --execute)")
     s.add_argument("id", type=int, help="the result id `search` printed")

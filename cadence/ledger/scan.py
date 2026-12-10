@@ -16,12 +16,14 @@ from pathlib import Path
 
 import mutagen
 import mutagen.flac
+import mutagen.id3
 import mutagen.mp4
 
+from cadence import dsd
 from cadence.ledger.db import log_event
 from cadence.ledger.legacy import import_rows
 
-AUDIO = {".flac", ".m4a", ".mp3", ".opus", ".ogg", ".wav", ".aiff", ".aif"}
+AUDIO = {".flac", ".m4a", ".mp3", ".opus", ".ogg", ".wav", ".aiff", ".aif", ".dsf", ".dff"}
 
 
 def _first(tags, *keys):
@@ -65,6 +67,14 @@ def read(path: Path, rel: str) -> dict:
                      album=_first(t, "\xa9alb"), track=_first(t, "trkn"), disc=_first(t, "disk"),
                      date=_first(t, "\xa9day"), isrc=_first(t, "----:com.apple.iTunes:ISRC"),
                      mb_track=_first(t, "----:com.apple.iTunes:MusicBrainz Track Id"))
+        elif r["ext"] in dsd.EXTENSIONS:  # ID3 tags, which mutagen's easy mode does not map for DSF / DSDIFF
+            a = dsd.open_file(path)
+            t = dsd.easy_tags(a.tags)
+            r.update(codec=dsd.CODEC, dur=round(a.info.length, 3), sr=a.info.sample_rate, bits=1,
+                     art=isinstance(a.tags, mutagen.id3.ID3) and bool(a.tags.getall("APIC")))
+            r.update(title=_first(t, "title"), artist=_first(t, "artist"), albumartist=_first(t, "albumartist"),
+                     album=_first(t, "album"), track=_first(t, "tracknumber"), disc=_first(t, "discnumber"),
+                     date=_first(t, "date"), isrc=_first(t, "isrc"), mb_track=_first(t, "musicbrainz_trackid"))
         else:
             a = mutagen.File(path, easy=True)
             if a is None:
