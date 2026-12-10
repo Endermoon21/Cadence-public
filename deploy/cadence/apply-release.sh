@@ -157,7 +157,8 @@ restore_release() {  # restore_release REL WITH_DB: undo what apply did, from th
   local rel=$1 with_db=$2 owner
   [ -f "$rel/prev-code.tgz" ] || fail "$rel has no prev-code.tgz: nothing to restore from"
   say "stopping $SERVE and $WEB"
-  docker rm -f "$SERVE" >/dev/null 2>&1 || true
+  # stop, never remove: run-cadence-serve.sh reads the published ports off the serve container when CADENCE_PUBLISH is unset
+  docker stop -t 30 "$SERVE" >/dev/null 2>&1 || true
   [ "$SKIP_WEB" = 0 ] && container_exists "$WEB" && docker stop -t 30 "$WEB" >/dev/null 2>&1 || true
   say "restoring the code files from $rel/prev-code.tgz"
   tar xzf "$rel/prev-code.tgz" -C "$APPDATA" || return 1
@@ -281,7 +282,7 @@ ok "$((free_kb / 1024)) MiB free for the backups"
 image_check() {
   docker image inspect "$IMAGE" >/dev/null 2>&1 || { echo "image $IMAGE not found" >&2; return 1; }
   docker run --rm -i --entrypoint "" --user 99:100 -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 \
-    -e PYTHONPATH=/app/.pydeps:/app -e CADENCE_TIDAL_TOKEN=/app/secrets/token.json -e CADENCE_DB="$DB" \
+    -e PYTHONPATH=/app/.pydeps:/app/.pydeps-web:/app -e CADENCE_TIDAL_TOKEN=/app/secrets/token.json -e CADENCE_DB="$DB" \
     -v "$APPDATA:/app:ro" -v "$STAGE/cadence:/app/cadence:ro" "$IMAGE" python3 - "$DB" <<'EOF'
 import importlib, pkgutil, shutil, sqlite3, sys
 assert sys.version_info >= (3, 11), f"Python {sys.version.split()[0]}: Cadence needs 3.11 or newer"

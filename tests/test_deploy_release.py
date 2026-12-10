@@ -61,6 +61,8 @@ if cmd == "inspect":
         print("true" if c["running"] else "false")
     elif "Health" in fmt and "Status" in fmt and "index" not in fmt:
         print("unhealthy" if unhealthy() else "healthy")
+    elif "PortBindings" in fmt:  # the real format prints "HostIp:HostPort " per binding
+        print("".join(p + " " for p in c.get("ports", [])))
     elif "Mounts" in fmt:
         print("".join(m + "|" for m in c.get("mounts", [])))
     elif "Labels" in fmt:
@@ -84,20 +86,21 @@ if cmd == "run":
     rest = args[1:]
     detach = "-d" in rest
     name = label = None
-    mounts, env, i = [], {}, 0
+    mounts, env, ports, i = [], {}, [], 0
     while i < len(rest):
         a = rest[i]
         if a == "--name": name = rest[i + 1]; i += 2
         elif a == "--label": label = rest[i + 1].split("=", 1)[1]; i += 2
         elif a == "-v": mounts.append(rest[i + 1].split(":")); i += 2
         elif a == "-e": k, _, v = rest[i + 1].partition("="); env[k] = v; i += 2
+        elif a == "-p": ports.append(rest[i + 1].rsplit(":", 1)[0]); i += 2
         elif a in ("--env-file", "--user", "--entrypoint", "--restart", "--network", "--health-cmd", "--health-interval",
-                   "--health-retries", "--log-opt", "-p", "--cap-add", "--device"): i += 2
+                   "--health-retries", "--log-opt", "--cap-add", "--device"): i += 2
         elif a.startswith("-"): i += 1
         else: break
     image, argv = rest[i], rest[i + 1:]
     if detach:
-        save(name, {"running": True, "label": label})
+        save(name, {"running": True, "label": label, "ports": ports})
         sys.exit(0)
     # a throw-away container: /app is the appdata with the mounted overlays (the staged release's cadence/) on top
     farm = Path(tempfile.mkdtemp(prefix="fakeapp"))
@@ -114,7 +117,8 @@ if cmd == "run":
     for k, v in env.items():
         if k != "HOME":  # the real container's HOME is /tmp; here the test's own Python needs its user site
             penv[k] = tr(v)
-    penv["PYTHONPATH"] = os.pathsep.join([str(farm)] + [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p])
+    inner = [p for p in penv.get("PYTHONPATH", "").split(":") if p and p.startswith(str(farm))]  # the container's own paths
+    penv["PYTHONPATH"] = os.pathsep.join([str(farm)] + inner + [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p])
     penv["PYTHONDONTWRITEBYTECODE"] = "1"
     argv = [sys.executable if a == "python3" else tr(a) for a in argv]
     sys.exit(subprocess.run(argv, env=penv, cwd=str(farm)).returncode)
@@ -182,7 +186,7 @@ class Rig:
         (self.bin / "docker").write_text(FAKE_DOCKER.replace("__PY__", sys.executable)); (self.bin / "docker").chmod(0o755)
         for n, lab in (("cadence-serve", "serve"), ("cadence-web", "web")):
             (self.fake / "containers").mkdir(exist_ok=True)
-            (self.fake / "containers" / n).write_text('{"running": true, "label": "%s"}' % lab)
+            (self.fake / "containers" / n).write_text(json.dumps({"running": True, "label": lab, "ports": ["127.0.0.1:8765"]}))
         self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", FAKE_DOCKER=str(self.fake),
                         CADENCE_APPDATA=str(self.app), CADENCE_DEPLOY_HOST="fake@host",
                         CADENCE_DEPLOY_CONFIG=str(tmp / "no-config"), CADENCE_HOST_LIBRARY=str(tmp / "lib"),
@@ -362,6 +366,30 @@ def test_rollback_with_db_restores_the_ledger_too(rig):
     assert r.returncode == 0, out(r)
     assert rig.version() == rig.head - 1
     assert (rig.release() / "ledger-before-restore.db").exists()
+
+
+def test_without_cadence_publish_the_ports_come_from_the_serve_container_on_apply_and_on_rollback(rig):
+    del rig.env["CADENCE_PUBLISH"]
+    r = rig.deploy("--apply")
+    assert r.returncode == 0, out(r)
+    r = rig.deploy("--rollback")   # a rollback stops serve, never removes it: the run script reads the ports off it
+    assert r.returncode == 0, out(r)
+    serve = json.loads((rig.fake / "containers" / "cadence-serve").read_text())
+    assert serve["running"] and serve["ports"] == ["127.0.0.1:8765"]
+    (rig.fake / "unhealthy_when_version").write_text(rig.new)
+    r = rig.deploy("--apply")      # and so does the automatic rollback of a release that does not come up healthy
+    assert r.returncode == 1 and "ROLLED BACK" in out(r), out(r)
+    assert json.loads((rig.fake / "containers" / "cadence-serve").read_text())["running"]
+
+
+def test_the_image_check_also_sees_the_web_dependencies(rig):
+    (rig.app / ".pydeps-web").mkdir()
+    (rig.app / ".pydeps-web" / "only_in_web_deps.py").write_text("")
+    (rig.repo / "cadence" / "uses_web_deps.py").write_text("import only_in_web_deps  # noqa: F401\n")
+    rig.git("add", "-A"); rig.git("commit", "-q", "-m", "web deps")
+    rig.new = rig.git("rev-parse", "HEAD").stdout.strip()
+    r = rig.deploy()
+    assert r.returncode == 0 and "release imports" in out(r), out(r)
 
 
 def test_the_newest_releases_are_kept_and_old_ones_pruned(rig):
