@@ -71,6 +71,10 @@ cadence init                              # create / migrate the ledger
 python m1/scan_library.py ...             # scan an existing library to JSONL (see docs)
 cadence import-legacy library_scan.jsonl  # import the scan
 cadence sync-catalog --artist "Name"      # pull catalogues (network, rate-gated)
+cadence sync-catalog --providers tidal,mb,ytm --sample 10 --report r.md
+                                          # DRY RUN: the three-provider discography, writes nothing
+cadence sync-catalog --providers tidal,mb,ytm --artist "Name" --execute
+                                          # write it (Tidal joint albums count, MusicBrainz / YouTube Music fill gaps)
 cadence link --rematch                    # match files to recordings
 cadence report --artist "Name"            # what is owned / missing
 cadence fetch --artist "Name"             # DRY RUN: prints the plan, touches nothing

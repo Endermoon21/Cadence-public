@@ -2,7 +2,8 @@
 
 Only album search and album listings are asked for: no login, no streams, no downloads, no Tidal. `ytmusicapi` is
 imported on first use (it is an optional extra), and the client object is injectable so tests never need it.
-Responses are cached in `catalog_cache` (`ytm:search:{norm query}`, `ytm:album:{browseId}`, 30 days), so a re-run
+Responses are cached in `catalog_cache` (`ytm:search:{norm query}`, `ytm:album:{browseId}`, `ytm:artists:{norm name}`,
+`ytm:discog:{channelId}`, 30 days), so a re-run
 makes no network calls. Real calls are spaced `pause` seconds apart; a failed call is retried once after a backoff
 and then raises `YtmError`."""
 from __future__ import annotations
@@ -11,6 +12,7 @@ import hashlib
 import json
 import math
 import sqlite3
+import re
 import time
 from collections.abc import Callable
 
@@ -19,6 +21,10 @@ from cadence.identity.normalize import fold
 PAUSE = 1.2
 BACKOFF = 5.0
 SEARCH_LIMIT = 6
+ARTIST_LIMIT = 10
+_CHANNEL = re.compile(r"UC[A-Za-z0-9_-]{22}")
+_BROWSE = re.compile(r"MPRE[A-Za-z0-9_-]{6,60}")
+_SECTIONS = (("albums", "Album"), ("eps", "EP"), ("singles", "Single"))
 
 
 class YtmError(RuntimeError):
@@ -157,3 +163,62 @@ class YtmClient:
         if out["tracks"]:        # likewise an album that came back without tracks
             self._store(key, out)
         return out
+
+    def search_artists(self, name: str, limit: int = ARTIST_LIMIT) -> list[dict]:
+        """[{channelId, name}] for an artist search, in YouTube's order. Hits without a channel id are left out."""
+        key = f"ytm:artists:{_key(name)}"
+        hit = self._cached(key)
+        if hit is not None:
+            return hit[:limit]
+        found = self._call(f"artist search '{name}'", lambda yt: yt.search(name, filter="artists", limit=limit))
+        out, seen = [], set()
+        for h in found if isinstance(found, list) else []:
+            if not isinstance(h, dict):
+                continue
+            cid, n = h.get("browseId"), h.get("artist") or h.get("name")
+            if isinstance(cid, str) and _CHANNEL.fullmatch(cid) and isinstance(n, str) and n.strip() and cid not in seen:
+                seen.add(cid)
+                out.append({"channelId": cid, "name": n.strip()})
+        if out:
+            self._store(key, out)
+        return out[:limit]
+
+    def artist_albums(self, channel_id: str) -> list[dict]:
+        """[{browseId, title, year, type}] of an artist's albums, EPs and singles. The artist page lists a few of each;
+        when a section has more, its full list is asked for too (one more call per section)."""
+        if not isinstance(channel_id, str) or not _CHANNEL.fullmatch(channel_id):
+            raise ValueError("not a YouTube Music channel id")
+        key = f"ytm:discog:{channel_id}"
+        hit = self._cached(key)
+        if hit is not None:
+            return hit
+        page = self._call(f"artist {channel_id}", lambda yt: yt.get_artist(channel_id))
+        if not isinstance(page, dict):
+            raise YtmError(f"YouTube Music artist {channel_id}: unexpected answer")
+        out: dict[str, dict] = {}
+        for section, default in _SECTIONS:
+            sec = page.get(section)
+            if not isinstance(sec, dict):
+                continue
+            items = sec.get("results")
+            more_id, params = sec.get("browseId"), sec.get("params")
+            if isinstance(more_id, str) and isinstance(params, str) and more_id and params:
+                full = self._call(f"artist {channel_id} {section}",
+                                  lambda yt: yt.get_artist_albums(more_id, params, limit=None))
+                if isinstance(full, list) and full:
+                    items = full
+            for a in items if isinstance(items, list) else []:
+                if not isinstance(a, dict):
+                    continue
+                bid = a.get("browseId")
+                if not isinstance(bid, str) or not _BROWSE.fullmatch(bid) or bid in out:
+                    continue
+                kind = a.get("type") if isinstance(a.get("type"), str) and a.get("type") else default
+                year = a.get("year")
+                year = str(year) if isinstance(year, (str, int)) and re.fullmatch(r"(19|20)\d\d", str(year)) else None
+                out[bid] = {"browseId": bid, "title": a.get("title") if isinstance(a.get("title"), str) else "",
+                            "year": year, "type": kind}
+        result = [a for a in out.values() if a["title"].strip()]
+        if result:
+            self._store(key, result)
+        return result

@@ -145,11 +145,20 @@ def _hide_unlisted(conn: sqlite3.Connection, artist_id: int, listed_refs: set[st
     return len(stale)
 
 
-def sync_artist(conn: sqlite3.Connection, catalog: CatalogSource, artist_row) -> dict:
-    """Fetch first, then write everything for the artist in one commit. A GatePaused leaves no partial artist."""
+def is_own(r: ReleaseDTO, tid: int, collabs: bool = False) -> bool:
+    """Whether a Tidal release is the artist's own: Tidal names it first among the album's artists, or (`collabs`, the
+    three-provider discography) anywhere among them, so a joint album such as "Neil Young & Crazy Horse" counts."""
+    if not r.artists:
+        return False
+    return r.artists[0].id == tid or (collabs and any(a.id == tid for a in r.artists))
+
+
+def sync_artist(conn: sqlite3.Connection, catalog: CatalogSource, artist_row, collabs: bool = False) -> dict:
+    """Fetch first, then write everything for the artist in one commit. A GatePaused leaves no partial artist.
+    `collabs`: see `is_own` (off for the Tidal-only sync, so it keeps its old behaviour)."""
     artist_id, tid = artist_row["id"], artist_row["tidal_id"]
     releases = catalog.artist_releases(tid)
-    own = {r.tidal_id: bool(r.artists) and r.artists[0].id == tid for r in releases}
+    own = {r.tidal_id: is_own(r, tid, collabs) for r in releases}
     tracks: dict[int, list[TrackDTO]] = {}
     gone: list[ReleaseDTO] = []
     for r in releases:

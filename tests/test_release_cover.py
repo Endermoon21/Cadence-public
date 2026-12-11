@@ -31,11 +31,12 @@ def test_015_adds_a_nullable_cover_column_and_keeps_every_row(tmp_path):
     conn.execute("INSERT INTO release(artist_id, title, norm_title, type, hidden_reason) VALUES (1, 'R', 'r', 'album', 'x')")
     conn.execute("INSERT INTO release(artist_id, title, norm_title, type) VALUES (1, 'S', 's', 'single')")
     conn.commit()
-    before = [tuple(r) for r in conn.execute("SELECT * FROM release ORDER BY id")]
+    before = [dict(r) for r in conn.execute("SELECT * FROM release ORDER BY id")]
     assert db.migrate(conn) == list(range(15, HEAD + 1))
-    after = [tuple(r) for r in conn.execute("SELECT * FROM release ORDER BY id")]
-    assert [r[:-1] for r in after] == before and [r[-1] for r in after] == [None, None]
-    assert [r["name"] for r in conn.execute("PRAGMA table_info(release)")][-1] == "cover"
+    after = [dict(r) for r in conn.execute("SELECT * FROM release ORDER BY id")]
+    assert [{k: r[k] for k in before[0]} for r in after] == before and [r["cover"] for r in after] == [None, None]
+    cols = [r["name"] for r in conn.execute("PRAGMA table_info(release)")]
+    assert cols[len(before[0])] == "cover"   # 015 adds it right after the v14 columns (later migrations add more)
     assert [r["version"] for r in conn.execute("SELECT version FROM schema_version")][-1] == HEAD  # head
 
 
