@@ -415,6 +415,7 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
 
     # what each forward may carry to serve, and how long serve may take to answer (a search answers at once with a job)
     _FORWARD = {"search": ("/find/search", ("q", "artist", "album", "fresh"), 20),
+                "candidate": ("/find/candidate", ("job", "candidate"), 60),
                 "preview": ("/find/preview", ("job", "folder", "candidate", "source", "override"), 90),
                 "get": ("/find/get", ("job", "folder", "candidate", "source", "override", "confirm"), 30)}
 

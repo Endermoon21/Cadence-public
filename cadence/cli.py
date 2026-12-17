@@ -2252,6 +2252,32 @@ class AlbumFinder:
         return getalbum.preview(conn, result, folder, candidate, library=library, staging=staging, source=source,
                                 override=override, musicbrainz=self._mb(conn))
 
+    def pin_candidate(self, conn, result: dict, candidate: int) -> dict:
+        """Compare the search's folders against the catalogue release `candidate`, reading its tracklist first when the search did
+        not (see albumsearch.pin_candidate). Works on `result` as given: the caller passes a copy. MusicBrainz and YouTube Music
+        tracklists are read here (cached in the ledger, paced); a Tidal release is not, because its tracklist needs the gate."""
+        from cadence.fetch import albumsearch
+        from cadence.fetch.getalbum import GetAlbumError
+        from cadence.sources.musicbrainz import MusicBrainz
+        from cadence.sources.ytm import YtmClient
+
+        def fetch(stub: dict) -> dict:
+            makers = {"musicbrainz": lambda: MusicBrainz(conn), "ytm": lambda: YtmClient(conn=conn)}
+            if stub["source"] not in makers:
+                raise GetAlbumError("this release's tracklist can only be read for MusicBrainz and YouTube Music releases: "
+                                    "search again to have Tidal's read")
+            try:
+                _, read = albumsearch.ADAPTERS[stub["source"]](makers[stub["source"]](), result.get("text") or "",
+                                                               result.get("artist"), result.get("album"))
+                return read(stub)
+            except Exception as exc:
+                raise GetAlbumError(f"could not read the tracklist of '{stub['title']}' ({type(exc).__name__}: "
+                                    f"{albumsearch.clean(exc, 120)})") from None
+        try:
+            return albumsearch.pin_candidate(result, candidate, fetch)
+        except ValueError as exc:
+            raise GetAlbumError(str(exc)) from None
+
     def get(self, conn, result: dict, folder: int, candidate: int | None = None, source: str | None = None,
             override: bool = False, progress=None, out=print, cancel=None) -> dict:
         """Add the album to the ledger and download the folder's matched files; the media servers are told after.
