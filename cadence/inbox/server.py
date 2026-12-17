@@ -21,7 +21,9 @@
   GET  /find                    find one album (cookie, as for /add): Soulseek folders first, scored against the tracklist
                                 from Tidal / YouTube Music / MusicBrainz; POST /find/search {"q", "artist", "album"} starts
                                 ONE search at a time; GET /find/job/<id>: its state and result. The search is
-                                read-only. POST /find/preview {"job", "folder", "candidate", "override"}: what getting that
+                                read-only. POST /find/candidate {"job", "candidate"}: compare that search's folders with one catalogue
+                                release the owner picked (its tracklist is read now if the search did not); the answer is the
+                                search again, rescored. POST /find/preview {"job", "folder", "candidate", "override"}: what getting that
                                 folder as an album would do (read-only, from the search result kept here); POST /find/get
                                 {same + "confirm": true}: add the album to the ledger and queue the download of the folder (a job too).
   GET  /card/status             cookie: the build's progress and the card plugged into the Mac (session, albums)
@@ -1081,6 +1083,35 @@ class Inbox:
             raise ValueError("those results are more than 30 minutes old (the folder may be gone): search again")
         return job["result"], folder, cand, source, override
 
+    def find_candidate(self, body: dict) -> tuple[int, dict]:
+        """POST /find/candidate {"job", "candidate"}: compare the folders of a finished search with one catalogue release the
+        owner picked (its tracklist is read now when the search did not), then show the search again with the new scores.
+        Done on a copy that replaces the kept result at the end, so a download already running from the old one is not
+        disturbed. 200 {"result"}."""
+        import copy
+        from cadence.fetch.getalbum import GetAlbumError
+        jid, cand = body.get("job"), body.get("candidate")
+        isint = lambda v: isinstance(v, int) and not isinstance(v, bool)  # noqa: E731
+        if not isint(jid) or not isint(cand):
+            return 400, {"error": "job and candidate must be numbers"}
+        job = self.find_job(jid)
+        if job is None or job.get("kind") != "search" or job["state"] != "done" or not job.get("result"):
+            return 400, {"error": "search first: that search is gone or has no results"}
+        if self.now() - job.get("finished", 0) > RESULT_MAX_AGE_S:
+            return 400, {"error": "those results are more than 30 minutes old (the folder may be gone): search again"}
+        conn = self.connect()
+        try:
+            res = self.finder.pin_candidate(conn, copy.deepcopy(job["result"]), cand)
+        except GetAlbumError as exc:
+            return 400, {"error": str(exc)}
+        finally:
+            conn.close()
+        with self._find_lock:
+            live = self.find_jobs.get(jid)
+            if live is not None:
+                live["result"] = res
+        return 200, {"result": res}
+
     def find_preview(self, body: dict) -> tuple[int, dict]:
         from cadence.fetch.getalbum import GetAlbumError
         try:
@@ -2044,7 +2075,7 @@ def make_handler(inbox: Inbox):
                     return self._send(400, {"error": str(exc)})
                 finally:
                     conn.close()
-            if self.path in ("/find/search", "/find/preview", "/find/get"):
+            if self.path in ("/find/search", "/find/preview", "/find/get", "/find/candidate"):
                 if not self._same_site():
                     return self._send(403, {"error": "cross-site request refused"})
                 if not self._ui_ok():
@@ -2052,7 +2083,7 @@ def make_handler(inbox: Inbox):
                 if inbox.finder is None:
                     return self._send(503, {"error": "album search is not set up on this server"})
                 return self._send(*{"/find/search": inbox.find_start, "/find/preview": inbox.find_preview,
-                                    "/find/get": inbox.get_start}[self.path](body))
+                                    "/find/get": inbox.get_start, "/find/candidate": inbox.find_candidate}[self.path](body))
             if self.path == "/jobs/cancel":  # cookie, same-site or the web UI's own origin (CORS), like /trash/delete
                 if not self._same_site(cors=True):
                     return self._send(403, {"error": "cross-site request refused"})

@@ -511,3 +511,14 @@ def test_dsd_panel_on_the_album_page_and_its_forwards(seeded):
     assert c.post("/add/grab/4", json={"tracks": []}).status_code == 400
     assert c.get("/add/jobs/9").json()["done"] == 1 and fake.calls[-1] == ("/jobs/9", None)
     assert c.post("/add/dsd/3/run", json={}, headers={"origin": "http://evil.example"}).status_code == 403
+
+
+def test_find_candidate_forward_passes_only_the_job_and_the_release(seeded):
+    fake = _FakeServeDsd()
+    c = TestClient(create_app(seeded, serve_link=fake))
+    assert c.post("/add/find/candidate", json={"job": 3, "candidate": 1, "evil": "x"}).status_code == 200
+    assert fake.posts[-1] == ("/find/candidate", {"job": 3, "candidate": 1})
+    assert c.post("/add/find/candidate", json={"job": 3, "candidate": 1},
+                  headers={"origin": "http://evil.example"}).status_code == 403
+    js = c.get("/static/add-album.js").text
+    assert "/add/find/candidate" in js and "Check the folders against this release" in js

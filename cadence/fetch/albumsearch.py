@@ -610,6 +610,33 @@ def _score_all(folders: list[dict], eligible: list[dict], names: set[str], text:
                 f["score_note"] = "not scored (time budget used up)"
 
 
+def pin_candidate(result: dict, idx: int, fetch, *, clock=time.monotonic, budget_s: float = SCORE_BUDGET_S) -> dict:
+    """Compare every folder of a finished search against ONE catalogue candidate the owner chose (`idx`, its place in
+    `result["catalog"]["candidates"]`), whatever its fit to the question was. The search only reads the tracklists of the best
+    fits, so the release the owner means can be a stub with no tracklist ("tracklist not fetched"), and a folder of that album
+    then matches nothing of the one it was scored against. `fetch(stub)` reads the stub's tracklist (see `ADAPTERS`); a
+    candidate that has one already is not fetched again. The candidate is kept (tracks, `fetched`) and offered as an identity
+    (`catalog.eligible`), `catalog.pinned` names it, and every folder is scored against it alone. The order of the folders is
+    kept: the page and a running download name a folder by its place in the list. Mutates and returns `result`; raises
+    ValueError for an idx that is not a candidate or a release that has no tracklist."""
+    cat = result.get("catalog") or {}
+    cands = cat.get("candidates") or []
+    if isinstance(idx, bool) or not isinstance(idx, int) or not 0 <= idx < len(cands):
+        raise ValueError("that release is not in this search")
+    c = cands[idx]
+    if not c["tracks"]:
+        full = fetch(c)
+        if not full.get("tracks"):
+            raise ValueError(f"{c['source']} has no tracklist for '{c['title']}'")
+        cands[idx] = c = {**c, **full, "idx": c["idx"], "score": c["score"], "fetched": True}
+    cat["eligible"] = sorted({*(cat.get("eligible") or []), c["idx"]})
+    cat["pinned"] = c["idx"]
+    names = {x for x in [result.get("artist"), c["artist"], *c.get("artists", [])] if x}
+    folders = (result.get("soulseek") or {}).get("folders") or []
+    _score_all(folders, [c], names, result.get("text") or "", False, clock, budget_s)
+    return result
+
+
 def _explained(folders: list[dict]) -> bool:
     """Some folder is well explained by what was scored: most of its tracklist is there."""
     return any(f["total"] and f["matched"] / f["total"] >= WELL_EXPLAINED for f in folders)

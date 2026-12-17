@@ -133,6 +133,7 @@
       c.lists.appendChild(details('All files (' + f.tracks.length + ')', f.tracks.map(function (t) { return t.name + (t.length ? '  ·  ' + mmss(t.length) : ''); })));
     }
     var why = final ? reason(f, sl) : '';
+    if (why.indexOf('tracks match') >= 0) why += ' Is the album a different release? Pick it under “Tracklists from the catalogues” below.';
     c.btn.disabled = !final || !!why || busyGet;
     c.why.textContent = !final ? 'Still checking the catalogues…' : why;
     c.el.classList.toggle('best', !!best); c.best.hidden = !best;
@@ -181,14 +182,18 @@
       }
     }
     // the catalogues' tracklists, collapsed
-    var cl = $('catlist'), csig = cat.candidates.map(function (c) { return c.source + c.ref + c.tracks.length; }).join(',');
+    var cl = $('catlist'), csig = cat.candidates.map(function (c) { return c.source + c.ref + c.tracks.length; }).join(',') + '|' + (cat.pinned == null ? '' : cat.pinned);
     if (cl.dataset.sig !== csig) {
       cl.dataset.sig = csig; cl.textContent = '';
       cat.candidates.forEach(function (c) {
-        var d = el('div', null, 'cand notch'), h = el('div', null, 'copy-head');
+        var d = el('div', null, 'cand notch' + (c.idx === cat.pinned ? ' pinned' : '')), h = el('div', null, 'copy-head');
         h.appendChild(el('b', c.artist + ' – ' + c.title, 'copy-peer'));
         h.appendChild(el('span', [SRC[c.source] || c.source, c.year, c.type, c.tracks.length ? c.tracks.length + ' tracks' : 'tracklist not fetched'].filter(Boolean).join(' · '), 'copy-path'));
         d.appendChild(h);
+        var pick = el('button', c.idx === cat.pinned ? 'The folders are checked against this release' : 'Check the folders against this release', 'chip notch');
+        pick.type = 'button'; pick.disabled = c.idx === cat.pinned || busyGet; pick.className += ' cand-pick';
+        pick.addEventListener('click', function () { pin(c.idx, pick); });
+        d.appendChild(pick);
         if (c.tracks.length) {
           var ol = el('ol');
           c.tracks.slice(0, 80).forEach(function (t) { ol.appendChild(el('li', t.title + (t.seconds ? '  (' + mmss(t.seconds) + ')' : ''))); });
@@ -200,6 +205,18 @@
     }
     var t = res.timings;
     $('timings').textContent = t ? 'Took ' + t.total.toFixed(1) + ' s' : '';
+  }
+
+  // Compare every folder with one catalogue release the owner chose (the search only read the best fits' tracklists).
+  function pin(idx, btn) {
+    if (searchJob == null) return;
+    say(''); btn.disabled = true;
+    status('Reading that release’s tracklist and checking every folder against it…', true);
+    call('/add/find/candidate', { job: searchJob, candidate: idx }).then(function (rj) {
+      status('', false);
+      if (rj[0] && rj[0].ok && rj[1].result) { previewSeq++; cards.forEach(function (x) { x.box.textContent = ''; }); render(rj[1].result, true); return; }
+      btn.disabled = false; say(rj[1].error || 'Could not check the folders against that release.');
+    });
   }
 
   // ---------------------------------------------------------------- preview and confirm
