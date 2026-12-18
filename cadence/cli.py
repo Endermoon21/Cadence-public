@@ -22,7 +22,7 @@ from cadence.catalog import mb_gaps
 from cadence.catalog.groups import regroup_all, regroup_artist
 from cadence.catalog.distance_report import distance_report, format_distance_report
 from cadence.catalog.link import DISTANCE_EVENT, distance_undo, held_files, link_files, set_held_files
-from cadence.catalog.sync import clear_cache, covers_due, pending_work, sync_all, sync_covers
+from cadence.catalog.sync import clear_cache, covers_due, pending_work, sync_all, sync_artist, sync_covers
 from cadence.fetch.fallback import NAMES as FALLBACK_NAMES, fallbacks_from_env
 from cadence.fetch import wait
 from cadence.fetch.plan import plan_missing
@@ -122,7 +122,105 @@ def _tidal_catalog(conn, args, cmd: str):
         return None, 1
 
 
+def _providers(text: str) -> list[str]:
+    from cadence.catalog.discography import PROVIDERS
+    got = [p.strip() for p in text.split(",") if p.strip()]
+    bad = [p for p in got if p not in PROVIDERS]
+    if bad or not got:
+        raise argparse.ArgumentTypeError(f"providers are {', '.join(PROVIDERS)} (comma-separated)")
+    return list(dict.fromkeys(got))
+
+
+def _sample(conn, n: int) -> list[str]:
+    """n artists with a trusted Tidal id, spread evenly from the one with the most own releases down."""
+    rows = conn.execute(
+        "SELECT a.name, (SELECT COUNT(*) FROM release r WHERE r.artist_id = a.id AND r.role = 'own') AS n FROM artist a "
+        "WHERE a.tidal_match IN ('auto', 'manual') AND a.tidal_id IS NOT NULL ORDER BY n DESC, a.norm_name").fetchall()
+    rows = [r for r in rows if r["n"] > 0]
+    if len(rows) <= n:
+        return [r["name"] for r in rows]
+    step = len(rows) / n
+    return [rows[int(i * step)]["name"] for i in range(n)]
+
+
+def cmd_discography(args, conn) -> int:
+    """`sync-catalog --providers tidal,mb,ytm`: the three-provider discography. A dry run (the default) calls no Tidal
+    and writes nothing, not even a response cache; --execute syncs Tidal (joint albums count), then writes the merge."""
+    from cadence.catalog import discography as disco
+    from cadence.sources.ytm import YtmClient
+    providers = args.providers
+    names = list(args.artist)
+    if args.sample:
+        names += [n for n in _sample(conn, args.sample) if n not in names]
+    if not names and args.all:
+        names = [r["name"] for r in conn.execute("SELECT name FROM artist ORDER BY norm_name")]
+    if not names:
+        print("sync-catalog: give --artist NAME (repeatable), --sample N or --all", file=sys.stderr)
+        return 2
+    given = {}
+    if args.mbid or args.ytm_channel:
+        if len(names) != 1:
+            print("sync-catalog: --mbid / --ytm-channel need exactly one --artist", file=sys.stderr)
+            return 2
+        given = {"mb": args.mbid, "ytm": args.ytm_channel}
+    cache = conn if args.execute else None   # a dry run leaves even the response cache alone
+    mb = MusicBrainz(cache) if "mb" in providers else None
+    ytm = YtmClient(conn=cache) if "ytm" in providers else None
+    catalog = None
+    if args.execute and "tidal" in providers:
+        catalog, code = _tidal_catalog(conn, args, "sync-catalog")
+        if catalog is None:
+            return code
+        catalog.max_calls = args.max_calls
+    lines = [f"# Discography {'sync' if args.execute else 'dry run'}: {', '.join(disco.LABEL[p] for p in providers)}", ""]
+    failed = 0
+    for name in names:
+        row = _artist_by_name(conn, name)
+        if row is None:
+            print(f"{name}: not in the ledger")
+            failed += 1
+            continue
+        if catalog is not None and row["tidal_match"] in ("auto", "manual") and row["tidal_id"] is not None:
+            try:
+                st = sync_artist(conn, catalog, row, collabs=True)
+                disco.record_tidal(conn, row, "ok", st["own"])
+                folded = disco.fold_into_tidal(conn, row["id"])
+                conn.commit()
+                if folded:
+                    print(f"{row['name']}: {folded} release(s) Tidal now lists too were folded into Tidal's")
+            except GatePaused as p:
+                conn.rollback()
+                print(f"gate paused until {p.until.isoformat()}: {p.reason}")
+                return EXIT_PAUSED
+            except Exception as exc:
+                conn.rollback()
+                disco.record_tidal(conn, row, "error", error=f"{type(exc).__name__}: {str(exc)[:150]}")
+                conn.commit()
+                print(f"{row['name']}: Tidal failed ({type(exc).__name__}); MusicBrainz and YouTube Music go on")
+            row = _artist_by_name(conn, name)
+        plan = disco.plan_artist(conn, row, mb, ytm, given=given, tidal_preview=not args.execute)
+        if args.execute:
+            disco.apply(conn, plan)
+        out = disco.report_lines(plan, detail=not args.brief)
+        lines += out
+        print("\n".join(out), flush=True)
+        failed += any(p.state == "error" for p in plan.pins.values())
+    if args.report:
+        try:
+            with open(args.report, "x", encoding="utf-8") as f:   # never replaces an existing file
+                f.write("\n".join(lines))
+        except FileExistsError:
+            print(f"sync-catalog: {args.report} already exists; not overwriting it", file=sys.stderr)
+            return 2
+        print(f"sync-catalog: report written to {args.report}")
+    if not args.execute:
+        print("sync-catalog: dry run, nothing written; add --execute to write it")
+    return 1 if failed else 0
+
+
 def cmd_sync_catalog(args, conn) -> int:
+    if args.providers != ["tidal"] or args.sample or args.execute:
+        return cmd_discography(args, conn)
     if not args.all and not args.artist:
         print("sync-catalog: give --artist NAME (repeatable) or --all", file=sys.stderr)
         return 2
@@ -2831,6 +2929,15 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--interval", type=_positive_float, default=2.0)
     s.add_argument("--burst", type=_at_least_one, default=3)
     s.add_argument("--force", action="store_true", help="re-sync artists synced within 7 days, ignoring the cache")
+    s.add_argument("--providers", type=_providers, default=["tidal"], metavar="tidal,mb,ytm",
+                   help="with mb and/or ytm: the three-provider discography (dry run unless --execute)")
+    s.add_argument("--execute", action="store_true", help="write the three-provider discography")
+    s.add_argument("--sample", type=_at_least_one, default=0, metavar="N",
+                   help="also N artists spread over the library (for the dry-run report)")
+    s.add_argument("--mbid", help="MusicBrainz artist id to use (one --artist only)")
+    s.add_argument("--ytm-channel", help="YouTube Music channel id to use (one --artist only)")
+    s.add_argument("--report", metavar="FILE.md", help="also write the report to a new file")
+    s.add_argument("--brief", action="store_true", help="counts only, no release lines")
     s.set_defaults(fn=cmd_sync_catalog)
 
     cov = sub.add_parser("covers", help="album art ids from Tidal").add_subparsers(dest="sub", required=True)

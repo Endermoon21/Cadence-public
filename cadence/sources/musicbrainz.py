@@ -3,7 +3,7 @@
 MusicBrainz asks for an identifying User-Agent and at most one request per second; both are enforced here (the agent
 names the program only: no personal address is sent).
 Responses are cached in `catalog_cache` (`mb:artist:{norm}`, `mb:artistsrch:{norm}`, `mb:aliases:{mbid}`, `mb:rg:{mbid}`,
-`mb:relsearch:...`, `mb:reltracks:{mbid}`). The opener, sleep and clock
+`mb:relsearch:...`, `mb:reltracks:{mbid}`, `mb:discog:{mbid}`). The opener, sleep and clock
 are injectable so tests never touch the network."""
 from __future__ import annotations
 
@@ -234,3 +234,45 @@ class MusicBrainz:
                 break
         self._store(key, sorted(titles))
         return titles
+
+    def artist_discography(self, mbid: str) -> list[dict]:
+        """The artist's official releases folded into their release groups, for the three-provider discography:
+        [{mbid, title, primary_type, secondary_types, first_release_date, barcodes, track_counts, releases}], where mbid
+        is the release group's, barcodes the digits of every barcode its official releases carry, track_counts each
+        release's track total (all media) and releases their mbids. Bootlegs, promos and pseudo-releases are left out
+        (the browse asks for status=official), and so are groups the artist is not credited on (the browse follows the
+        release's artist credit). One request per 100 releases, at most MAX_PAGES; an empty answer is not cached."""
+        if not _MBID.fullmatch(mbid or ""):
+            raise ValueError("not a MusicBrainz artist id")
+        key = f"mb:discog:{mbid}"
+        if hit := self._cached(key):
+            return hit
+        groups: dict[str, dict] = {}
+        for page in range(MAX_PAGES):
+            data = self._get("release", {"artist": mbid, "status": "official", "inc": "release-groups+media",
+                                         "limit": PAGE_SIZE, "offset": page * PAGE_SIZE})
+            releases = [r for r in data.get("releases") or [] if isinstance(r, dict)]
+            for r in releases:
+                rg = r.get("release-group")
+                if not isinstance(rg, dict) or not _MBID.fullmatch(str(rg.get("id", ""))) or not rg.get("title"):
+                    continue
+                g = groups.setdefault(rg["id"], {
+                    "mbid": rg["id"], "title": str(rg["title"]), "primary_type": rg.get("primary-type") or "",
+                    "secondary_types": [str(t) for t in rg.get("secondary-types") or [] if isinstance(t, str)],
+                    "first_release_date": rg.get("first-release-date") or "", "barcodes": [], "track_counts": [],
+                    "releases": []})
+                if _MBID.fullmatch(str(r.get("id", ""))):
+                    g["releases"].append(r["id"])
+                code = "".join(ch for ch in str(r.get("barcode") or "") if ch.isdigit())
+                if code and code not in g["barcodes"]:
+                    g["barcodes"].append(code)
+                media = [m for m in r.get("media") or [] if isinstance(m, dict)]
+                n = sum(m["track-count"] for m in media if isinstance(m.get("track-count"), int))
+                if n > 0:
+                    g["track_counts"].append(n)
+            if not releases or (page + 1) * PAGE_SIZE >= int(data.get("release-count") or 0):
+                break
+        out = sorted(groups.values(), key=lambda g: (g["first_release_date"] or "9999", g["title"].casefold()))
+        if out:
+            self._store(key, out)
+        return out
