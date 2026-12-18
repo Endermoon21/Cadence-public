@@ -522,3 +522,18 @@ def test_find_candidate_forward_passes_only_the_job_and_the_release(seeded):
                   headers={"origin": "http://evil.example"}).status_code == 403
     js = c.get("/static/add-album.js").text
     assert "/add/find/candidate" in js and "Check the folders against this release" in js
+
+
+def test_catalogue_note_says_why_a_source_did_not_answer(seeded):
+    class Why(_FakeServe):
+        def get(self, path, params=None, timeout=10):
+            self.calls.append((path, dict(params or {})))
+            return 200, {"results": [], "sources": {"musicbrainz": "error", "ytm": "error", "tidal": "ok"},
+                         "why": {"musicbrainz": "HTTP 503", "ytm": "<script>x</script>"}}
+    c = TestClient(create_app(seeded, serve_link=Why()))
+    html = c.get("/add/catalog", params={"q": "harvest"}).text
+    assert "MusicBrainz did not answer (HTTP 503)" in html and "<script>x" not in html
+    assert "YouTube Music did not answer (&lt;script&gt;x&lt;/script&gt;)" in html
+    old = _FakeServe()                                                   # a serve without `why` reads as before
+    html = TestClient(create_app(seeded, serve_link=old)).get("/add/catalog", params={"q": "harvest"}).text
+    assert "YouTube Music was slow." in html

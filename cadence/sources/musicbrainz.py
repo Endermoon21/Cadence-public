@@ -44,8 +44,21 @@ TIMEOUT = 20
 PAGE_SIZE = 100
 MAX_PAGES = 10
 TRANSIENT = (429, 502, 503, 504)  # worth one more try; anything else is a real answer
-RETRIES = 1
-RETRY_WAIT = 1.5  # seconds
+RETRIES = 2
+RETRY_WAIT = 1.5  # seconds; the wait grows with each retry (1.5, 3), or is MusicBrainz's own Retry-After when it sends one
+MAX_RETRY_AFTER = 8.0
+
+
+def _retry_wait(err: urllib.error.HTTPError, attempt: int) -> float:
+    """How long to wait before asking again: the server's Retry-After (whole seconds, at most MAX_RETRY_AFTER), else a wait
+    that grows with each retry."""
+    try:
+        asked = float((err.headers or {}).get("Retry-After", ""))
+    except (TypeError, ValueError, AttributeError):
+        asked = None
+    if asked is not None and 0 <= asked <= 3600:
+        return min(max(asked, RETRY_WAIT), MAX_RETRY_AFTER)
+    return RETRY_WAIT * (attempt + 1)
 
 
 class MusicBrainz:
@@ -75,7 +88,7 @@ class MusicBrainz:
             except urllib.error.HTTPError as e:  # MusicBrainz sheds load with short 503s: wait a moment and ask once more
                 if e.code not in TRANSIENT or attempt == RETRIES:
                     raise
-                self._sleep(RETRY_WAIT * (attempt + 1))
+                self._sleep(_retry_wait(e, attempt))
         try:
             return json.loads(resp.read().decode("utf-8"))
         finally:
@@ -93,11 +106,17 @@ class MusicBrainz:
     def _store(self, key: str, obj) -> None:
         if self.conn is None:
             return
-        self.conn.execute(
-            "INSERT INTO catalog_cache(key, fetched_at, body) VALUES (?, datetime('now'), ?) "
-            "ON CONFLICT(key) DO UPDATE SET fetched_at = excluded.fetched_at, body = excluded.body",
-            (key, json.dumps(obj)))
-        self.conn.commit()
+        try:
+            self.conn.execute(
+                "INSERT INTO catalog_cache(key, fetched_at, body) VALUES (?, datetime('now'), ?) "
+                "ON CONFLICT(key) DO UPDATE SET fetched_at = excluded.fetched_at, body = excluded.body",
+                (key, json.dumps(obj)))
+            self.conn.commit()
+        except sqlite3.Error:  # the cache is a courtesy: an answer MusicBrainz gave is not lost because the ledger is busy
+            try:
+                self.conn.rollback()
+            except sqlite3.Error:
+                pass
 
     def search_artists(self, name: str) -> list[dict]:
         """[{mbid, name, disambiguation, score}] best score first (MusicBrainz's own order)."""

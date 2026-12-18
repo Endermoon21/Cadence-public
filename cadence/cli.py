@@ -1921,6 +1921,8 @@ def cmd_serve(args, conn) -> int:
                   card_builder=CardBuild(), finder=AlbumFinder(tidal_add), suggester=_suggester(tidal_add),
                   trash_root=os.environ.get("CADENCE_TRASH") or None,
                   discography=functools.partial(fetch_discography, quality=args.quality if args.quality in LOSSLESS else "LOSSLESS"))
+    if inbox.suggester is not None:
+        inbox.suggester.log = inbox.log   # a catalogue that fails to answer a suggestion is named in serve's log
     httpd = serve(inbox, args.bind, args.port)
     print(f"serve: listening on http://{args.bind}:{httpd.server_address[1]}"
           + ("" if notifier else " (no ntfy configured: approve with `cadence requests --approve ID`)"), flush=True)
