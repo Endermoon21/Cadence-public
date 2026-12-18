@@ -1,5 +1,8 @@
 # Deploying Cadence to Unraid
 
+> Setting up a **new** server (any Linux host with Docker)? Use `deploy/install.sh`: see [INSTALL.md](INSTALL.md). This page is
+> about releasing new code to the existing Unraid install.
+
 One command, from a checkout on the Mac (or any machine that can `ssh` to Unraid (set `CADENCE_DEPLOY_HOST`, e.g. `root@192.168.1.10`, or put it in `~/.config/cadence-deploy/config`) without a prompt):
 
 ```sh

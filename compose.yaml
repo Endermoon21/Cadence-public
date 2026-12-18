@@ -1,0 +1,146 @@
+# Cadence on any Docker host. Normally started by deploy/install.sh, which writes .env and the folders this file uses;
+# see docs/INSTALL.md. By hand: `docker compose up -d --build` once .env exists.
+#
+#   serve  the request API, ntfy approve buttons, downloads, card page          :8765
+#   web    the koi-pond web UI (read-only on the library)                        :8484
+#   jobs   backups, the nightly scan, release watcher, digest, health alerts
+#   gluetun + slskd   Soulseek behind a VPN kill switch, only with --profile soulseek
+#
+# All of them bind to CADENCE_BIND (default 127.0.0.1). The web UI has no login: bind it to a LAN or Tailscale
+# address only, never the public internet.
+name: cadence
+
+x-cadence: &cadence
+  build:
+    context: .
+  image: cadence:local
+  user: "${CADENCE_UID:-1000}:${CADENCE_GID:-1000}"
+  init: true
+  restart: unless-stopped
+  env_file: .env
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "3"}
+
+x-env: &env
+  TZ: ${CADENCE_TZ:-UTC}
+  CADENCE_DB: /data/cadence.db
+  CADENCE_LIBRARY: /library
+  CADENCE_STAGING: /staging
+  CADENCE_TRASH: /trash
+  CADENCE_PODCASTS: /podcasts
+  CADENCE_DSD_DIR: /dsd
+  CADENCE_TIDAL_TOKEN: /secrets/token.json
+  CADENCE_SLSKD_DOWNLOADS: /slskd-downloads
+
+services:
+  serve:
+    <<: *cadence
+    command: ["python", "-m", "cadence", "serve", "--bind", "0.0.0.0", "--port", "8765"]
+    environment: *env
+    volumes:
+      - ${CADENCE_LIBRARY_DIR:-${CADENCE_ROOT}/music}:/library
+      - ${CADENCE_ROOT}/data:/data
+      - ${CADENCE_ROOT}/secrets:/secrets
+      - ${CADENCE_STAGING_DIR:-${CADENCE_ROOT}/staging}:/staging
+      - ${CADENCE_TRASH_DIR:-${CADENCE_ROOT}/trash}:/trash
+      - ${CADENCE_PODCASTS_DIR:-${CADENCE_ROOT}/podcasts}:/podcasts
+      - ${CADENCE_DSD_HOST_DIR:-${CADENCE_ROOT}/music-dsd}:/dsd
+      - ${CADENCE_SLSKD_DOWNLOADS_DIR:-${CADENCE_ROOT}/slskd/downloads}:/slskd-downloads:ro
+    ports:
+      - "${CADENCE_BIND:-127.0.0.1}:${CADENCE_SERVE_PORT:-8765}:8765"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  web:
+    <<: *cadence
+    command: ["python", "-m", "cadence.web", "--host", "0.0.0.0", "--port", "8484"]
+    environment:
+      <<: *env
+      CADENCE_SERVE_URL: http://serve:8765
+    volumes:
+      - ${CADENCE_LIBRARY_DIR:-${CADENCE_ROOT}/music}:/library:ro
+      - ${CADENCE_ROOT}/data:/data
+      - ${CADENCE_ROOT}/secrets:/secrets
+      - ${CADENCE_STAGING_DIR:-${CADENCE_ROOT}/staging}:/staging
+      - ${CADENCE_TRASH_DIR:-${CADENCE_ROOT}/trash}:/trash
+      - ${CADENCE_PODCASTS_DIR:-${CADENCE_ROOT}/podcasts}:/podcasts
+      - ${CADENCE_DSD_HOST_DIR:-${CADENCE_ROOT}/music-dsd}:/dsd
+      - ${CADENCE_SLSKD_DOWNLOADS_DIR:-${CADENCE_ROOT}/slskd/downloads}:/slskd-downloads:ro
+    ports:
+      - "${CADENCE_BIND:-127.0.0.1}:${CADENCE_WEB_PORT:-8484}:8484"
+    depends_on:
+      serve: {condition: service_healthy}   # serve migrates the ledger first; the web UI only reads it
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8484/healthz', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  jobs:
+    <<: *cadence
+    command: ["cadence-scheduler"]
+    environment:
+      <<: *env
+      CADENCE_HEALTH_URL: http://serve:8765
+    volumes:
+      - ${CADENCE_LIBRARY_DIR:-${CADENCE_ROOT}/music}:/library:ro
+      - ${CADENCE_ROOT}/data:/data
+      - ${CADENCE_ROOT}/secrets:/secrets
+      - ${CADENCE_STAGING_DIR:-${CADENCE_ROOT}/staging}:/staging
+      - ${CADENCE_TRASH_DIR:-${CADENCE_ROOT}/trash}:/trash
+      - ${CADENCE_PODCASTS_DIR:-${CADENCE_ROOT}/podcasts}:/podcasts
+      - ${CADENCE_DSD_HOST_DIR:-${CADENCE_ROOT}/music-dsd}:/dsd
+      - ${CADENCE_SLSKD_DOWNLOADS_DIR:-${CADENCE_ROOT}/slskd/downloads}:/slskd-downloads:ro
+    depends_on:
+      serve: {condition: service_healthy}
+
+  # --- Soulseek fallback, only with `--profile soulseek` (install.sh --with-soulseek) --------------------------------
+  # slskd shares gluetun's network, so every Soulseek packet leaves through the VPN and nothing else can: if the tunnel
+  # is down, slskd has no network at all. The VPN account details go in secrets/gluetun.env (see docs/INSTALL.md).
+  gluetun:
+    profiles: [soulseek]
+    image: qmcgaw/gluetun:v3.41.3
+    restart: unless-stopped
+    cap_add: [NET_ADMIN]
+    devices: ["/dev/net/tun:/dev/net/tun"]
+    env_file: ${CADENCE_ROOT}/secrets/gluetun.env
+    environment:
+      VPN_SERVICE_PROVIDER: ${VPN_SERVICE_PROVIDER:-mullvad}
+      VPN_TYPE: wireguard
+      SERVER_COUNTRIES: ${VPN_SERVER_COUNTRIES:-USA}
+      HTTP_CONTROL_SERVER_AUTH_CONFIG_FILEPATH: /gluetun/auth/config.toml
+    volumes:
+      - ${CADENCE_ROOT}/secrets/gluetun-auth.toml:/gluetun/auth/config.toml:ro
+    ports:
+      - "${CADENCE_BIND:-127.0.0.1}:5030:5030"   # the slskd web UI
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+
+  slskd:
+    profiles: [soulseek]
+    image: slskd/slskd:0.26.1
+    restart: unless-stopped
+    network_mode: "service:gluetun"
+    user: "${CADENCE_UID:-1000}:${CADENCE_GID:-1000}"
+    env_file: ${CADENCE_ROOT}/secrets/slskd.env
+    environment:
+      SLSKD_HTTP_PORT: "5030"
+      SLSKD_DOWNLOADS_DIR: /downloads
+      SLSKD_INCOMPLETE_DIR: /incomplete
+      SLSKD_REMOTE_CONFIGURATION: "false"
+    volumes:
+      - ${CADENCE_ROOT}/slskd/app:/app
+      - ${CADENCE_ROOT}/slskd/downloads:/downloads
+      - ${CADENCE_ROOT}/slskd/incomplete:/incomplete
+    depends_on:
+      gluetun: {condition: service_healthy}
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}

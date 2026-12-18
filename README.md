@@ -46,12 +46,16 @@ Cadence is a personal project that grew out of running a large FLAC library on a
 |---|---|
 | `cadence/` | the package: `cli`, `sources/` (the only Tidal/MusicBrainz imports), `gate/`, `identity/`, `catalog/`, `fetch/`, `ledger/`, `card/`, `assist/`, `inbox/`, `web/` |
 | `tests/` | ~1,000 tests with fakes; no live network |
-| `deploy/` | scripts for the server (`cadence/`, `slskd/`) and the Mac card-sync agent (`mac/`) |
+| `deploy/` | `install.sh` + `docker/` (new-server install, with `compose.yaml` and `Dockerfile` at the top), scripts for the Unraid server (`cadence/`, `slskd/`) and the Mac card-sync agent (`mac/`) |
 | `docs/` | [PROJECT.md](docs/PROJECT.md) (full reference), [FALLBACK_SPEC.md](docs/FALLBACK_SPEC.md), [PRODUCTION.md](docs/PRODUCTION.md), [FIIO.md](docs/FIIO.md), [HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md), [LOCAL_MODEL.md](docs/LOCAL_MODEL.md), `archive/` (older snapshots) |
 | `m1/`, `spikes/` | the library-scan script and early experiments |
 | `DESIGN.md` | the original design document (partly historical) |
 
-## Setup
+## Install on a server
+
+With Docker on any Linux host: `git clone` this repo and run `deploy/install.sh --library /path/to/music`. It builds the image, creates the ledger and starts the API, the web UI and the scheduled jobs. See [docs/INSTALL.md](docs/INSTALL.md). (The Unraid-specific release scripts are in [docs/DEPLOY.md](docs/DEPLOY.md).)
+
+## Setup (development)
 
 Needs Python 3.11+ and ffmpeg.
 

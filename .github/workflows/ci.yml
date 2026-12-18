@@ -18,3 +18,18 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: pip install -e '.[dev,web]'
       - run: python -m pytest -q
+
+  docker-install:
+    # The new-server path: deploy/install.sh builds the real image and starts serve, web and jobs.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: mkdir -p "$RUNNER_TEMP/music" && deploy/install.sh --root "$RUNNER_TEMP/cadence" --library "$RUNNER_TEMP/music"
+      - run: |
+          curl -fsS http://127.0.0.1:8765/healthz
+          curl -fsS http://127.0.0.1:8484/healthz
+          docker compose exec -T serve ffmpeg -version | head -1
+          docker compose exec -T serve python -m cadence report
+          deploy/install.sh --no-build   # a second run changes nothing and stays healthy
+      - if: failure()
+        run: docker compose ps -a && docker compose logs --tail 80
