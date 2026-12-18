@@ -147,6 +147,45 @@ def test_isrc_mismatch_is_a_miss_and_a_case_variant_is_not(flac, aac, dirs, tmp_
     assert res["placed"] == 1
 
 
+def tagged_many(flac_bytes, tmp_path, isrcs):
+    p = tmp_path / "multi.flac"
+    p.write_bytes(flac_bytes)
+    t = mutagen.flac.FLAC(p)
+    t["ISRC"] = isrcs
+    t.save()
+    return p.read_bytes()
+
+
+@needs_ffmpeg
+def test_a_file_with_several_isrcs_is_accepted_when_any_one_is_the_planned_one(flac, aac, dirs, tmp_path):
+    conn, a = seed(1)
+    fb = FakeFallback("orpheus", gives(tagged_many(flac, tmp_path, ["GBXXX0000001", f"{ISRC[:-1]}1"])))
+    res, _ = lossy_run(conn, aac, dirs, [fb])
+    assert res["placed"] == 1
+
+
+@needs_ffmpeg
+def test_a_file_with_several_isrcs_none_the_planned_one_is_a_miss_naming_them_all(flac, aac, dirs, tmp_path):
+    conn, a = seed(1)
+    fb = FakeFallback("orpheus", gives(tagged_many(flac, tmp_path, ["GBXXX0000001", "GBXXX0000002"])))
+    res, _ = lossy_run(conn, aac, dirs, [fb])
+    assert res["no_lossless"] == 1
+    assert "GBXXX0000001; GBXXX0000002" in events(conn, "fetch.fallback_miss")[0][1]["reason"]
+
+
+@needs_ffmpeg
+def test_a_hand_picked_file_with_another_isrc_is_kept_and_says_so(flac, aac, dirs, tmp_path):
+    """Rebel Yell: Tidal planned the remaster's ISRCs, the peer's folder carries the original's."""
+    conn, a = seed(1)
+    fb = FakeFallback("soulseek", gives(tagged(flac, tmp_path, "GBXXX0000001")))
+    fb.lenient = True
+    res, _ = lossy_run(conn, aac, dirs, [fb])
+    assert res["placed"] == 1
+    [(_, data)] = events(conn, "fetch.placed")
+    assert "ISRC mismatch" in data["isrc_warning"]
+    assert mutagen.File(dirs[1] / REL)["isrc"] == [f"{ISRC[:-1]}1"]  # tagged with the plan's, as any placed file
+
+
 @needs_ffmpeg
 @pytest.mark.parametrize("name", ["x.m4a", "x.flac"], ids=["m4a", "aac-bytes-named-flac"])
 def test_non_flac_output_is_a_miss(flac, aac, dirs, name):

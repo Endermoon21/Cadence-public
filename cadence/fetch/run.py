@@ -500,6 +500,18 @@ def _isrc(code: str) -> str:
     return re.sub(r"[\s-]", "", code).upper()
 
 
+def _isrc_mismatch(found, planned: str | None) -> str | None:
+    """Why a file's ISRC tag disagrees with the plan, else None. A file may carry several ISRCs (the tag is
+    multi-valued: an original and a reissue's), so one equal to the planned one is enough; no tag or no planned ISRC is
+    no disagreement."""
+    values = [v.strip() for v in found if v and v.strip()]
+    if not values or not planned:
+        return None
+    if any(_isrc(v) == _isrc(planned) for v in values):
+        return None
+    return f"ISRC mismatch (file {'; '.join(values)}, planned {planned})"
+
+
 def _spectral_miss(path: Path, item: FetchItem, ffmpeg: str) -> None:
     """FallbackMiss when the file's spectrum (a FLAC's, or a DSD file's) has a lossy encoder's cutoff (spectral.py): a
     transcode, not lossless."""
@@ -544,21 +556,24 @@ def _artist_aliases(conn: sqlite3.Connection, artist_id: int) -> list[str]:
 def _accept(item: FetchItem, name: str, acq: Acquired, staging: Path, frel: str, ffmpeg: str | None,
             spectral_check: bool = False, lenient: bool = False, aliases=()) -> tuple[Path, dict]:
     """Vet what a fallback produced: a FLAC mutagen can open, whose ISRC tag (if it has one and the plan has one)
-    agrees, that decodes and has the planned length, and (`spectral_check`, on for Soulseek) whose spectrum has no lossy
+    has a value that agrees, that decodes and has the planned length, and (`spectral_check`, on for Soulseek) whose spectrum has no lossy
     cutoff. Verification is mandatory here, whatever `verify` says. The file is copied to staging (never moved) before
-    it is tagged. `lenient` (a folder the owner picked by hand): the length may be off by max(8 s, 6 %), and a spectral
-    cutoff is recorded (acq.detail["flagged"]) instead of rejecting. Soulseek files (`name`) are also compared with the
+    it is tagged. `lenient` (a folder the owner picked by hand): the length may be off by max(8 s, 6 %), a spectral
+    cutoff is recorded (acq.detail["flagged"]) instead of rejecting, and so is an ISRC mismatch (acq.detail["isrc_warning"]:
+    the owner's pick is the better evidence; a remaster carries other ISRCs than the plan's). Soulseek files (`name`) are also compared with the
     planned track by their own tags once they decode and have the length (`aliases`: the artist's other names): a title tag
     that is clearly another song is a FallbackMiss; with `lenient` only acq.detail["tag_warning"] says so. Returns (staged
     path, file facts) or raises FallbackMiss/FetchError."""
     if acq.path.suffix.lower() != ".flac":
         raise FallbackMiss("not FLAC")
     try:
-        found = (mutagen.flac.FLAC(acq.path).get("isrc") or [""])[0].strip()  # read before _tag overwrites it
+        found = list(mutagen.flac.FLAC(acq.path).get("isrc") or [])  # read before _tag overwrites it
     except Exception:
         raise FallbackMiss("not FLAC") from None
-    if found and item.isrc and _isrc(found) != _isrc(item.isrc):
-        raise FallbackMiss(f"ISRC mismatch (file {found}, planned {item.isrc})")
+    if mismatch := _isrc_mismatch(found, item.isrc):
+        if not lenient:
+            raise FallbackMiss(mismatch)
+        acq.detail["isrc_warning"] = mismatch  # a hand-picked file is kept (a remaster has other ISRCs); the placed event says so
     if not ffmpeg:
         raise _ToolingMiss("ffmpeg not found: fallback files are always verified")
     p = Path(frel)
