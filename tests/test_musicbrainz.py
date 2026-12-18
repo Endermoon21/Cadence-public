@@ -205,3 +205,32 @@ def test_cli_flag_is_off_by_default_and_wires_the_tiebreak(env, monkeypatch, cap
     out = capsys.readouterr().out
     assert built == [1] and "mb-overlap 3/3" in out
     assert 'set-tidal "Arsenal" 12 (musicbrainz tiebreak)' in out
+
+
+def test_a_busy_musicbrainz_is_retried_twice_waiting_as_long_as_it_asks():
+    import email.message
+    import urllib.error
+
+    def busy(retry_after=None):
+        h = email.message.Message()
+        if retry_after is not None:
+            h["Retry-After"] = retry_after
+        return urllib.error.HTTPError("https://musicbrainz.org/ws/2/artist/", 503, "busy", h, None)
+
+    calls, waits = [], []
+
+    def opener(req, timeout=None):
+        calls.append(1)
+        if len(calls) < 3:
+            raise busy("4" if len(calls) == 1 else None)
+        return _Resp(json.dumps({"artists": [{"id": MBID, "name": "Arsenal", "score": 100}]}).encode())
+    mb = MusicBrainz(None, opener=opener, sleep=waits.append, clock=lambda: 0.0)
+    assert [a["mbid"] for a in mb.search_artists("Arsenal")] == [MBID]
+    assert len(calls) == 3 and waits == [4.0, 3.0]          # Retry-After of 4 s, then the growing default (1.5 * 2)
+
+    calls.clear(), waits.clear()
+    mb = MusicBrainz(None, opener=lambda req, timeout=None: calls.append(1) or (_ for _ in ()).throw(busy("999")),
+                     sleep=waits.append, clock=lambda: 0.0)
+    with pytest.raises(urllib.error.HTTPError):
+        mb.search_artists("Arsenal")
+    assert len(calls) == 3 and waits == [8.0, 8.0]          # a huge Retry-After is capped

@@ -162,3 +162,77 @@ def test_serve_get_suggest_needs_the_key_and_answers_json(tmp_path):
         assert e.value.code == 503
     finally:
         httpd.shutdown()
+
+
+def test_a_failing_source_is_named_with_a_safe_reason_and_logged_but_never_memoised():
+    import urllib.error
+    logged = []
+
+    def http503(*a):
+        raise urllib.error.HTTPError("https://musicbrainz.org/ws/2/artist?token=SECRET", 503, "Service Unavailable", {}, None)
+
+    def refused(*a):
+        raise urllib.error.URLError(ConnectionRefusedError("boom token=SECRET"))
+
+    def broken(*a):
+        raise ValueError("bad json at https://x/?key=SECRET")
+    s = Suggester({"musicbrainz": http503, "ytm": refused, "tidal": broken, "other": lambda *a: []}, log=logged.append)
+    code, out = s.suggest("album", "harvest")
+    assert code == 200
+    assert out["sources"] == {"musicbrainz": "error", "ytm": "error", "tidal": "error", "other": "ok"}
+    assert out["why"] == {"musicbrainz": "HTTP 503", "ytm": "URLError (ConnectionRefusedError)", "tidal": "ValueError"}
+    assert sorted(logged) == ["suggest musicbrainz (album): HTTP 503", "suggest tidal (album): ValueError",
+                              "suggest ytm (album): URLError (ConnectionRefusedError)"]
+    assert "SECRET" not in repr(out) + repr(logged)
+    assert "cached" not in s.suggest("album", "harvest")[1]                         # a failed answer is asked again
+    s2 = Suggester({"musicbrainz": lambda *a: [{"title": "Harvest", "artist": "Neil Young"}]})
+    assert "why" not in s2.suggest("album", "harvest")[1]
+
+
+def test_a_log_that_raises_never_breaks_a_suggestion():
+    def boom(*a):
+        raise RuntimeError("x")
+    s = Suggester({"musicbrainz": boom}, log=lambda m: 1 / 0)
+    assert s.suggest("album", "harvest")[1]["sources"] == {"musicbrainz": "error"}
+
+
+def test_a_busy_ledger_does_not_lose_an_answer_musicbrainz_or_youtube_music_gave():
+    import json
+    import sqlite3
+
+    from cadence.sources.musicbrainz import MusicBrainz
+    from cadence.sources.ytm import YtmClient
+
+    class LockedConn:
+        """A ledger whose writes fail the way a busy one does ("database is locked"); reads see no cache."""
+        rolled = 0
+
+        def execute(self, sql, args=()):
+            if sql.lstrip().upper().startswith("INSERT"):
+                raise sqlite3.OperationalError("database is locked")
+            return types.SimpleNamespace(fetchone=lambda: None)
+
+        def commit(self):
+            raise sqlite3.OperationalError("database is locked")
+
+        def rollback(self):
+            self.rolled += 1
+
+    class Resp:
+        def __init__(self, body):
+            self.body = json.dumps(body).encode()
+
+        def read(self):
+            return self.body
+
+    conn = LockedConn()
+    mb = MusicBrainz(conn, opener=lambda req, timeout=None: Resp({"artists": [{"id": "x", "name": "Neil Young", "score": 100}]}),
+                     sleep=lambda s: None)
+    assert [a["name"] for a in mb.search_artists("Neil Young")] == ["Neil Young"]
+
+    class YT:
+        def search(self, q, filter=None, limit=None):
+            return [{"browseId": "MPREb_abcdef", "title": "Harvest", "artists": [{"name": "Neil Young"}]}]
+    yt = YtmClient(YT(), conn=conn, sleep=lambda s: None)
+    assert yt.search_albums("harvest")[0]["title"] == "Harvest"
+    assert conn.rolled == 2

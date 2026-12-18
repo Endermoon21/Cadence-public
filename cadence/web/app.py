@@ -303,7 +303,7 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         from cadence.catalog.ytm_match import sim
         from cadence.identity.normalize import fold, norm_artist
         q, artist, album = _find_args(q, artist, album)
-        ctx = {"rows": [], "error": None, "sources": {}, "off": link is None, "artist": artist, "album": album}
+        ctx = {"rows": [], "error": None, "sources": {}, "why": {}, "off": link is None, "artist": artist, "album": album}
         if link is not None and (q or artist):
             params = {"kind": "album", "limit": 24, "q": album or q or artist, "artist": artist if album else None}
             try:
@@ -325,6 +325,7 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
                 ctx["rows"] = [r for r in rows if r["key"] not in have]
                 ctx["hidden"] = len(rows) - len(ctx["rows"])
                 ctx["sources"] = out.get("sources") or {}
+                ctx["why"] = {k: _clip(v, 60) for k, v in (out.get("why") or {}).items() if isinstance(v, str)}
         resp = templates.TemplateResponse(request, "_add_catalog.html", ctx)
         resp.headers["Cache-Control"] = "no-store"
         return resp

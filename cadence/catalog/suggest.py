@@ -140,13 +140,28 @@ def merge(kind: str, q: str, by_source: dict[str, list[dict]], artist: str | Non
     return keep[:limit]
 
 
+def failure_reason(exc: BaseException) -> str:
+    """Why a source failed, in a few characters that are safe to show and log: "HTTP 503" for an HTTP error (urllib's
+    `code`, requests' `response.status_code`), else the exception's class (and, for a failed connection, its cause's class),
+    e.g. "URLError (TimeoutError)". Never the message: it can hold a URL or a token."""
+    code = getattr(exc, "code", None)
+    if not isinstance(code, int):
+        code = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(code, int) and not isinstance(code, bool):
+        return f"HTTP {code}"
+    cause = getattr(exc, "reason", None) or exc.__cause__
+    name = type(exc).__name__
+    return f"{name} ({type(cause).__name__})" if cause is not None and not isinstance(cause, str) else name
+
+
 class Suggester:
     """`fetchers`: {source: fetch(kind, q, artist, deadline) -> [hit]}, each run in a thread of its own per request.
     `suggest()` answers {"results": [...], "sources": {source: ok | late | busy | skipped | error}}. Complete answers are
     kept in memory for MEMO_TTL_S, so typing back over a word costs nothing."""
 
-    def __init__(self, fetchers: dict[str, Callable], *, clock=time.monotonic, budget: float = BUDGET_S):
-        self.fetchers, self.clock, self.budget = fetchers, clock, budget
+    def __init__(self, fetchers: dict[str, Callable], *, clock=time.monotonic, budget: float = BUDGET_S,
+                 log: Callable[[str], None] | None = None):
+        self.fetchers, self.clock, self.budget, self.log = fetchers, clock, budget, log
         self._memo: OrderedDict[tuple, tuple[float, dict]] = OrderedDict()
         self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(MAX_IN_FLIGHT)
@@ -181,6 +196,7 @@ class Suggester:
         deadline = self.clock() + budget
         found: dict[str, list[dict]] = {}
         states: dict[str, str] = {}
+        why: dict[str, str] = {}
         threads = []
         lock = threading.Lock()
 
@@ -190,8 +206,16 @@ class Suggester:
                 state = "ok"
             except Busy:
                 hits, state = [], "busy"
-            except Exception:  # a source that fails is one less source, never a failed suggestion
+            except Exception as exc:  # a source that fails is one less source, never a failed suggestion
                 hits, state = [], "error"
+                reason = failure_reason(exc)
+                with lock:
+                    why[name] = reason
+                if self.log is not None:
+                    try:
+                        self.log(f"suggest {name} ({kind}): {reason}")
+                    except Exception:
+                        pass
             with lock:
                 if name not in states:  # not already marked late
                     found[name], states[name] = list(hits or []), state
@@ -214,6 +238,8 @@ class Suggester:
                     states[name] = "late"
             snapshot = dict(found)
         out = {"results": merge(kind, q, snapshot, artist, limit), "sources": dict(states)}
+        if why:
+            out["why"] = {k: v for k, v in why.items() if states.get(k) == "error"}
         if all(s == "ok" for s in states.values()):
             with self._lock:
                 self._memo[key] = (self.clock(), out)

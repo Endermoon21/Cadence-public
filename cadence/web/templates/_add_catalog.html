@@ -11,6 +11,6 @@
   {% else %}
     <p class="note notch">No other albums by that name in the catalogues{% if hidden %}: the {{ hidden }} they know {{ 'is' if hidden == 1 else 'are' }} already above{% endif %}.</p>
   {% endif %}
-  {% set slow = [] %}{% for k, v in sources.items() if v in ('late', 'busy', 'error', 'skipped') %}{% if slow.append(SRC.get(k, k) ~ (' was slow' if v in ('late', 'busy') else ' was skipped' if v == 'skipped' else ' did not answer')) %}{% endif %}{% endfor %}
+  {% set slow = [] %}{% for k, v in sources.items() if v in ('late', 'busy', 'error', 'skipped') %}{% if slow.append(SRC.get(k, k) ~ (' was slow' if v in ('late', 'busy') else ' was skipped' if v == 'skipped' else ' did not answer' ~ (' (' ~ why[k] ~ ')' if why.get(k) else ''))) %}{% endif %}{% endfor %}
   {% if slow and not error %}<p class="label srcnote">{{ slow|join(', ') }}. <a href="">Search again</a> for a fuller list.</p>{% endif %}
 </section>

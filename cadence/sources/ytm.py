@@ -121,11 +121,17 @@ class YtmClient:
     def _store(self, key: str, obj) -> None:
         if self.conn is None:
             return
-        self.conn.execute(
-            "INSERT INTO catalog_cache(key, fetched_at, body) VALUES (?, datetime('now'), ?) "
-            "ON CONFLICT(key) DO UPDATE SET fetched_at = excluded.fetched_at, body = excluded.body",
-            (key, json.dumps(obj, default=str)))
-        self.conn.commit()
+        try:
+            self.conn.execute(
+                "INSERT INTO catalog_cache(key, fetched_at, body) VALUES (?, datetime('now'), ?) "
+                "ON CONFLICT(key) DO UPDATE SET fetched_at = excluded.fetched_at, body = excluded.body",
+                (key, json.dumps(obj, default=str)))
+            self.conn.commit()
+        except sqlite3.Error:  # the cache is a courtesy: an answer YouTube Music gave is not lost because the ledger is busy
+            try:
+                self.conn.rollback()
+            except sqlite3.Error:
+                pass
 
     def search_albums(self, query: str, limit: int = SEARCH_LIMIT) -> list[dict]:
         """[{browseId, title, year, type, artists: [{name}]}] in YouTube's order. The cache key has no limit; the
