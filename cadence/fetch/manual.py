@@ -313,8 +313,14 @@ def grab_items(conn: sqlite3.Connection, result_id: int, quality: str,
     return r, [it for _, it in covered]
 
 
+PINNED_MAX_STREAK = 3  # this many files in a row from the picked peer without one placed: the rest of the folder is skipped
+
+
 class PinnedSoulseek:
-    """A fallback that takes exactly the files the owner picked from one peer (no search, no ranking)."""
+    """A fallback that takes exactly the files the owner picked from one peer (no search, no ranking). After
+    PINNED_MAX_STREAK files in a row that were refused by the peer or failed the checks, the rest of the folder is skipped
+    (each as a miss that says why, nothing downloaded): a peer whose daily limit is used up, or whose copies are all
+    damaged, is not worth another twenty downloads."""
     name = "soulseek"
     owns_workdir = False
     lenient = True  # run._try_one/_accept: a hand-picked folder gets a wider length tolerance and no spectral reject
@@ -324,6 +330,19 @@ class PinnedSoulseek:
         self.cancel = cancel  # cancel.py: None never cancels (and `soulseek` is then called exactly as before)
         self.flagged: list[tuple[str, str]] = []  # (target_rel, note) of placed tracks the spectral check flagged
         self.spectral_check = getattr(soulseek, "spectral_check", True)
+        self.streak = 0  # files in a row that did not end up placed (grab_soulseek calls note())
+        self.refused = 0  # of those, files the peer refused or failed to send (not files that arrived and failed the checks)
+
+    def note(self, status: str) -> None:
+        """The outcome of one item: a file that was placed (or is already in the library) ends the streak."""
+        if status in ("placed", "exists", "unrecorded", "flagged"):
+            self.streak = self.refused = 0
+        elif status in ("missed", "failed") and not self.skipping:  # (a skipped file is not another failure of the peer)
+            self.streak += 1
+
+    @property
+    def skipping(self) -> bool:
+        return self.streak >= PINNED_MAX_STREAK
 
     @property
     def disabled(self):
@@ -356,11 +375,17 @@ class PinnedSoulseek:
         f = self.files.get(str(self.cluster_of(item)))
         if f is None:
             raise FallbackMiss("not in the chosen folder")
+        if self.skipping:  # nothing is downloaded, but the miss is logged per file like any other (the reasons are read back)
+            why = (f"it refused or failed to send {self.streak} files in a row (its daily file limit may be used up)"
+                   if self.refused >= self.streak else f"{self.streak} of its files in a row failed the checks")
+            raise FallbackMiss(f"{self.user}: skipped, {why}")
         self.sk._require_vpn()
         path = self._already_downloaded(f)
         if path is None:
             kw = {} if self.cancel is None else {"cancel": self.cancel}
             if failed := self.sk._download(self.user, f, **kw):
+                if failed != "Completed, Cancelled":  # a cancel of ours says nothing about the peer
+                    self.refused += 1
                 raise FallbackMiss(f"{self.user}: {failed}")
             path = self.sk._locate(f["filename"], f["size"], **kw)
         return Acquired(path, f"{self.user}:{f['filename']}", {"username": self.user, "filename": f["filename"],
@@ -466,6 +491,7 @@ def grab_soulseek(conn: sqlite3.Connection, items: list[FetchItem], user: str, f
                       f"{str(exc)[:200]}", {"path": it.target_rel, "recording_id": it.recording_id})
             conn.commit()
         res[status] += 1
+        pinned.note(status)
         if status in ("placed", "unrecorded") and it.album_dir not in dirs:
             dirs.append(it.album_dir)
         out(f"  {status:<9} {it.target('.flac')}" + (f"  {done[1]}" if done and done[1] else ""))
@@ -484,6 +510,8 @@ def grab_soulseek(conn: sqlite3.Connection, items: list[FetchItem], user: str, f
                   {"tracks": [{"path": rel, "note": note} for rel, note in pinned.flagged]})
         conn.commit()
         out(msg)
+    if pinned.skipping:
+        out(f"{user}: {pinned.streak} files in a row were refused or failed; the rest of the folder was skipped")
     result = {**res, "placed_dirs": dirs} if dirs else dict(res)
     if cancelled is not None:
         cancelled.result = result
