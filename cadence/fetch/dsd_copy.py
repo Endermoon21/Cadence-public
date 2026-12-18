@@ -76,9 +76,8 @@ def accept(item: FetchItem, path: Path, staging: Path, ffmpeg: str | None, spect
         raise FallbackMiss("not a readable DSD file") from None
     if str(getattr(audio.info, "compression", "DSD")).upper() != "DSD":
         raise FallbackMiss("DST-compressed DSDIFF (players often cannot play it)")
-    found = (dsd.easy_tags(audio.tags).get("isrc") or [""])[0].strip()
-    if found and item.isrc and run._isrc(found) != run._isrc(item.isrc):
-        raise FallbackMiss(f"ISRC mismatch (file {found}, planned {item.isrc})")
+    if mismatch := run._isrc_mismatch(list(dsd.easy_tags(audio.tags).get("isrc") or []), item.isrc):
+        raise FallbackMiss(mismatch)
     if not ffmpeg:
         raise FallbackMiss("ffmpeg not found: DSD files are always verified")
     staged = staging / ".dsd" / item.target(path.suffix.lower())
