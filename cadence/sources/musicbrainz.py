@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -61,11 +62,36 @@ def _retry_wait(err: urllib.error.HTTPError, attempt: int) -> float:
     return RETRY_WAIT * (attempt + 1)
 
 
+class Gate:
+    """One pace for every MusicBrainz client in this process. MusicBrainz allows about one request a second per IP address
+    and answers requests from an address over that with 503; separate clients (type-ahead, the album finder, the artist
+    lookup, a sync) each kept a pace of their own, so together they could go over. `pace()` reserves the next slot and
+    sleeps until it."""
+
+    def __init__(self, interval: float = MIN_INTERVAL, clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], None] = time.sleep):
+        self.interval, self._clock, self._sleep = interval, clock, sleep
+        self._next = 0.0
+        self._lock = threading.Lock()
+
+    def pace(self) -> None:
+        with self._lock:
+            now = self._clock()
+            at = max(now, self._next)
+            self._next = at + self.interval
+        if at > now:
+            self._sleep(at - now)
+
+
+GATE = Gate()  # the one real pace; a client built with its own opener (tests) keeps a pace of its own
+
+
 class MusicBrainz:
     def __init__(self, conn: sqlite3.Connection | None = None, *, opener: Callable | None = None,
                  sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
-                 interval: float = MIN_INTERVAL, max_age_days: int = 30):
+                 interval: float = MIN_INTERVAL, max_age_days: int = 30, gate: Gate | None = None):
         self.conn = conn
+        self._gate = gate if gate is not None else (GATE if opener is None else None)
         self._opener = opener or urllib.request.urlopen
         self._sleep, self._clock = sleep, clock
         self.interval, self.max_age_days = interval, max_age_days
@@ -73,7 +99,9 @@ class MusicBrainz:
         self.requests = 0
 
     def _get(self, path: str, params: dict) -> dict:
-        if self._last is not None:
+        if self._gate is not None:
+            self._gate.pace()
+        elif self._last is not None:
             wait = self._last + self.interval - self._clock()
             if wait > 0:
                 self._sleep(wait)
@@ -89,6 +117,8 @@ class MusicBrainz:
                 if e.code not in TRANSIENT or attempt == RETRIES:
                     raise
                 self._sleep(_retry_wait(e, attempt))
+                if self._gate is not None:
+                    self._gate.pace()  # a retry is paced too
         try:
             return json.loads(resp.read().decode("utf-8"))
         finally:
