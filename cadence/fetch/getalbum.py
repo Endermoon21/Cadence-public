@@ -477,7 +477,7 @@ def _held(conn, *, wait: bool, on_wait, cancel, artists=None):
 def execute(conn, result: dict, folder_index: int, candidate: int | None = None, *, library, staging, soulseek,
             gate=None, source: str | None = None, override: bool = False, progress=None, out=print, ffmpeg=None,
             wait_for_lock: bool = True, try_fallbacks=None, disk_usage=shutil.disk_usage, musicbrainz=None,
-            cancel=None) -> dict:
+            cancel=None, tidal=None) -> dict:
     """Add the album to the ledger and download the matched files of the folder. Refuses (GetAlbumError) what `preview`
     refuses, and checks the environment before it writes anything (see `_preflight`). Holds the fetch lock for the whole
     run (shared with fetch, upgrade and grab). Returns the summary: release id, counts by status ('placed', 'adopted',
@@ -525,7 +525,8 @@ def execute(conn, result: dict, folder_index: int, candidate: int | None = None,
                 added = addalbum.add_album(conn, release, tracks, art["name"])
             else:
                 added = addalbum.add_external_album(conn, cand["source"], cand["ref"], cand["title"], art["name"],
-                                                    cand["year"], cand["type"], cand["tracks"], identity=art["info"])
+                                                    cand["year"], cand["type"], cand["tracks"], identity=art["info"],
+                                                    tidal=tidal)
             rid, recs = added["release_id"], added["recordings"]
             cluster = {i: conn.execute("SELECT COALESCE(canon_id, id) FROM recording WHERE id = ?", (rec,)).fetchone()[0]
                        for i, rec in enumerate(recs)}

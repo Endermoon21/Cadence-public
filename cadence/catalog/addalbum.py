@@ -122,15 +122,40 @@ def add_album(conn: sqlite3.Connection, release: ReleaseDTO, tracks: list[TrackD
             "recordings": recordings}
 
 
+def match_tidal_artist(conn: sqlite3.Connection, tidal, artist_id: int) -> str | None:
+    """Look a ledger artist up on Tidal by name (sync.resolve_artist: exactly one exact name match is trusted, several are
+    'ambiguous' for the owner to settle, none is 'none') and say in a warning what came of it, or None when it needs no
+    saying. Only an artist with no trusted Tidal id is asked about. Fails soft: Tidal paused, down or slow leaves the
+    artist as it is and the warning says so (`cadence artist set-tidal` or the next sync-catalog can still match it)."""
+    row = conn.execute("SELECT * FROM artist WHERE id = ?", (artist_id,)).fetchone()
+    if row is None or (row["tidal_id"] is not None and row["tidal_match"] in ("auto", "manual")):
+        return None
+    try:
+        sync.resolve_artist(conn, tidal, row)
+    except Exception as exc:
+        conn.rollback()
+        return (f"Tidal could not be asked who {row['name']} is ({type(exc).__name__}): the artist is filed without a "
+                "Tidal id; `cadence artist set-tidal` can match it")
+    state = conn.execute("SELECT tidal_match FROM artist WHERE id = ?", (artist_id,)).fetchone()[0]
+    if state == "auto":
+        return None
+    return (f"{row['name']} has several artists of that name on Tidal: choose one with `cadence artist set-tidal`"
+            if state == "ambiguous" else f"Tidal has no artist named {row['name']}")
+
+
 def add_external_album(conn: sqlite3.Connection, source: str, ref: str, title: str, artist: str, year: str | None,
-                       kind: str | None, tracks: list[dict], musicbrainz=None, identity: dict | None = None) -> dict:
+                       kind: str | None, tracks: list[dict], musicbrainz=None, identity: dict | None = None,
+                       tidal=None) -> dict:
     """Put an album Tidal does not have in the ledger from a YouTube Music (`source` 'ytm') or MusicBrainz ('musicbrainz')
     tracklist: [{title, seconds, number, disc}]. Same return value as `add_album`. The release has no Tidal id and is
     `available = 0`; its tracks have `tidal_id` NULL. Track numbers are the candidate's when positive and unique per disc,
     else the next free one. An artist the ledger does not know by name is looked up in MusicBrainz (`musicbrainz`: a client
     with lookup_artists / artist_aliases; or the `identity` the caller already got from catalog/artistid.py), so a native
     spelling ("山下達郎") joins the artist the ledger has ("Tatsuro Yamashita") instead of becoming a second one; the
-    mbid and aliases are stored. MusicBrainz failing is not an error: `warnings` says so and the name is used as given."""
+    mbid and aliases are stored. MusicBrainz failing is not an error: `warnings` says so and the name is used as given.
+    A NEW artist is also looked up on Tidal (`tidal`: a catalogue with `search_artists`; match_tidal_artist) after the album
+    is written, so that an artist found through YouTube Music or MusicBrainz is not left unmatched on Tidal for good (their
+    Tidal releases could never be fetched). An artist that already existed is left as the owner has it."""
     provider = PROVIDERS.get(source)
     if provider is None:
         raise AlbumAddError(f"{source} cannot identify an album that is added to the ledger")
@@ -208,6 +233,9 @@ def add_external_album(conn: sqlite3.Connection, source: str, ref: str, title: s
     except BaseException:
         conn.rollback()
         raise
+    if created and tidal is not None:  # (after the commit: its own transaction, so a Tidal failure undoes nothing)
+        if warning := match_tidal_artist(conn, tidal, artist_id):
+            warnings.append(warning)
     return {"release_id": rid, "artist_id": artist_id, "artist_created": created and added, "tracks": len(tracks),
             "added": added, "recordings": recordings, "warnings": warnings}
 

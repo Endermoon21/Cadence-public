@@ -2215,6 +2215,9 @@ class _LazyTidal:
     def release_tracks(self, tidal_id: int):
         return self._cat().release_tracks(tidal_id)
 
+    def search_artists(self, query: str):
+        return self._cat().search_artists(query)
+
     def close(self) -> None:
         if self._own and self._conn is not None:
             self._conn.close()
@@ -2391,7 +2394,8 @@ class AlbumFinder:
         try:
             summary = getalbum.execute(conn, result, folder, candidate, library=library, staging=staging, soulseek=fbs[0],
                                        source=source, override=override, progress=progress, out=out,
-                                       musicbrainz=self._mb(conn), cancel=cancel)
+                                       musicbrainz=self._mb(conn), cancel=cancel,
+                                       tidal=_LazyTidal(self.adder, conn) if self.adder is not None else None)
         except Cancelled as exc:
             try:
                 _announce(conn, (exc.result or {}).get("placed_dirs"), out=out)
