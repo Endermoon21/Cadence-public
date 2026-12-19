@@ -407,7 +407,7 @@ def test_link_isrc_fuzzy_and_unmatched():
     add_file(conn, None, "d.flac", "Song", 100)                  # no artist -> not considered
     stats = link_files(conn)
     assert stats == {"files": 3, "isrc": 1, "fuzzy": 1, "unmatched": 1, "ambiguous": 0, "no_longer_matches": 0,
-                     "matched": 2}
+                     "held": 0, "matched": 2}
     a, b, c = (file_row(conn, p) for p in ("a.flac", "b.flac", "c.flac"))
     assert (a["match"], a["match_score"], b["match"], b["match_score"], c["match"]) == (
         "isrc", 1.0, "fuzzy", 0.9, "unmatched")

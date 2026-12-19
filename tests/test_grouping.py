@@ -65,8 +65,8 @@ def test_different_title_or_variant_never_clusters():
 
 
 def test_tolerance_is_measured_from_the_first_member_not_chained():
-    items = [rec(i, dur=d) for i, d in enumerate([200, 202, 203, 204, 207, 208], start=1)]
-    assert cluster_recordings(items) == [[1, 2, 3], [4, 5], [6]]   # 204 starts a new cluster (204-200 > 3); 208-204 > 3
+    items = [rec(i, dur=d) for i, d in enumerate([200, 202, 210, 211, 215, 222], start=1)]
+    assert cluster_recordings(items) == [[1, 2, 3], [4, 5], [6]]   # 211 starts a new cluster (211-200 > 10); 222-211 > 10
     assert cluster_recordings([rec(1, dur=203), rec(2, dur=200)]) == [[1, 2]]   # input order does not matter
 
 
@@ -92,7 +92,7 @@ def test_live_recordings_on_different_release_groups_stay_separate():
 def test_live_recordings_on_editions_of_one_group_merge():
     items = [live(1, ["album|show"], date="2001-01-01"), live(2, ["album|show", "album|best of"], 343, date="2019-01-01")]
     assert cluster_recordings(items) == [[1, 2]]
-    assert cluster_recordings([live(1, ["a|x"]), live(2, ["a|x"], 350)]) == [[1], [2]]      # still needs the 3 s rule
+    assert cluster_recordings([live(1, ["a|x"]), live(2, ["a|x"], 353)]) == [[1], [2]]      # still needs the 10 s rule
     other = [live(1, ["a|x", "a|y"]), live(2, ["a|y"]), live(3, ["a|z"])]                  # one shared group is enough
     assert cluster_recordings(other) == [[1, 2], [3]]
 
@@ -203,7 +203,7 @@ def test_same_isrc_and_title_in_one_group_still_merges_and_plain_titles_are_unto
 
 
 def test_prefix_path_does_not_change_clusters_of_plain_titles_in_the_same_bucket():
-    items = [alb(1, "song", 200), alb(2, "song", 203), alb(3, "song", 204), alb(4, "song", 207)]
+    items = [alb(1, "song", 200), alb(2, "song", 203), alb(3, "song", 211), alb(4, "song", 214)]
     assert cluster_recordings(items) == cluster_recordings([i._replace(albums=frozenset()) for i in items]) \
         == [[1, 2], [3, 4]]
 
@@ -227,11 +227,11 @@ def test_fix_a_prefix_must_be_the_title_of_a_release_in_the_shared_group():
 
 
 def test_fix_b_prefix_path_never_changes_a_cluster_the_old_rule_formed():
-    items = [alb(1, "song", 200), alb(2, "song", 203), alb(3, "song", 204)]       # old rule: [1, 2] and [3]
+    items = [alb(1, "song", 200), alb(2, "song", 203), alb(3, "song", 211)]       # old rule: [1, 2] and [3]
     q = alb(4, "night song", 201)
     assert cluster_recordings(items) == [[1, 2], [3]]
     assert cluster_recordings(items + [q]) == [[1, 2], [3], [4]]    # Q may not join, re-head or split them
-    assert cluster_recordings(items + [q._replace(duration_s=204)]) == [[1, 2], [3, 4]]   # C is a singleton: may pair
+    assert cluster_recordings(items + [q._replace(duration_s=211)]) == [[1, 2], [3, 4]]   # C is a singleton: may pair
 
 
 def test_fix_b_two_singletons_merge_and_prefixed_pairs_work_too():
@@ -294,8 +294,8 @@ def test_narrow_2_both_durations_must_be_at_least_60_seconds():
     assert cluster_recordings([alb(1, "night intro", 60), alb(2, "intro", 61)]) == [[1, 2]]
     assert cluster_recordings([alb(1, "night intro", 59), alb(2, "intro", 60)]) == [[1], [2]]   # one under the floor
     assert cluster_recordings([alb(1, "night intro", 12, isrc="X"), alb(2, "night intro", 12, isrc="x")]) == [[1, 2]]
-    assert cluster_recordings([alb(1, "intro", 12), alb(2, "intro", 16)]) == [[1], [2]]   # the old rules are not touched
-    assert cluster_recordings([alb(1, "intro", 12), alb(2, "intro", 14)]) == [[1, 2]]     # plain titles within 3 s: old rule, no floor
+    assert cluster_recordings([alb(1, "intro", 12), alb(2, "intro", 23)]) == [[1], [2]]   # the old rules are not touched
+    assert cluster_recordings([alb(1, "intro", 12), alb(2, "intro", 14)]) == [[1, 2]]     # plain titles within 10 s: old rule, no floor
 
 
 def test_narrow_3_a_variant_label_alone_is_not_a_title_after_the_prefix():
@@ -401,5 +401,5 @@ def test_r2_does_not_touch_the_album_prefix_pairs_or_their_one_second_tolerance(
     items = [alb(1, "song 2011 remaster", 241), alb(2, "song", 242), alb(3, "song", 243)]
     assert cluster_recordings(items) == [[1], [2, 3]]
     # a new cluster has exactly two members: the marked one takes the closest free partner (lowest id on a tie)
-    items = [alb(1, "song 2011 remaster", 241), alb(2, "song", 243), alb(3, "song", 250)]
+    items = [alb(1, "song 2011 remaster", 241), alb(2, "song", 243), alb(3, "song", 254)]
     assert cluster_recordings(items) == [[1, 2], [3]]

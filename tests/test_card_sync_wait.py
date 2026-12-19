@@ -53,7 +53,8 @@ class WaitRig(Rig):
         e = {"PATH": self.path, "HOME": str(self.home), "CADENCE_VOLUMES": str(self.vols),
              "CADENCE_CARD_LOG": str(self.tmp / "card.log"), "CADENCE_CARD_CONFIG": str(self.config),
              "FAKE_SSH_CALLS": str(self.calls), "FAKE_SSH_ROOT": str(ROOT), "CADENCE_DB": str(self.db),
-             "CADENCE_WAIT_POLL_S": "0.3", "CADENCE_WAIT_RETRY_S": "0", **env}
+             "CADENCE_WAIT_POLL_S": "0.3", "CADENCE_WAIT_RETRY_S": "0",
+             "CADENCE_CARD_RERUN": "1", **env}   # one pass: a failed one would otherwise start again after RERUN_SETTLE_S
         return subprocess.Popen(["/bin/bash", str(SCRIPT)], env=e, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True)
 
@@ -116,7 +117,7 @@ def test_no_answer_in_time_copies_the_saved_ticks(wrig):
     c.close()
     assert p.wait(30) == 0
     assert (wrig.vols / "NO NAME" / "Music" / "Artist" / "Album" / "01.flac").exists()
-    assert "no answer from the FiiO page in 30 min" in wrig.log
+    assert "no answer from the card page in 30 min" in wrig.log
 
 
 def test_removing_the_card_while_it_waits_does_nothing_and_says_so(wrig):

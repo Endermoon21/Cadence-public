@@ -7,7 +7,7 @@ import pytest
 import requests
 
 from cadence import cli
-from cadence.card import fiio, page, picks
+from cadence.card import devices, fiio, page, picks
 from cadence.inbox.server import Inbox, serve
 from cadence.ledger import db
 
@@ -29,6 +29,7 @@ def library(conn):
 def conn(tmp_path):
     c = db.connect(tmp_path / "c.db")
     db.migrate(c)
+    devices.set_device(c, "fiio")  # the default player is the HiBy (480 px covers); these tests are about the FiiO's
     library(c)
     yield c
     c.close()
@@ -125,6 +126,7 @@ def server(tmp_path):
     path = tmp_path / "s.db"
     c = db.connect(path)
     db.migrate(c)
+    devices.set_device(c, "fiio")
     library(c)
     c.close()
     logs = []
@@ -142,7 +144,7 @@ def test_card_page_needs_the_key_once_then_a_cookie(server):
     assert requests.get(f"{base}/card?key=wrong").status_code == 401
     s = requests.Session()
     r = s.get(f"{base}/card?key={KEY}")
-    assert r.status_code == 200 and r.url.endswith("/card") and "FiiO card" in r.text
+    assert r.status_code == 200 and r.url.endswith("/card") and "FiiO Echo Mini card" in r.text
     assert KEY not in s.cookies.get("cadence_ui")
     assert all(KEY not in line for line in logs)  # the key in the address is never logged
     r = s.post(f"{base}/card/pick", json={"scope": "artist", "key": "Her's", "mode": "include"})

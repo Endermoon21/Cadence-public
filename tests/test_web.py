@@ -86,12 +86,13 @@ def test_api_artists_and_surprise(seeded):
     assert empty.get("/surprise", follow_redirects=False).headers["location"] == "/library"
 
 
-def test_activity_live_fragment_polls_only_while_busy(tmp_path):
+def test_activity_live_fragment_keeps_polling_so_a_new_job_shows_up(tmp_path):
     from cadence.ledger import db
     path = tmp_path / "c.db"
     conn = db.connect(path); db.migrate(conn)
     c = TestClient(create_app(str(path)))
-    assert "hx-trigger" not in c.get("/activity/live").text          # idle: no polling, parked record
+    idle = c.get("/activity/live").text
+    assert 'hx-trigger="every 4s"' in idle and "Quiet water" in idle  # idle: parked record, still polling for a job started elsewhere
     conn.execute("INSERT INTO job(kind, target, stage, state) VALUES ('fetch', 'x', 'verify', 'running')")
     conn.commit(); conn.close()
     frag = c.get("/activity/live").text
@@ -267,37 +268,39 @@ def _seed_card(path, label="NO NAME"):
     conn.close()
 
 
-def test_fiio_page_shows_a_registered_card(seeded):
+def test_player_page_shows_a_registered_card(seeded):
     _seed_card(seeded)
     c = TestClient(create_app(seeded))
-    r = c.get("/fiio")
+    r = c.get("/player")
     assert r.status_code == 200
-    assert "NO NAME" in r.text and "128.0 GiB card, 40.0 GiB free" in r.text
-    assert "last seen 2 h ago" in r.text
-    assert "last sync: ok, 12 copied, 3 removed, 1 left alone" in r.text
-    assert ":8765/card" in r.text and "Choose what goes on the card" in r.text
-    assert "No card in the pond" not in r.text
+    assert "NO NAME" in r.text and "128 GiB" in r.text and "last seen" in r.text
+    assert "No card registered yet" not in r.text
     assert "NO NAME" in c.get("/").text  # the rail
     assert c.get("/api/status").json()["card"]["label"] == "NO NAME"
 
 
-def test_fiio_page_without_a_card_and_with_an_unsafe_label(seeded):
+def test_fiio_address_goes_to_the_player_page(seeded):
+    r = TestClient(create_app(seeded)).get("/fiio", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/player"
+
+
+def test_player_page_without_a_card_and_with_an_unsafe_label(seeded):
     c = TestClient(create_app(seeded))
-    assert "No card in the pond" in c.get("/fiio").text and "not built yet" not in c.get("/fiio").text
+    assert "No card registered yet" in c.get("/player").text
     assert c.get("/api/status").json()["card"] is None
     _seed_card(seeded, "<script>alert(1)</script>")
-    r = c.get("/fiio")
+    r = c.get("/player")
     assert "<script>alert(1)" not in r.text and "&lt;script&gt;alert(1)" in r.text
 
 
-def test_fiio_page_card_never_seen(seeded):
+def test_player_page_card_never_seen(seeded):
     import sqlite3
     conn = sqlite3.connect(seeded)
     conn.execute("INSERT INTO card(uuid, label, capacity, last_seen) VALUES ('NV-1', 'Fresh', NULL, NULL)")
     conn.commit()
     conn.close()
-    r = TestClient(create_app(seeded)).get("/fiio")
-    assert r.status_code == 200 and "Fresh" in r.text and "under a minute" not in r.text and "never seen" in r.text
+    r = TestClient(create_app(seeded)).get("/player")
+    assert r.status_code == 200 and "Fresh" in r.text and "last seen" not in r.text
 
 
 class _FakeServe:

@@ -265,7 +265,7 @@ def remaster_year_setup():
               trk(104, "Love 1985", 200, "I5", 5)],
          11: [trk(110, "Alpha", 202, "K1", 1), trk(111, "Beta", 182, "K2", 2), trk(112, "Gamma", 206, "K3", 3),
               trk(113, "Skit", 40, "K4", 4), trk(114, "Love", 200, "K5", 5)],
-         12: [trk(120, "Beta", 190, "D2", 1)]})
+         12: [trk(120, "Beta", 195, "D2", 1)]})   # 13 s from the deluxe Beta: not one of its same-title twins
 
 
 def test_regroup_merges_the_remaster_year_marked_pairs_and_leaves_the_others_apart():
