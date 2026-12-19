@@ -38,13 +38,14 @@ from datetime import datetime, timezone
 
 from cadence.catalog.groups import regroup_artist
 from cadence.catalog.sync import _safe_message, is_own
-from cadence.identity.normalize import norm_artist, norm_title, split_title
+from cadence.identity.normalize import norm_artist, norm_title, remaster_year, split_title
 from cadence.ledger.db import log_event
 from cadence.sources import base as dto
 
 PROVIDERS = ("tidal", "mb", "ytm")
 LABEL = {"tidal": "Tidal", "mb": "MusicBrainz", "ytm": "YouTube Music"}
 SKIP_SECONDARY = {"interview", "spoken word", "audiobook", "audio drama"}
+KEEP_NEW = {"album", "ep", "single"}  # a release only a provider knows is added only as one of these; joins to releases we have are not filtered
 YEAR_SLACK = 1
 TRACK_SLACK = 2
 MIN_OVERLAP = 2
@@ -180,6 +181,19 @@ def same_album(a, b) -> bool:
     return _tracks_close(_FAMILY.get(a.type, ""), a.tracks, b.tracks, always=not same_family)
 
 
+def _reissue_ok(a, b) -> bool:
+    """May two releases of the same title but years apart be one release? Only when a title says it is a reissue (remaster,
+    deluxe, edition), and when it names the year of the reissue, that year is the other release's (or its own)."""
+    for x, y in ((a, b), (b, a)):
+        flags = split_title(x.title or "", None, release=True).flags - {"feat"}
+        if not flags:
+            continue
+        named = remaster_year(x.title or "")
+        if named is None or any(yr is not None and abs(named - yr) <= YEAR_SLACK for yr in (x.year, y.year)):
+            return True
+    return False
+
+
 def match(listing: Listing, haves: list[Have]) -> tuple[Have, str] | None:
     """The release a listing belongs to, and by which rule (barcode | year | title); None when it is new."""
     codes = {c for c in (_code(b) for b in listing.barcodes) if c}
@@ -195,7 +209,7 @@ def match(listing: Listing, haves: list[Have]) -> tuple[Have, str] | None:
             return (h.role != "own", h.type != listing.type, years, tracks, h.id or 0)
         return min(close, key=rank), "year"
     same = [h for h in haves if h.base and h.base == listing.base and h.type == listing.type
-            and variants_agree(h.variant, listing.variant)
+            and variants_agree(h.variant, listing.variant) and _reissue_ok(h, listing)
             and _tracks_close(h.type, listing.tracks, h.tracks, always=True)]
     if len(same) == 1:
         return same[0], "title"
@@ -207,6 +221,7 @@ class Merge:
     known: list = field(default_factory=list)  # [(Listing, Have)] already linked to that release
     attach: list = field(default_factory=list)  # [(Listing, Have, rule)]
     new: list = field(default_factory=list)  # [[Listing, ...]] one new release each, the first one leads
+    left_out: list = field(default_factory=list)  # [Listing] new, but not an album, EP or single
 
 
 def merge(haves: list[Have], listings: list[Listing]) -> Merge:
@@ -225,6 +240,9 @@ def merge(haves: list[Have], listings: list[Listing]) -> Merge:
         else:
             out.attach.append((li, *m))
     for li in pending:
+        if li.type not in KEEP_NEW:
+            out.left_out.append(li)
+            continue
         for group in out.new:
             lead = group[0]
             if not (li.provider == "mb" and lead.provider == "mb") and same_album(lead, li):
@@ -545,7 +563,9 @@ def report_lines(plan: ArtistPlan, detail: bool = True) -> list[str]:
     out.append(f"- Joins known releases: {len(m.attach)}"
                + (" (" + ", ".join(f"{n} by {_RULE[r]}" for r, n in rules.items()) + ")" if rules else "")
                + f"; already linked: {len(m.known)}; new releases: {len(m.new)}"
-               + (f"; left out: {len(plan.skipped)}" if plan.skipped else ""))
+               + (f"; left out: {len(plan.skipped)}" if plan.skipped else "")
+               + (f"; left out by type: {len(m.left_out)} (" + ", ".join(
+                   f"{n} {k}" for k, n in sorted(Counter(li.type for li in m.left_out).items())) + ")" if m.left_out else ""))
     if detail:
         for t_ in t["collabs"]:
             out.append(f"  * Tidal joint release: {t_.title} ({(t_.release_date or '')[:4] or 'no year'}, {t_.type})")
@@ -559,5 +579,7 @@ def report_lines(plan: ArtistPlan, detail: bool = True) -> list[str]:
             out.append(f"  + {lead.title} ({_when(lead)}, {lead.type}{sec}) from {extra}")
         for title, why in plan.skipped:
             out.append(f"  - left out: {title} ({why})")
+        for li in sorted(m.left_out, key=lambda x: (x.date or "9999", x.title.casefold())):
+            out.append(f"  - left out: {li.title} ({_when(li)}, {li.type}; only albums, EPs and singles are added)")
     out.append("")
     return out
