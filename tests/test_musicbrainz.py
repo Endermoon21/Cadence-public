@@ -234,3 +234,30 @@ def test_a_busy_musicbrainz_is_retried_twice_waiting_as_long_as_it_asks():
     with pytest.raises(urllib.error.HTTPError):
         mb.search_artists("Arsenal")
     assert len(calls) == 3 and waits == [8.0, 8.0]          # a huge Retry-After is capped
+
+
+def test_clients_that_share_a_gate_share_one_pace():
+    from cadence.sources.musicbrainz import Gate
+    now, waits = [0.0], []
+    gate = Gate(1.1, clock=lambda: now[0], sleep=waits.append)
+    ok = lambda req, timeout=None: _Resp(json.dumps({"artists": []}).encode())  # noqa: E731
+    a = MusicBrainz(None, opener=ok, gate=gate)
+    b = MusicBrainz(None, opener=ok, gate=gate)       # two clients, as type-ahead and the finder would each open
+    a.search_artists("One"), b.search_artists("Two"), a.search_artists("Three")
+    assert [round(w, 2) for w in waits] == [1.1, 2.2]  # the second and third calls queue behind the first, whoever makes them
+
+
+def test_a_retry_is_paced_by_the_gate_too():
+    import email.message
+    import urllib.error
+    from cadence.sources.musicbrainz import Gate
+    now, waits, calls = [0.0], [], []
+    gate = Gate(1.1, clock=lambda: now[0], sleep=waits.append)
+
+    def opener(req, timeout=None):
+        calls.append(1)
+        if len(calls) == 1:
+            raise urllib.error.HTTPError("https://musicbrainz.org/ws/2/artist/", 503, "busy", email.message.Message(), None)
+        return _Resp(json.dumps({"artists": []}).encode())
+    MusicBrainz(None, opener=opener, gate=gate, sleep=waits.append).search_artists("Arsenal")
+    assert len(calls) == 2 and waits == [1.5, 1.1]    # the retry's own wait, then the gate's slot
