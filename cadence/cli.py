@@ -1054,6 +1054,68 @@ def cmd_artist_identify(args, conn) -> int:
     return 1 if tally["error"] else 0
 
 
+def cmd_artist_match(args, conn) -> int:
+    """Tidal, YouTube Music and MusicBrainz ids for artists that lack one (catalog/artistids.py). Only an exact, single match
+    is ever recorded; anything else is shown (dry run, the default: no ledger write, not even a response cache) or left
+    'ambiguous'. Network: the platforms asked."""
+    from cadence.catalog import artistid, artistids, discography
+    from cadence.sources.ytm import YtmClient
+    if args.artist:
+        row = _artist_by_name(conn, args.artist)
+        if row is None:
+            print(f"artist match: no artist '{args.artist}'", file=sys.stderr)
+            return 1
+        rows = [row]
+    else:
+        rows = [r for r in conn.execute(
+            "SELECT * FROM artist a WHERE (tidal_id IS NULL OR tidal_match NOT IN ('auto', 'manual') "
+            "OR ytm_channel_id IS NULL OR ytm_channel_id = '' OR mbid IS NULL OR mbid = '') "
+            "AND (EXISTS (SELECT 1 FROM file f WHERE f.artist_id = a.id) OR EXISTS "
+            "(SELECT 1 FROM release r WHERE r.artist_id = a.id)) ORDER BY id") if not is_various(r["name"])]
+    if args.limit:
+        rows = rows[:args.limit]
+    wanted = set(args.providers)
+    cache = conn if args.execute else None
+    mb = MusicBrainz(cache) if "mb" in wanted else None
+    ytm = YtmClient(conn=cache) if "ytm" in wanted else None
+    tidal = None
+    if "tidal" in wanted:
+        tidal, code = _tidal_catalog(conn, args, "artist match")
+        if tidal is None:
+            return code
+    print(f"artist match{'' if args.execute else ' (dry run)'}: {len(rows)} artist(s)", flush=True)
+    for n, r in enumerate(rows, 1):
+        tag = f"[{n}/{len(rows)}] {r['id']} {r['name']}:"
+        have = {"tidal": r["tidal_id"] is not None and r["tidal_match"] in ("auto", "manual"),
+                "ytm": bool(r["ytm_channel_id"]), "mb": bool(r["mbid"])}
+        if args.execute:
+            notes = artistids.match_platforms(conn, r["id"], tidal=tidal if not have["tidal"] else None,
+                                              tidal_new=True, ytm=ytm if not have["ytm"] else None,
+                                              mb=mb if not have["mb"] else None)
+            print(f"{tag} " + ("; ".join(notes) if notes else "matched"), flush=True)
+            continue
+        parts = []
+        if tidal is not None and not have["tidal"]:
+            try:
+                exact = [c for c in tidal.search_artists(r["name"]) if norm_artist(c.name) == r["norm_name"]]
+                parts.append("Tidal: " + (", ".join(f"{c.id} '{c.name}'" for c in exact[:4]) or "no exact name")
+                             + (" (would be linked)" if len(exact) == 1 else " (needs a choice)" if exact else ""))
+            except Exception as exc:
+                parts.append(f"Tidal: error {type(exc).__name__}")
+        if ytm is not None and not have["ytm"]:
+            p = discography.ytm_pin(ytm, r, artistids._own_bases(conn, r["id"]))
+            parts.append(f"YouTube Music: {p.state}" + (f" {p.id} ({p.how}, {p.overlap} shared)" if p.id else "")
+                         + (f" {[(c['id'], c['name'], c['overlap']) for c in p.candidates]}" if p.candidates else "")
+                         + (f" {p.error}" if p.error else ""))
+        if mb is not None and not have["mb"]:
+            info, warning = artistid.identify(conn, mb, r["name"])
+            parts.append("MusicBrainz: " + (warning or (f"{info['mbid']} '{info['name']}'" if info else "no single exact artist")))
+        print(f"{tag} " + (" | ".join(parts) or "nothing missing"), flush=True)
+    if not args.execute:
+        print("artist match: dry run, nothing recorded (add --execute)")
+    return 0
+
+
 def cmd_artist_duplicates(args, conn) -> int:
     from cadence.catalog import artistmerge
     groups = artistmerge.suggestions(conn)
@@ -2340,6 +2402,15 @@ class AlbumFinder:
         from cadence.sources.musicbrainz import MusicBrainz
         return MusicBrainz(conn)
 
+    @staticmethod
+    def _ytm(conn):
+        """YouTube Music for matching a new artist's channel (cached in the ledger); None when it cannot be built."""
+        try:
+            from cadence.sources.ytm import YtmClient
+            return YtmClient(conn=conn)
+        except Exception:
+            return None
+
     def _dirs(self) -> tuple[str, str]:
         from cadence.fetch.getalbum import GetAlbumError
         library, staging = os.environ.get("CADENCE_LIBRARY"), os.environ.get("CADENCE_STAGING")
@@ -2395,7 +2466,8 @@ class AlbumFinder:
             summary = getalbum.execute(conn, result, folder, candidate, library=library, staging=staging, soulseek=fbs[0],
                                        source=source, override=override, progress=progress, out=out,
                                        musicbrainz=self._mb(conn), cancel=cancel,
-                                       tidal=_LazyTidal(self.adder, conn) if self.adder is not None else None)
+                                       tidal=_LazyTidal(self.adder, conn) if self.adder is not None else None,
+                                       ytm=self._ytm(conn))
         except Cancelled as exc:
             try:
                 _announce(conn, (exc.result or {}).get("placed_dirs"), out=out)
@@ -3082,6 +3154,17 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--limit", type=_at_least_one, metavar="N", help="ask about at most N artists")
     s.add_argument("--execute", action="store_true", help="record what MusicBrainz says (the default only shows it)")
     s.set_defaults(fn=cmd_artist_identify)
+    s = art.add_parser("match", help="record the Tidal, YouTube Music and MusicBrainz ids of artists that lack one, only "
+                                     "where exactly one candidate is the artist. Dry run unless --execute")
+    s.add_argument("--artist", metavar="NAME", help="only this artist")
+    s.add_argument("--limit", type=_at_least_one, metavar="N", help="at most N artists")
+    s.add_argument("--providers", type=_providers, default=["tidal", "mb", "ytm"],
+                   help="comma list of tidal,mb,ytm (default all three)")
+    s.add_argument("--max-calls", type=_at_least_one, default=150, help="Tidal call budget (default 150)")
+    s.add_argument("--interval", type=_positive_float, default=2.0)
+    s.add_argument("--burst", type=_at_least_one, default=3)
+    s.add_argument("--execute", action="store_true", help="record the matches (the default only shows them)")
+    s.set_defaults(fn=cmd_artist_match)
     art.add_parser("duplicates", help="artists that are probably one (no network), with the merge command to run"
                    ).set_defaults(fn=cmd_artist_duplicates)
     s = art.add_parser("merge", help="move everything of artist FROM (id or exact name) to artist TO and remove FROM: "

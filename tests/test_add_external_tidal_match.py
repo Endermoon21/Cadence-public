@@ -72,3 +72,60 @@ def test_without_a_tidal_catalogue_nothing_changes():
     conn = ledger()
     res = add(conn, None)
     assert row(conn)["tidal_match"] == "none" and res["warnings"] == []
+
+
+# ---- YouTube Music and MusicBrainz ids (catalog/artistids.py) ----
+
+class Ytm:
+    def __init__(self, channels=(), albums=None, error=None):
+        self.channels, self.albums, self.error = list(channels), albums or {}, error
+
+    def search_artists(self, name):
+        if self.error:
+            raise self.error
+        return self.channels
+
+    def artist_albums(self, channel):
+        return self.albums.get(channel, [])
+
+
+def test_a_single_exact_ytm_channel_is_recorded_and_the_rest_are_not_guessed():
+    conn = ledger()
+    res = addalbum.add_external_album(conn, "ytm", "ytm-1", "Led Zeppelin II", "Led Zeppelin", "1969", "album", TRACKS,
+                                      ytm=Ytm([{"channelId": "UC1", "name": "Led Zeppelin"}]))
+    a = row(conn)
+    assert a["ytm_channel_id"] == "UC1" and res["warnings"] == []
+    assert conn.execute("SELECT state, external_id FROM artist_source WHERE provider = 'ytm'").fetchone()[:] == ("ok", "UC1")
+    conn = ledger()
+    res = addalbum.add_external_album(conn, "ytm", "ytm-1", "Led Zeppelin II", "Led Zeppelin", "1969", "album", TRACKS,
+                                      ytm=Ytm([{"channelId": "UC1", "name": "Led Zeppelin"},
+                                               {"channelId": "UC2", "name": "Led Zeppelin"}]))
+    assert not row(conn)["ytm_channel_id"] and "several channels" in res["warnings"][0]
+    assert conn.execute("SELECT state FROM artist_source WHERE provider = 'ytm'").fetchone()[0] == "ambiguous"
+
+
+def test_ytm_down_is_a_warning_and_records_nothing():
+    conn = ledger()
+    res = addalbum.add_external_album(conn, "ytm", "ytm-1", "Led Zeppelin II", "Led Zeppelin", "1969", "album", TRACKS,
+                                      ytm=Ytm(error=RuntimeError("down")))
+    assert not row(conn)["ytm_channel_id"] and "could not be asked" in res["warnings"][0]
+    assert conn.execute("SELECT COUNT(*) FROM artist_source").fetchone()[0] == 0 and res["added"]
+
+
+def test_artist_match_command_dry_run_shows_and_execute_records(monkeypatch, capsys):
+    import argparse
+
+    from cadence import cli
+    conn = ledger()
+    add_artist(conn, "Woob", tidal_id=None, match="none")
+    conn.execute("INSERT INTO release(artist_id, role, title, norm_title, type) VALUES (1, 'own', 'Hum', 'hum', 'album')")
+    conn.commit()
+    monkeypatch.setattr("cadence.sources.ytm.YtmClient", lambda conn=None: Ytm([{"channelId": "UCw", "name": "Woob"}]))
+    args = argparse.Namespace(artist="Woob", limit=None, providers=["ytm"], execute=False, max_calls=1, interval=1.0, burst=1)
+    assert cli.cmd_artist_match(args, conn) == 0
+    out = capsys.readouterr().out
+    assert "UCw" in out and "dry run" in out
+    assert not conn.execute("SELECT ytm_channel_id FROM artist").fetchone()[0]
+    args.execute = True
+    assert cli.cmd_artist_match(args, conn) == 0
+    assert conn.execute("SELECT ytm_channel_id FROM artist").fetchone()[0] == "UCw"
