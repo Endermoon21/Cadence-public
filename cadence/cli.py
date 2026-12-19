@@ -143,6 +143,47 @@ def _sample(conn, n: int) -> list[str]:
     return [rows[int(i * step)]["name"] for i in range(n)]
 
 
+def cmd_discography_cleanup(args, conn) -> int:
+    """`discography-cleanup --artist NAME`: hide the compilations and "other" releases an unfiltered three-provider sync added.
+    A dry run lists them; --execute hides them (hidden_reason 'type_filtered', nothing deleted); --undo shows them again."""
+    from collections import Counter
+
+    from cadence.catalog import discography as disco
+    from cadence.ledger.db import log_event
+    code = 0
+    for name in args.artist:
+        row = _artist_by_name(conn, name)
+        if row is None:
+            print(f"{name}: not in the ledger")
+            code = 1
+            continue
+        if args.undo:
+            n = disco.unhide_filtered(conn, row["id"]) if args.execute else conn.execute(
+                "SELECT COUNT(*) FROM release WHERE artist_id = ? AND hidden_reason = ?",
+                (row["id"], disco.TYPE_FILTERED)).fetchone()[0]
+            print(f"{row['name']}: {n} release(s) {'shown again' if args.execute else 'would be shown again'}")
+            if args.execute:
+                log_event(conn, "catalog.discography", row["name"], f"Showed {n} type-filtered release(s) again", {"n": n})
+                conn.commit()
+            continue
+        found = disco.unwanted_releases(conn, row["id"])
+        kinds = Counter(r["type"] for r in found)
+        print(f"{row['name']}: {len(found)} release(s) to hide"
+              + (" (" + ", ".join(f"{n} {k}" for k, n in sorted(kinds.items())) + ")" if found else ""))
+        if not args.brief:
+            for r in found:
+                print(f"  - {r['title']} ({(r['release_date'] or 'no date')[:10]}, {r['type']})")
+        if args.execute and found:
+            n = disco.hide_unwanted(conn, row["id"])
+            log_event(conn, "catalog.discography", row["name"], f"Hid {n} compilation/other release(s) the type filter "
+                      "would not have added", {"n": n})
+            conn.commit()
+            print(f"{row['name']}: hid {n}")
+    if not args.execute:
+        print("discography-cleanup: dry run, nothing written; add --execute to write it")
+    return code
+
+
 def cmd_discography(args, conn) -> int:
     """`sync-catalog --providers tidal,mb,ytm`: the three-provider discography. A dry run (the default) calls no Tidal
     and writes nothing, not even a response cache; --execute syncs Tidal (joint albums count), then writes the merge."""
@@ -2939,6 +2980,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--report", metavar="FILE.md", help="also write the report to a new file")
     s.add_argument("--brief", action="store_true", help="counts only, no release lines")
     s.set_defaults(fn=cmd_sync_catalog)
+
+    s = sub.add_parser("discography-cleanup", help="hide the compilations and 'other' releases an unfiltered "
+                       "sync-catalog --providers run added (dry run unless --execute; nothing is deleted)")
+    s.add_argument("--artist", action="append", required=True, metavar="NAME")
+    s.add_argument("--execute", action="store_true", help="really hide them (or, with --undo, show them again)")
+    s.add_argument("--undo", action="store_true", help="show again what this command hid")
+    s.add_argument("--brief", action="store_true", help="counts only, no release lines")
+    s.set_defaults(fn=cmd_discography_cleanup)
 
     cov = sub.add_parser("covers", help="album art ids from Tidal").add_subparsers(dest="sub", required=True)
     s = cov.add_parser("sync", help="store Tidal cover ids on releases already in the ledger; --execute makes Tidal "
