@@ -58,6 +58,20 @@ def base_title(title: str) -> str:
     return split_title(title or "", None, release=True).base
 
 
+def variant_of(title: str) -> str | None:
+    """The kind of version a title names ("remix", "live", "rough mix"...), which `base_title` leaves out. Remaster, deluxe,
+    edition and feat. are not versions: those releases are the same album."""
+    return split_title(title or "", None, release=True).variant
+
+
+def variants_agree(a: str | None, b: str | None) -> bool:
+    """Two releases may be one only if neither is a different version of the other: both plain, or both versions of the same
+    kind (one's words all appear in the other's: "live" and "live at the forum"). A remix is never its original."""
+    if a is None or b is None:
+        return a is None and b is None
+    return set(a.split()) <= set(b.split()) or set(b.split()) <= set(a.split())
+
+
 def _year(date) -> int | None:
     s = str(date or "")[:4]
     return int(s) if len(s) == 4 and s.isdigit() else None
@@ -85,6 +99,10 @@ class Listing:
         return base_title(self.title)
 
     @property
+    def variant(self) -> str | None:
+        return variant_of(self.title)
+
+    @property
     def year(self) -> int | None:
         return _year(self.date)
 
@@ -105,6 +123,10 @@ class Have:
     @property
     def base(self) -> str:
         return base_title(self.title)
+
+    @property
+    def variant(self) -> str | None:
+        return variant_of(self.title)
 
     @property
     def year(self) -> int | None:
@@ -139,14 +161,23 @@ def _tracks_close(kind: str, a: int | None, b: int | None, always: bool = False)
     return abs(a - b) <= TRACK_SLACK
 
 
+def _families_agree(a, b) -> bool:
+    """The same family, or an album and an EP (Tidal files an EP as an album where YouTube Music calls it an EP). A single
+    or a compilation never bridges: a single and its parent album share a title and a year."""
+    if _FAMILY.get(a.type) == _FAMILY.get(b.type):
+        return True
+    return {a.type, b.type} == {"album", "ep"}
+
+
 def same_album(a, b) -> bool:
     """The "year" rule between two releases (Listing or Have)."""
-    if not a.base or a.base != b.base or _FAMILY.get(a.type) != _FAMILY.get(b.type):
+    if not a.base or a.base != b.base or not variants_agree(a.variant, b.variant) or not _families_agree(a, b):
         return False
     ya, yb = a.year, b.year
     if ya is not None and yb is not None and abs(ya - yb) > YEAR_SLACK:
         return False
-    return _tracks_close(_FAMILY.get(a.type, ""), a.tracks, b.tracks)
+    same_family = _FAMILY.get(a.type) == _FAMILY.get(b.type)
+    return _tracks_close(_FAMILY.get(a.type, ""), a.tracks, b.tracks, always=not same_family)
 
 
 def match(listing: Listing, haves: list[Have]) -> tuple[Have, str] | None:
@@ -164,6 +195,7 @@ def match(listing: Listing, haves: list[Have]) -> tuple[Have, str] | None:
             return (h.role != "own", h.type != listing.type, years, tracks, h.id or 0)
         return min(close, key=rank), "year"
     same = [h for h in haves if h.base and h.base == listing.base and h.type == listing.type
+            and variants_agree(h.variant, listing.variant)
             and _tracks_close(h.type, listing.tracks, h.tracks, always=True)]
     if len(same) == 1:
         return same[0], "title"
