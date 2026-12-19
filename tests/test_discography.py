@@ -47,9 +47,12 @@ CASES = [
      mb("After the Gold Rush", date="1970-08-31"), (1, "year")),
     ("barcode beats a far-off year", [have(1, "Harvest", date="2009-07-14", upc="0093624989213")],
      mb("Harvest", date="1972", barcodes=["093624989213"]), (1, "barcode")),
-    ("a reissue dated years later joins by title alone",
-     [have(1, "Tonight's the Night", date="2016-01-01", tracks=12)],
+    ("a reissue dated years later joins by title when its title says so",
+     [have(1, "Tonight's the Night (Remastered)", date="2016-01-01", tracks=12)],
      mb("Tonight's the Night", date="1975-06-20", tracks=12), (1, "title")),
+    ("a plain-titled release dated years later is not assumed to be the same one",
+     [have(1, "Tonight's the Night", date="2016-01-01", tracks=12)],
+     mb("Tonight's the Night", date="1975-06-20", tracks=12), None),
     ("two same-titled albums years apart are told apart by year only when both are known",
      [have(1, "Greatest Hits", date="1990", tracks=12), have(2, "Greatest Hits", date="2004", tracks=16)],
      mb("Greatest Hits", date="2004", tracks=16), (2, "year")),
@@ -85,6 +88,16 @@ CASES = [
      mb("Ep2", kind="ep", date="2024", tracks=5), None),
     ("a single never joins its parent album", [have(1, "Ep2", kind="album", date="2024")],
      yt("Ep2", kind="single", year="2024"), None),
+    ("a remaster joins the original years apart", [have(1, "Harvest (Remastered)", date="2016", tracks=10)],
+     mb("Harvest", date="1972", tracks=10), (1, "title")),
+    ("a remaster naming its year joins when that year is the other release's",
+     [have(1, "Exile On Main Street", date="2010", tracks=18)],
+     mb("Exile On Main Street (Remastered 2010)", date="1972", tracks=18), (1, "title")),
+    ("a remaster naming a year that is nobody's does not join a stranger",
+     [have(1, "Animal", kind="single", date="2023", tracks=1)],
+     mb("Animal (Remastered 2017)", kind="single", date="1987", tracks=1), None),
+    ("the same title years apart with no reissue marker is not the same release",
+     [have(1, "Bossa Nova", date="2004", tracks=12)], mb("Bossa Nova", date="2026", tracks=12), None),
     ("an unknown title is new", [have(1, "Harvest", date="1972")], mb("Hitchhiker", date="2017"), None),
 ]
 
@@ -534,3 +547,15 @@ def test_a_musicbrainz_only_release_is_folded_into_tidal_once_tidal_lists_it(con
     assert conn.execute("SELECT hidden_reason FROM release WHERE id = ?", (hh,)).fetchone()[0] == d.FOLDED
     assert d.fold_into_tidal(conn, aid) == 0                                   # nothing left to fold, nothing deleted
     assert conn.execute("SELECT COUNT(*) FROM release").fetchone()[0] == 6
+
+
+def test_a_new_release_that_is_not_an_album_ep_or_single_is_left_out_but_still_joins():
+    haves = [have(1, "Compilation Hits", kind="compilation", date="1990", tracks=20)]
+    m = merge(haves, [mb("Compilation Hits", kind="compilation", date="1990", tracks=20),   # joins a release we have
+                      mb("Greatest Mistakes", kind="compilation", date="2005"),            # new, but a compilation
+                      mb("Odd Thing", kind="other", date="2006"),
+                      mb("A Single", kind="single", date="2007"), mb("An EP", kind="ep", date="2008"),
+                      mb("An Album", date="2009")])
+    assert [h.id for _, h, _ in m.attach] == [1]
+    assert sorted(g[0].title for g in m.new) == ["A Single", "An Album", "An EP"]
+    assert sorted(li.title for li in m.left_out) == ["Greatest Mistakes", "Odd Thing"]
