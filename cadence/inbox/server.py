@@ -1207,9 +1207,11 @@ class Inbox:
 
     def _get_retrying(self, conn, job: dict, result: dict, folder: int, cand: int, override: bool, jr: _Job,
                       progress, say) -> dict:
-        """finder.get, and when a peer refused every file (nothing placed, files missed because of a refusal, error or timeout)
-        the next best folder of the same search from another peer, up to GET_MAX_SOURCES peers in all. A partial placement, a
-        conflict-only outcome (no misses), a stop and a cancel are never retried. The summary carries `attempts`."""
+        """finder.get, and when a peer refused files (nothing placed, files missed because of a refusal, error or timeout; or
+        some placed and EVERY missed file refused: a peer's daily file limit) the next best folder of the same search from
+        another peer, up to GET_MAX_SOURCES peers in all; what was placed stays and the next peer only gets the rest. A
+        partial placement where a missed file arrived and failed the checks, a conflict-only outcome (no misses), a stop and a
+        cancel are never retried. The summary carries `attempts`."""
         from cadence.fetch.cancel import check
         from cadence.fetch.fallback import note_peer_failure
         from cadence.ledger.db import log_event
@@ -1226,13 +1228,15 @@ class Inbox:
             summary = self.finder.get(conn, result, idx, cand, None, override, cancel=jr.cancel, out=say,
                                       progress=lambda d, t, c, n=len(attempts) + 1: progress(d, t, c, n))
             placed, missed = int(summary.get("placed") or 0), int(summary.get("missed") or 0)
-            reasons = self._miss_reasons(conn, since, peer) if not placed and missed else []
+            reasons = self._miss_reasons(conn, since, peer) if missed else []
             refused = [r for r in reasons if _PEER_REFUSED.search(r)]
-            attempts.append({"peer": peer, "placed": placed, "missed": missed, "why": self._why(refused or reasons) if not placed else ""})
-            if not placed and missed and refused and len(refused) >= missed:
-                note_peer_failure(peer)  # every file refused: one failure of the peer (the pinned grab itself counts none)
-            retry = (not placed and missed > 0 and not summary.get("stopped") and not summary.get("unrecorded")
-                     and (bool(refused) or not reasons))
+            all_refused = bool(missed) and len(refused) >= missed
+            attempts.append({"peer": peer, "placed": placed, "missed": missed, "why": self._why(refused or reasons) if missed else ""})
+            if all_refused:
+                note_peer_failure(peer)  # every missed file refused: one failure of the peer (the pinned grab itself counts none)
+            retry = (missed > 0 and not summary.get("stopped") and not summary.get("unrecorded")
+                     and ((not placed and (bool(refused) or not reasons))
+                          or (bool(placed) and all_refused and not summary.get("failed"))))
             nxt = None
             if retry and len(attempts) < GET_MAX_SOURCES:
                 check(jr.cancel)  # between attempts the owner's cancel wins
@@ -1248,7 +1252,7 @@ class Inbox:
                       f"(peer {len(attempts) + 1} of {GET_MAX_SOURCES})", {"from": peer, "to": peer_of(nxt)})
             conn.commit()
             idx = nxt
-        if len(attempts) > 1 or not summary.get("placed"):
+        if len(attempts) > 1 or not summary.get("placed") or summary.get("missed"):
             summary["attempts"] = attempts
         return summary
 
@@ -1256,6 +1260,7 @@ class Inbox:
         from cadence.fetch.getalbum import GetAlbumError
         conn = None
         end = ("failed", "the download ended unexpectedly")  # (the `job` row's final state, its error)
+        end_stage = None  # the final stage text when it is not just the state
 
         def progress(done, total, current, attempt=1):  # a retry's stage says which peer it is: "peer 2: downloading 1/11"
             job["waiting"] = False
@@ -1279,6 +1284,8 @@ class Inbox:
             end = ("failed", bad) if (bad := _problem(job["summary"], True)) else ("done", None)
             if bad and len(job["summary"].get("attempts") or ()) > 1:
                 end = ("failed", f"{bad} ({len(job['summary']['attempts'])} sources tried)")
+            elif not bad and (left := int(job["summary"].get("missed") or 0)):  # ends 'done', but Activity must not read "all there"
+                end_stage = f"done, but {left} of {job['summary'].get('to_download') or '?'} file(s) are still missing"
         except Cancelled as exc:  # the owner's choice, not a failure: what was placed stays in the library
             res = exc.result or {}
             job["state"], job["kept"] = "cancelled", int(res.get("placed") or 0) + int(res.get("adopted") or 0)
@@ -1292,7 +1299,7 @@ class Inbox:
         finally:
             if conn is not None:
                 conn.close()
-            jr.close(*end)
+            jr.close(*end, stage=end_stage)
             self.log(f"get {job['query']!r}: {job['state']}" + (f" ({job['error']})" if job["error"] else ""))
 
     def find_job(self, jid: int) -> dict | None:
