@@ -10,7 +10,7 @@ import mutagen.mp4
 import pytest
 
 from cadence import cli
-from cadence.card import fiio, picks
+from cadence.card import devices, fiio, picks
 from cadence.ledger import db
 
 FFMPEG = shutil.which("ffmpeg")
@@ -95,6 +95,7 @@ def library(tmp_path):
 def ledger(path, files):
     conn = db.connect(path)
     db.migrate(conn)
+    devices.set_device(conn, "fiio")  # the default player is the HiBy, which keeps hi-res FLAC as it is
     for rel, codec, lossy, rate, bits, p in files:
         conn.execute("INSERT INTO file(path, codec, lossy, sample_rate, bit_depth, duration_s, size) VALUES "
                      "(?, ?, ?, ?, ?, 3, ?)", (rel, codec, lossy, rate, bits, p.stat().st_size))
@@ -170,12 +171,13 @@ def test_mp3_space_mode_writes_id3v23(tmp_path):
 def test_track_limit_and_card_estimate_in_the_plan(tmp_path):
     conn = db.connect(":memory:")
     db.migrate(conn)
+    devices.set_device(conn, "fiio")
     for i in range(3):
         conn.execute("INSERT INTO file(path, codec, lossy, sample_rate, bit_depth, size) VALUES (?, 'flac', 0, 96000, "
                      "24, 300)", (f"A/Album {i}/01.flac",))
     conn.commit()
     picks.pick(conn, "artist", "A", "include")
-    db.set_setting(conn, "card.max_tracks", "2")
+    db.set_setting(conn, "card.fiio.max_tracks", "2")
     p = picks.plan(conn)
     assert [a.key for a in p["fits"]] == ["A/Album 0", "A/Album 1"] and p["tracks"] == 2
     assert p["fits"][0].bytes == 100 + fiio.COVER_BYTES and p["fits"][0].source_bytes == 300

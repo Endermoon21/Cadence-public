@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 import requests
 
-from cadence.fetch.fallback import FallbackMiss, SoulseekFallback, VpnDown, rank_candidates
+from cadence.fetch.fallback import SPEED_BUCKET, FallbackMiss, SoulseekFallback, VpnDown, rank_candidates
 from cadence.fetch.plan import FetchItem
 from tests.fakes import FakeTime, make_gate
 from tests.fetch_fakes import FakeSlskd, sl_file, sl_resp
@@ -17,6 +17,11 @@ ITEM = FetchItem(1, "Neil Young", 1, 100, "Harvest", "Neil Young/Harvest", 1, 1,
 GOOD = "Music\\Neil Young\\Harvest\\01 Heart of Gold.flac"
 
 
+def transfer_deletes(api):
+    """The DELETEs of transfers; the finished search is also deleted (cleanup), which says nothing about the transfer."""
+    return [c for c in api.calls if c[0] == "delete" and "/transfers/" in c[1]]
+
+
 def names(item, *resps):
     return [(r["username"], f["filename"]) for r, f in rank_candidates(item, list(resps))]
 
@@ -26,9 +31,9 @@ def names(item, *resps):
 def test_ranking_free_slot_then_queue_then_bit_depth_then_speed():
     resps = [sl_resp("busy", sl_file(GOOD), free=False, queue=0),
              sl_resp("q5", sl_file(GOOD), queue=5),
-             sl_resp("q1_16", sl_file(GOOD, bit=16), queue=1, speed=9),
-             sl_resp("q1_24", sl_file(GOOD, bit=24), queue=1, speed=1),
-             sl_resp("q1_24_fast", sl_file(GOOD, bit=24), queue=1, speed=5)]
+             sl_resp("q1_16", sl_file(GOOD, bit=16), queue=1, speed=9 * SPEED_BUCKET),
+             sl_resp("q1_24", sl_file(GOOD, bit=24), queue=1, speed=SPEED_BUCKET),
+             sl_resp("q1_24_fast", sl_file(GOOD, bit=24), queue=1, speed=5 * SPEED_BUCKET)]
     assert [u for u, _ in names(ITEM, *resps)] == ["q1_24_fast", "q1_24", "q1_16", "q5", "busy"]
 
 
@@ -113,7 +118,7 @@ def test_completed_errored_moves_on_to_the_next_candidate_without_cancelling(tmp
     ft, api = rig(tmp_path, [sl_resp("a", sl_file(GOOD, size=5), queue=0), sl_resp("b", sl_file(g2, size=5), queue=1)],
                   files={g2: b"audio"}, states={GOOD: ["Completed, Errored"], g2: ["Completed, Succeeded"]})
     got = sk(tmp_path, ft, api).acquire(ITEM, tmp_path / "wd", make_gate())
-    assert got.ref == f"b:{g2}" and not [c for c in api.calls if c[0] == "delete"]
+    assert got.ref == f"b:{g2}" and not transfer_deletes(api)
 
 
 def test_a_timeout_cancels_the_transfer_then_tries_the_next(tmp_path):
@@ -121,7 +126,7 @@ def test_a_timeout_cancels_the_transfer_then_tries_the_next(tmp_path):
     ft, api = rig(tmp_path, [sl_resp("a", sl_file(GOOD, size=5), queue=0), sl_resp("b", sl_file(g2, size=5), queue=1)],
                   files={g2: b"audio"}, states={GOOD: ["InProgress"], g2: ["Completed, Succeeded"]})
     got = sk(tmp_path, ft, api, timeout=30).acquire(ITEM, tmp_path / "wd", make_gate())
-    deletes = [c for c in api.calls if c[0] == "delete"]
+    deletes = transfer_deletes(api)
     assert [c[1] for c in deletes] == [f"{URL}/api/v0/transfers/downloads/a/id-{GOOD}"]
     assert got.ref == f"b:{g2}" and ft.t >= 30
     assert api.calls.index(deletes[0]) < api.calls.index(posts(api, "/transfers/downloads/b")[0])
@@ -348,14 +353,14 @@ def test_without_ids_an_old_record_alone_is_never_ours(tmp_path):
     api._transfers = only_old
     with pytest.raises(FallbackMiss, match="timed out"):
         sk(tmp_path, ft, api, timeout=10).acquire(ITEM, tmp_path / "wd", make_gate())
-    assert not [c for c in api.calls if c[0] == "delete"]
+    assert not transfer_deletes(api)
 
 
 def test_on_timeout_a_transfer_that_was_never_matched_is_found_by_its_new_id_and_cancelled(tmp_path):
     ft, api = rig(tmp_path, [sl_resp("bob", sl_file(GOOD, size=5))], enqueue_ids="bogus", states={GOOD: ["InProgress"]})
     with pytest.raises(FallbackMiss, match="timed out"):
         sk(tmp_path, ft, api, timeout=10).acquire(ITEM, tmp_path / "wd", make_gate())
-    assert [c[1] for c in api.calls if c[0] == "delete"] == [f"{URL}/api/v0/transfers/downloads/bob/id-{GOOD}"]
+    assert [c[1] for c in transfer_deletes(api)] == [f"{URL}/api/v0/transfers/downloads/bob/id-{GOOD}"]
 
 
 def test_every_request_forbids_redirects_and_a_3xx_is_a_miss_naming_the_status(tmp_path):

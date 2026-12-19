@@ -68,7 +68,10 @@ class Rig:
     def run(self, *args, ssh_rc=0, env_extra=None):
         env = {"PATH": self.path, "HOME": str(self.home), "CADENCE_VOLUMES": str(self.vols),
                "CADENCE_CARD_LOG": str(self.tmp / "card.log"), "CADENCE_CARD_CONFIG": str(self.config),
-               "FAKE_SSH_CALLS": str(self.calls), "FAKE_SSH_RC": str(ssh_rc), **(env_extra or {})}
+               "FAKE_SSH_CALLS": str(self.calls), "FAKE_SSH_RC": str(ssh_rc),
+               # a pass that fails or loses the card looks once more after RERUN_SETTLE_S (5 s) and starts again; these tests
+               # are about one pass, so that is off unless a test turns it on (see the rerun tests at the end)
+               "CADENCE_CARD_RERUN": "1", **(env_extra or {})}
         return subprocess.run(["/bin/bash", str(SCRIPT), *args], env=env, capture_output=True, text=True, timeout=60)
 
     def ssh_calls(self) -> list[list[str]]:
@@ -649,8 +652,11 @@ def test_one_unreadable_source_file_does_not_stop_the_others_or_get_recorded(rig
     assert (album / "a.flac").exists() and (album / "c.flac").exists() and not (album / "b.flac").exists()
     assert "A/b.flac" not in last_state(rig) and "A/a.flac" in last_state(rig)
     # what could be planned was copied, but the pass is not reported as a success
-    assert "plan was incomplete (rsync exit 23); some source files could not be read" in rig.log
-    assert "Card copied, but some files could not be read: see the log" in rig.log
+    if sys.platform == "darwin":  # macOS's rsync opens files even in a dry run, so the plan is what notices the unreadable one
+        assert "plan was incomplete (rsync exit 23); some source files could not be read" in rig.log
+        assert "Card copied, but some files could not be read: see the log" in rig.log
+    else:  # rsync 3.x on Linux plans it fine and only the real copy fails (exit 23): reported as a failed copy
+        assert "Copy to the card failed" in rig.log
     assert "Card synced" not in rig.log
     opts = opts_of(rig)
     assert opts["--result"] == "failed" and opts["--copied"] == "2"
@@ -1096,3 +1102,18 @@ def test_the_volume_is_never_recreated_when_the_card_vanishes_before_the_copy(ri
     assert rig.run(env_extra={"CADENCE_RSYNC": str(wrapper), "FAKE_DF": "kb", "FAKE_DF_KB": "99999999"}).returncode == 0
     assert not vol.exists()
     assert opts_of(rig)["--result"] == "failed"
+
+
+def test_a_failed_pass_starts_again_once_when_the_card_is_still_there(rig):
+    """The card may have been pulled and put back while the pass ran (launchd does not start a job that is running)."""
+    rig.set_config(src=str(rig.tmp / "no-such-source") + "/")
+    r = rig.run(env_extra={"CADENCE_CARD_RERUN": "", "RERUN_SETTLE_S": "0"})
+    assert r.returncode == 0
+    assert "the card is mounted again" in rig.log
+    assert len(rig.ssh_calls()) == 2                     # two passes, each reporting the failure; never a third
+    assert rig.log.count("Copy to the card failed") == 2
+
+
+def test_a_good_pass_is_not_run_twice(rig):
+    assert rig.run(env_extra={"CADENCE_CARD_RERUN": "", "RERUN_SETTLE_S": "0"}).returncode == 0
+    assert "the card is mounted again" not in rig.log and len(rig.ssh_calls()) == 1

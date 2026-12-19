@@ -198,7 +198,7 @@ class FakeManual:
     def search(self, conn, release_id, dsd=False):
         return manual.search(conn, release_id, quality="LOSSLESS", soulseek=FakeSoulseek())
 
-    def grab(self, conn, result_id, out=print):
+    def grab(self, conn, result_id, out=print, **kw):   # the server also passes only=, cancel= and progress=
         self.grabbed.append(result_id)
         return {"placed": 2}
 

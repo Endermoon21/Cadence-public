@@ -817,7 +817,7 @@ def test_a_target_that_appears_between_the_check_and_the_link_is_a_conflict_that
     rel = "Neil Young/Harvest/01 - Song 1.flac"
     staged = stg / f"{STAGED1}.flac"
 
-    def raced(src, dst):
+    def raced(src, dst, root=None):
         dst.write_bytes(b"precious")  # lands after the last check, so the no-clobber link is refused
         raise FileExistsError(errno.EEXIST, "library file already exists", str(dst))
     monkeypatch.setattr(fetch_run, "_move_into_library", raced)
