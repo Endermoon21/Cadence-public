@@ -559,3 +559,49 @@ def test_a_new_release_that_is_not_an_album_ep_or_single_is_left_out_but_still_j
     assert [h.id for _, h, _ in m.attach] == [1]
     assert sorted(g[0].title for g in m.new) == ["A Single", "An Album", "An EP"]
     assert sorted(li.title for li in m.left_out) == ["Greatest Mistakes", "Odd Thing"]
+
+
+def _cleanup_args(**kw):
+    import argparse
+    return argparse.Namespace(**{**dict(artist=[], execute=False, undo=False, brief=False), **kw})
+
+
+def _cleanup_seed(conn):
+    aid = add_artist(conn, "Rolling Stones", tidal_id=7)
+    keep = add_release(conn, aid, "Aftermath", "t-1")                                    # a Tidal album: never touched
+
+    def only(title, kind, provider, ref, available=0):
+        rid = conn.execute("INSERT INTO release(artist_id, title, norm_title, type, role, release_date, available) "
+                           "VALUES (?, ?, ?, ?, 'own', '1990', ?)", (aid, title, title.lower(), kind, available)).lastrowid
+        conn.execute("INSERT INTO release_source(release_id, provider, provider_ref) VALUES (?, ?, ?)",
+                     (rid, provider, ref))
+        return rid
+    comp = only("Hot Rocks", "compilation", "mb", "m1")
+    other = only("Odd Thing", "other", "ytm", "y1")
+    single = only("A Single", "single", "mb", "m2")                                       # a wanted type: kept
+    owned = only("Owned Comp", "compilation", "mb", "m3", available=1)                    # available: kept
+    tidal_comp = only("Tidal Comp", "compilation", "tidal", "t-2")                        # Tidal knows it: kept
+    with_tracks = only("Comp With Tracks", "compilation", "mb", "m4")
+    rec = conn.execute("INSERT INTO recording(artist_id, title, norm_title) VALUES (?, 'x', 'x')", (aid,)).lastrowid
+    conn.execute("INSERT INTO track(release_id, recording_id, number, title) VALUES (?, ?, 1, 'x')", (with_tracks, rec))
+    return aid, {"comp": comp, "other": other}, [keep, single, owned, tidal_comp, with_tracks]
+
+
+def test_cleanup_hides_only_what_the_filter_would_not_have_added_and_can_be_undone(conn, capsys):
+    aid, gone, kept = _cleanup_seed(conn)
+    assert cli.cmd_discography_cleanup(_cleanup_args(artist=["Rolling Stones"]), conn) == 0           # dry run
+    out = capsys.readouterr().out
+    assert "2 release(s) to hide (1 compilation, 1 other)" in out and "dry run, nothing written" in out
+    assert conn.execute("SELECT COUNT(*) FROM release WHERE hidden_reason IS NOT NULL").fetchone()[0] == 0
+
+    assert cli.cmd_discography_cleanup(_cleanup_args(artist=["Rolling Stones"], execute=True), conn) == 0
+    hidden = {r["id"] for r in conn.execute("SELECT id FROM release WHERE hidden_reason = 'type_filtered'")}
+    assert hidden == set(gone.values())                       # hidden, not deleted, and nothing else
+    assert all(conn.execute("SELECT hidden_reason FROM release WHERE id = ?", (k,)).fetchone()[0] is None for k in kept)
+    assert conn.execute("SELECT COUNT(*) FROM release_source WHERE provider IN ('mb', 'ytm')").fetchone()[0] == 5
+    assert cli.cmd_discography_cleanup(_cleanup_args(artist=["Rolling Stones"], execute=True), conn) == 0   # again: no-op
+    assert "0 release(s) to hide" in capsys.readouterr().out
+
+    assert cli.cmd_discography_cleanup(_cleanup_args(artist=["Rolling Stones"], undo=True, execute=True), conn) == 0
+    assert conn.execute("SELECT COUNT(*) FROM release WHERE hidden_reason IS NOT NULL").fetchone()[0] == 0
+    assert cli.cmd_discography_cleanup(_cleanup_args(artist=["Nobody"]), conn) == 1

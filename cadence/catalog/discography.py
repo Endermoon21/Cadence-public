@@ -495,6 +495,35 @@ def apply(conn: sqlite3.Connection, plan: ArtistPlan) -> dict:
 
 
 FOLDED = "folded_into_tidal"
+TYPE_FILTERED = "type_filtered"
+
+
+def unwanted_releases(conn: sqlite3.Connection, artist_id: int) -> list[sqlite3.Row]:
+    """Releases an unfiltered three-provider sync added that the type filter would not have: an own, visible release that
+    is a compilation or "other", that only MusicBrainz and/or YouTube Music know (no Tidal source), with no tracks and not
+    available. Anything with a track or a file behind it, or that Tidal lists, is never touched."""
+    return conn.execute(
+        "SELECT r.id, r.title, r.type, r.release_date FROM release r WHERE r.artist_id = ? AND r.role = 'own' "
+        "AND r.hidden_reason IS NULL AND r.type IN ('compilation', 'other') AND COALESCE(r.available, 0) = 0 "
+        "AND EXISTS (SELECT 1 FROM release_source s WHERE s.release_id = r.id) "
+        "AND NOT EXISTS (SELECT 1 FROM release_source s WHERE s.release_id = r.id AND s.provider NOT IN ('mb', 'ytm')) "
+        "AND NOT EXISTS (SELECT 1 FROM track t WHERE t.release_id = r.id) "
+        "ORDER BY r.release_date, r.title", (artist_id,)).fetchall()
+
+
+def hide_unwanted(conn: sqlite3.Connection, artist_id: int) -> int:
+    """Hide (never delete) what `unwanted_releases` finds, with hidden_reason 'type_filtered'; the caller commits."""
+    ids = [r["id"] for r in unwanted_releases(conn, artist_id)]
+    for rid in ids:
+        conn.execute("UPDATE release SET hidden_reason = ?, updated_at = datetime('now') WHERE id = ?",
+                     (TYPE_FILTERED, rid))
+    return len(ids)
+
+
+def unhide_filtered(conn: sqlite3.Connection, artist_id: int) -> int:
+    """Undo `hide_unwanted`: show again what it hid for this artist; the caller commits."""
+    return conn.execute("UPDATE release SET hidden_reason = NULL, updated_at = datetime('now') "
+                        "WHERE artist_id = ? AND hidden_reason = ?", (artist_id, TYPE_FILTERED)).rowcount
 
 
 def fold_into_tidal(conn: sqlite3.Connection, artist_id: int) -> int:
