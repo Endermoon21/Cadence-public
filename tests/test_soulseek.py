@@ -99,7 +99,7 @@ def test_succeeded_download_is_located_and_returned(tmp_path):
     [(_, url, body, hdr, timeout, _r)] = posts(api, "/searches")
     assert url == f"{URL}/api/v0/searches" and timeout == (10, 30)
     assert body["searchText"] == "Neil Young Heart of Gold" and body["searchTimeout"] == 15000
-    assert body["filterResponses"] is True and body["responseLimit"] == 100 and body["fileLimit"] == 10000
+    assert body["filterResponses"] is True and body["responseLimit"] == 250 and body["fileLimit"] == 10000
     assert isinstance(body["id"], str) and len(body["id"]) == 36
     [(_, url, body, _h, _t, _r)] = posts(api, "/transfers/downloads/bob")
     assert url == f"{URL}/api/v0/transfers/downloads/bob" and body == [{"filename": GOOD, "size": 5}]
@@ -623,3 +623,35 @@ def test_a_login_state_slskd_does_not_report_as_a_flag_is_read_from_the_state_te
 def test_a_server_answer_that_cannot_be_used_is_a_setup_problem(tmp_path):
     ft, api = rig(tmp_path, [], server_code=500)
     assert "500" in sk(tmp_path, ft, api).check()
+
+
+# ---- the search is asked again in plainer words when the network answers nothing
+
+def test_query_variants_drop_tags_credits_punctuation_and_accents():
+    from cadence.fetch.fallback import query_variants
+    assert query_variants("Beyoncé Lemonade (Deluxe Edition)")[:2] == ["Beyoncé Lemonade", "Beyonce Lemonade"]
+    assert query_variants("Simon & Garfunkel Bridge Over Troubled Water [Remastered]")[0] == "Simon Garfunkel Bridge Over Troubled Water"
+    assert query_variants("Agnes Obel Aventine") == ["Obel Aventine"]  # the older first-word retry is still there
+    assert query_variants("Obel Aventine") == []  # nothing plainer to ask, and never a one-word search
+
+
+def _stub_search(answers):
+    sk_ = SoulseekFallback.__new__(SoulseekFallback)
+    asked = []
+    sk_.search_text = lambda text, cancel=None: (asked.append(text), answers.get(text, []))[1]
+    return sk_, asked
+
+
+def test_a_miss_is_asked_again_in_plainer_words_until_something_answers():
+    sk_, asked = _stub_search({"Beyonce Lemonade": [{"username": "u"}]})
+    assert sk_.search_text_fb("Beyoncé Lemonade (Deluxe Edition)") == [{"username": "u"}]
+    assert asked == ["Beyoncé Lemonade (Deluxe Edition)", "Beyoncé Lemonade", "Beyonce Lemonade"]
+    assert sk_.last_search_fallback == "Beyonce Lemonade"
+
+
+def test_an_answered_search_is_not_repeated_and_a_hopeless_one_stops_after_the_cap():
+    from cadence.fetch.fallback import MAX_QUERY_TRIES
+    sk_, asked = _stub_search({"A B C": [{"username": "u"}]})
+    assert sk_.search_text_fb("A B C") and asked == ["A B C"] and sk_.last_search_fallback is None
+    sk_, asked = _stub_search({})
+    assert sk_.search_text_fb("Sigur Rós - Ágætis byrjun (Remastered)") == [] and len(asked) == MAX_QUERY_TRIES
