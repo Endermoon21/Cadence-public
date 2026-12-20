@@ -342,7 +342,7 @@ class Inbox:
         self._job_lock = threading.Lock()
         self.now = time.time  # (injectable: the age of a search result)
         self._seen: OrderedDict[int, str] = OrderedDict()  # Tidal ids (and names) the /add search showed
-        self._last_search = 0.0
+        self._last_search = float("-inf")  # not 0.0: time.monotonic() counts from boot, so a just-booted machine would refuse the first search
         self._sources: tuple[float, list] | None = None
         self.connect, self._key, self.run_fetch, self.notifier, self.llm = connect, api_key, run_fetch, notifier, llm
         self.manual = manual  # cli.ManualSources (search / grab), or None: the search pages then only read the ledger

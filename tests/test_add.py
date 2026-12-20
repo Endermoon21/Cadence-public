@@ -335,6 +335,12 @@ def test_searches_are_spaced_out(site, monkeypatch):
     assert r.status_code == 429 and "one search every 60 seconds" in r.json()["error"]
 
 
+def test_the_first_search_is_never_refused_on_a_machine_that_just_booted(site, monkeypatch):
+    monkeypatch.setattr(server, "SEARCH_INTERVAL_S", 60.0)
+    monkeypatch.setattr(server.time, "monotonic", lambda: 5.0)  # a CI runner's clock counts from its boot, seconds ago
+    assert site.s.post(f"{site.base}/add/search", json={"q": "will"}).status_code == 200
+
+
 @pytest.mark.parametrize("q", ["", "x" * 101, 3])
 def test_a_bad_query_is_refused_before_tidal(site, q):
     r = site.s.post(f"{site.base}/add/search", json={"q": q})
