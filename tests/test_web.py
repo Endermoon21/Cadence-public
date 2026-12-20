@@ -401,7 +401,8 @@ def test_add_an_artist_tab(seeded):
     html = c.get("/add/artist").text
     assert 'data-suggest="artist"' in html and "Who should swim here?" in html
     html = c.get("/add/artist", params={"q": "artist"}).text
-    assert "Already in your library" in html and 'href="/artist/' in html and "8765/add" in html
+    assert "Already in your library" in html and 'href="/artist/' in html
+    assert "CADENCE_SERVE_URL" in html and "add-artist.js" not in html                  # not connected to serve: says so
 
 
 def test_serve_link_keeps_the_key_out_of_errors_and_refuses_redirects(monkeypatch):
@@ -540,3 +541,26 @@ def test_catalogue_note_says_why_a_source_did_not_answer(seeded):
     old = _FakeServe()                                                   # a serve without `why` reads as before
     html = TestClient(create_app(seeded, serve_link=old)).get("/add/catalog", params={"q": "harvest"}).text
     assert "YouTube Music was slow." in html
+
+
+def test_add_artist_forwards_pass_only_known_fields_and_the_page_loads_its_script(seeded):
+    fake = _FakeServeDsd()
+    c = TestClient(create_app(seeded, serve_link=fake))
+    html = c.get("/add/artist", params={"q": "Nobody At All"}).text
+    assert 'id="artist-out"' in html and "/static/add-artist.js" in html and 'data-q="Nobody At All"' in html
+    assert "add-artist.js" not in c.get("/add/artist").text                       # no search yet: nothing to load
+    assert c.post("/add/artist/find", json={"q": "will", "evil": 1}).status_code == 200
+    assert fake.posts[-1] == ("/add/search", {"q": "will"})
+    c.post("/add/artist/start", json={"tidal_id": 5, "discography": True, "types": ["album", "ep"], "providers": False,
+                                      "path": "/etc"})
+    assert fake.posts[-1] == ("/add/artist", {"tidal_id": 5, "discography": True, "types": ["album", "ep"]})
+    c.post("/add/artist/start", json={"tidal_id": 5})
+    assert fake.posts[-1] == ("/add/artist", {"tidal_id": 5})                     # no box: nothing queued
+    assert c.get("/add/artist/job/4").status_code == 200 and fake.calls[-1] == ("/add/job/4", None)
+    assert c.post("/add/artist/start", json={"tidal_id": 5}, headers={"origin": "http://evil.example"}).status_code == 403
+    assert c.post("/add/artist/find", content=b"q=x", headers={"content-type": "text/plain"}).status_code == 415
+    js = c.get("/static/add-artist.js").text
+    assert "Start getting their discography" in js and "/add/artist/start" in js and "textContent" in js
+    assert "innerHTML" not in js                                                   # provider text is never put in as HTML
+    off = TestClient(create_app(seeded, serve_link=None)).post("/add/artist/find", json={"q": "x"})
+    assert off.status_code == 503 and "CADENCE_SERVE_URL" in off.json()["error"]

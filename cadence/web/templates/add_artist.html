@@ -27,11 +27,15 @@
       </div>
     </section>
     {% endif %}
-    <article class="artistbar{{ '' if hits else ' gold' }} notch bevel">
-      <div><span class="tag">{{ 'SOMEONE ELSE?' if hits else 'NOT IN YOUR LIBRARY YET' }}</span><h2>Add {{ q }} from Tidal</h2>
-        <p>Cadence adds the artist and syncs their catalogue. Nothing downloads until you ask. The discography box arrives here in the next step of this rework.</p></div>
-      <a class="btn notch bevel press" href="http://{{ request.url.hostname }}:8765/add" target="_blank" rel="noopener">Open Add on Tidal<span aria-hidden="true">&nbsp;&#8599;</span><span class="sr-only"> (opens a new tab)</span></a>
-    </article>
+    {% if not serve_ok %}
+    <p class="note gold notch">Adding an artist needs this web UI to reach Cadence's server: set <code>CADENCE_SERVE_URL</code> and <code>CADENCE_API_KEY</code> for it. Artists already in your library are listed above.</p>
+    {% else %}
+    <section id="artist-out" class="stack" data-q="{{ q }}" data-serve="{{ 1 if serve_ok else 0 }}" aria-live="polite">
+      <h2 class="grouphead">{{ 'Someone else?' if hits else 'Not in your library yet' }}</h2>
+      <p class="note notch" id="artist-wait">Asking Tidal, MusicBrainz and YouTube Music&hellip;</p>
+      <noscript><p class="note gold notch">Turn on JavaScript to add an artist from this page.</p></noscript>
+    </section>
+    {% endif %}
   {% else %}
     {% call empty("Who should swim here?", "reeds") %}
       <p>Search for an artist. Ones you already have show up at once; new ones come from Tidal, MusicBrainz and YouTube Music.</p>
@@ -39,4 +43,5 @@
   {% endif %}
 </div>
 <script src="/static/add.js" defer></script>
+{% if q and serve_ok %}<script src="/static/add-artist.js" defer></script>{% endif %}
 {% endblock %}

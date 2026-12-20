@@ -574,3 +574,18 @@ html[data-text="large"] .shell { zoom: 1.12; } html[data-text="larger"] .shell {
 .dsdpick label { display: contents; cursor: pointer; } .dsdpick li { grid-template-columns: 24px 3.2em 1fr; }
 .dsdpick input { width: 18px; height: 18px; accent-color: var(--teal); }
 #dsd-why { color: var(--mist); }
+
+/* Add an artist: the add panel, the discography box and the progress lanes */
+.addcard { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.addcard .chips { gap: 6px; }
+.addpanel { display: flex; flex-direction: column; gap: 10px; align-self: stretch; padding-top: 6px; border-top: 2px solid var(--pond-reed); }
+.addhint { margin: 0; color: var(--mist); font-size: 14px; line-height: 1.45; }
+.addcard .chip.act { background: var(--pond-reed); color: var(--teal-light); } .addcard .chip.act:hover { background: var(--teal); color: var(--pond-deep); }
+.typechips .chip { outline: 2px solid var(--pond-reed); outline-offset: -2px; } .typechips .chip[aria-pressed="true"] { outline-color: var(--teal); }
+.discog-box { cursor: pointer; align-self: flex-start; display: inline-flex; align-items: center; min-height: var(--tap); font-family: var(--font-label); font-size: 12px; letter-spacing: 1px; text-transform: uppercase; color: var(--foam); } .discog-box input { width: 18px; height: 18px; margin: 0 8px 0 0; accent-color: var(--teal); }
+.addpanel .btn:disabled { opacity: .5; cursor: not-allowed; }
+.addprog { align-self: stretch; display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 2px solid var(--pond-reed); }
+.lanes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.lane { display: flex; justify-content: space-between; gap: 12px; padding: 8px 10px; background: var(--pond-base); }
+.lane-name { font-family: var(--font-label); font-size: 12px; letter-spacing: 1px; text-transform: uppercase; color: var(--foam); }
+.lane-state { color: var(--mist); font-size: 14px; text-align: right; } .lane.ok .lane-state { color: var(--teal-light); } .lane.bad .lane-state { color: var(--koi); }

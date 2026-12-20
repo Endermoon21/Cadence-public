@@ -486,6 +486,29 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
             return JSONResponse({"error": 'send {"job": <the number of the download>}'}, status_code=400)
         return await _forward("/jobs/cancel", {"job": job}, 15)
 
+    @app.post("/add/artist/find")
+    async def add_artist_find(request: Request):
+        """Tidal's artists for a name (serve's /add/search; one search every couple of seconds). Only an artist listed here
+        can be added next: serve remembers what it showed."""
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+        return await _forward("/add/search", {"q": body.get("q")}, 30)
+
+    @app.post("/add/artist/start")
+    async def add_artist_start(request: Request):
+        """Add one of those artists: the Tidal id, and whether to start getting their discography (and which types). serve
+        syncs the three providers in the background and, with the box ticked, queues the downloads."""
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+        return await _forward("/add/artist", {k: body[k] for k in ("tidal_id", "discography", "types") if k in body}, 30)
+
+    @app.get("/add/artist/job/{jid:int}")
+    async def add_artist_job(jid: int):
+        """The add job's progress: a lane per provider, the merge line, the discography step."""
+        return await _forward(f"/add/job/{jid}", None, 15, method="get")
+
     @app.get("/add/artist", response_class=HTMLResponse)
     def add_artist(request: Request, q: str = ""):
         """Add, second tab: an artist. Library artists here; adding a new one still happens on serve's /add (phase 4
