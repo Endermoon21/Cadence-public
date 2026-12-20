@@ -26,6 +26,8 @@
                                 search again, rescored. POST /find/preview {"job", "folder", "candidate", "override"}: what getting that
                                 folder as an album would do (read-only, from the search result kept here); POST /find/get
                                 {same + "confirm": true}: add the album to the ledger and queue the download of the folder (a job too).
+                                POST /find/tidal/preview {"job", "candidate"} and /find/tidal/get {same + "confirm": true}: when Soulseek has
+                                no usable folder, the same for fetching the album from Tidal (its tracklist is the search's own).
   GET  /card/status             cookie: the build's progress and the card plugged into the Mac (session, albums)
   POST /card/sync               cookie: build the card copy, then let the waiting Mac helper copy it to the card
   POST /card/keep               cookie: tick every library album that is on the card now
@@ -1163,6 +1165,121 @@ class Inbox:
             return 503, {"error": str(exc)}
         return 202, {"job": jid} | ({"job_row": jr.id} if jr.id is not None else {}) | {"position": pos}  # no row (insert failed): nothing to cancel
 
+    def _tidal_target(self, body: dict) -> tuple[dict, int | None]:
+        """(search result, candidate) from a /find/tidal/preview or /find/tidal/get body: only numbers come from the browser;
+        the result, with the Tidal tracklist the ledger will be given, is the one the server kept."""
+        jid, cand = body.get("job"), body.get("candidate")
+        isint = lambda v: isinstance(v, int) and not isinstance(v, bool)  # noqa: E731
+        if not isint(jid) or (cand is not None and not isint(cand)):
+            raise ValueError("job must be a number (candidate optional)")
+        job = self.find_job(jid)
+        if job is None or job.get("kind") != "search" or job["state"] != "done" or not job.get("result"):
+            raise ValueError("search first: that search is gone or has no results")
+        if self.now() - job.get("finished", 0) > RESULT_MAX_AGE_S:
+            raise ValueError("those results are more than 30 minutes old (Tidal's lineup may have changed): search again")
+        return job["result"], cand
+
+    def tidal_preview(self, body: dict) -> tuple[int, dict]:
+        """POST /find/tidal/preview {"job", "candidate"}: what getting the album from Tidal (when Soulseek has no usable copy)
+        would do. Read-only, no Tidal call."""
+        from cadence.fetch.getalbum import GetAlbumError
+        try:
+            result, cand = self._tidal_target(body)
+        except ValueError as exc:
+            return 400, {"error": str(exc)}
+        conn = self.connect()
+        try:
+            return 200, self.finder.preview_tidal(conn, result, cand)
+        except GetAlbumError as exc:
+            return 400, {"error": str(exc)}
+        finally:
+            conn.close()
+
+    def tidal_start(self, body: dict) -> tuple[int, dict]:
+        """POST /find/tidal/get {"job", "candidate", "confirm": true}: queue getting the album from Tidal, in the same
+        first-in-first-out line as every other download. The preview is made again here, so nothing runs that the confirm
+        panel did not allow. 202 with the job, its row and its `position` in the line."""
+        from cadence.fetch.getalbum import GetAlbumError
+        if body.get("confirm") is not True:
+            return 400, {"error": "confirm first: nothing is written before you do"}
+        try:
+            result, cand = self._tidal_target(body)
+        except ValueError as exc:
+            return 400, {"error": str(exc)}
+        conn = self.connect()
+        try:
+            pv = self.finder.preview_tidal(conn, result, cand)
+        except GetAlbumError as exc:
+            return 400, {"error": str(exc)}
+        finally:
+            conn.close()
+        if not pv["can_execute"]:
+            return 400, {"error": "; ".join(pv["refusals"]) or "nothing to get from Tidal"}
+        with self._find_lock:
+            jid = max(self.find_jobs, default=0) + 1
+            job = {"id": jid, "kind": "get", "query": f"{pv['identity']['title']} by {pv['artist']['name']} (Tidal)",
+                   "state": "queued", "result": None, "error": None, "summary": None, "waiting": False,
+                   "progress": {"done": 0, "total": pv["files"], "current": ""}, "job_row": None}
+            self.find_jobs[jid] = job
+            self._prune_find()
+        idx = pv["identity"]["idx"]
+        try:
+            jr, pos = self._dl_enqueue(f"{pv['artist']['name']} - {pv['identity']['title']} (Tidal)",
+                                       lambda jr: self._tidal_work(job, result, idx, jr), job=job)
+        except QueueFull as exc:
+            with self._find_lock:
+                self.find_jobs.pop(jid, None)
+            return 503, {"error": str(exc)}
+        return 202, {"job": jid} | ({"job_row": jr.id} if jr.id is not None else {}) | {"position": pos}
+
+    def _tidal_work(self, job: dict, result: dict, cand: int, jr: _Job) -> None:
+        """One queued Tidal album, on the download worker: `finder.get_tidal`, the same bookkeeping as `_get_work`."""
+        from cadence.fetch.getalbum import GetAlbumError
+        conn = None
+        end = ("failed", "the download ended unexpectedly")
+        end_stage = None
+
+        def progress(done, total, current):
+            job["waiting"] = False
+            job["progress"] = {"done": done, "total": total, "current": str(current)[-200:]}
+            jr.stage(f"downloading {done}/{total} from Tidal" + (f" - {str(current).split(None, 1)[-1][-80:]}" if current else ""))
+
+        def say(*words):
+            if words and "waiting for another download" in str(words[0]):
+                job["waiting"] = True
+                jr.stage(self._wait_text())
+        if not jr.begin():  # cancelled while it waited its turn: nothing starts
+            job["state"], job["kept"] = "cancelled", 0
+            self.log(f"get {job['query']!r}: cancelled before it started")
+            return
+        job["state"] = "running"
+        try:
+            conn = self.connect()
+            job["summary"] = s = self.finder.get_tidal(conn, result, cand, progress=progress, out=say, cancel=jr.cancel)
+            job["state"] = "done"
+            end = ("failed", bad) if (bad := _problem(s, True)) else ("done", None)
+            if bad and s.get("stopped_reason") == "paused":
+                end = ("failed", f"{bad}: Tidal paused us (rate limit); try again later")
+            elif bad and s.get("held_lossy"):
+                end = ("failed", f"{bad} ({s['held_lossy']} track(s) are only lossy on Tidal)")
+            elif not bad and (left := int(s.get("missed") or 0)):
+                end_stage = f"done, but {left} of {s.get('to_download') or '?'} track(s) are still missing"
+        except Cancelled as exc:  # the owner's choice, not a failure: what was placed stays in the library
+            res = exc.result or {}
+            job["state"], job["kept"] = "cancelled", int(res.get("placed") or 0)
+            end = ("cancelled", None)
+        except GetAlbumError as exc:
+            job["state"], job["error"] = "failed", str(exc)[:300]
+            end = ("failed", job["error"])
+        except Exception as exc:  # shown on the page; what was placed stays placed and a re-run finishes the rest
+            job["state"], job["error"] = "failed", f"{type(exc).__name__}: {str(exc)[:200]}"
+            end = ("failed", job["error"])
+        finally:
+            if conn is not None:
+                conn.close()
+            jr.close(*end, stage=end_stage)
+            self.log(f"get {job['query']!r}: {job['state']}" + (f" ({job['error']})" if job["error"] else ""))
+
     @staticmethod
     def _miss_reasons(conn, since: int, peer: str) -> list[str]:
         """The reasons of the `fetch.fallback_miss` events written after event `since` ("peer: Completed, Rejected" -> the part
@@ -2082,7 +2199,7 @@ def make_handler(inbox: Inbox):
                     return self._send(400, {"error": str(exc)})
                 finally:
                     conn.close()
-            if self.path in ("/find/search", "/find/preview", "/find/get", "/find/candidate"):
+            if self.path in ("/find/search", "/find/preview", "/find/get", "/find/candidate", "/find/tidal/preview", "/find/tidal/get"):
                 if not self._same_site():
                     return self._send(403, {"error": "cross-site request refused"})
                 if not self._ui_ok():
@@ -2090,7 +2207,8 @@ def make_handler(inbox: Inbox):
                 if inbox.finder is None:
                     return self._send(503, {"error": "album search is not set up on this server"})
                 return self._send(*{"/find/search": inbox.find_start, "/find/preview": inbox.find_preview,
-                                    "/find/get": inbox.get_start, "/find/candidate": inbox.find_candidate}[self.path](body))
+                                    "/find/get": inbox.get_start, "/find/candidate": inbox.find_candidate,
+                                    "/find/tidal/preview": inbox.tidal_preview, "/find/tidal/get": inbox.tidal_start}[self.path](body))
             if self.path == "/jobs/cancel":  # cookie, same-site or the web UI's own origin (CORS), like /trash/delete
                 if not self._same_site(cors=True):
                     return self._send(403, {"error": "cross-site request refused"})
