@@ -421,6 +421,44 @@ def plan_artist(conn: sqlite3.Connection, row, mb=None, ytm=None, *, given: dict
     return ArtistPlan(row["id"], row["name"], tidal, pins, skipped, merge(haves, listings), listed)
 
 
+def lanes_of(plan: ArtistPlan) -> dict:
+    """The three providers' outcome of a plan, for a progress card: {provider: {state, count, error}}."""
+    out = {"tidal": {"state": plan.tidal.get("state", "ok"), "count": plan.tidal.get("own")}}
+    for p in ("mb", "ytm"):
+        pin_ = plan.pins.get(p)
+        out[p] = ({"state": "off", "count": None, "error": None} if pin_ is None else
+                  {"state": pin_.state, "count": plan.listed.get(p), "error": pin_.error})
+    return out
+
+
+def sync_three(conn: sqlite3.Connection, artist_id: int, mb, ytm, *, attempts: int = 3, wait: float = 8.0,
+               sleep: Callable[[float], None] | None = None, on_lane: Callable[[str, str], None] | None = None) -> dict:
+    """The MusicBrainz and YouTube Music half of adding an artist (Tidal has been synced already): plan against the ledger,
+    write it. MusicBrainz sheds load for everyone, so a lane that errors is asked again (the answers it did give are cached,
+    so a retry costs little), up to `attempts` times; a lane that still fails does not stop the artist being added, and it
+    is recorded as 'error'. Returns {"lanes": ..., "merge": {joined, new, left_out}, "stats": apply's counts}."""
+    import time as _time
+    sleep = sleep or _time.sleep
+    row = conn.execute("SELECT * FROM artist WHERE id = ?", (artist_id,)).fetchone()
+    if row is None:
+        raise ValueError("no such artist")
+    for p in ("mb", "ytm"):
+        if on_lane:
+            on_lane(p, "running")
+    plan = None
+    for attempt in range(max(1, attempts)):
+        plan = plan_artist(conn, row, mb, ytm, tidal_preview=False)
+        failed = [p for p in ("mb", "ytm") if p in plan.pins and plan.pins[p].state == "error"]
+        if not failed or attempt == attempts - 1:
+            break
+        sleep(wait)
+    stats = apply(conn, plan)
+    lanes = lanes_of(plan)
+    m = plan.merge
+    return {"lanes": lanes, "stats": stats,
+            "merge": {"joined": len(m.attach) + len(m.known), "new": len(m.new), "left_out": len(m.left_out)}}
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 

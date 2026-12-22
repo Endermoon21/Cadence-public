@@ -143,6 +143,14 @@ def _sample(conn, n: int) -> list[str]:
     return [rows[int(i * step)]["name"] for i in range(n)]
 
 
+def add_three_providers(conn, artist_id: int, on_lane=None) -> dict:
+    """serve's Add page, after the Tidal catalogue is in: the artist's MusicBrainz and YouTube Music discographies, merged
+    into the ledger (discography.sync_three). Clients cache into this connection, so a retried lane is cheap."""
+    from cadence.catalog import discography as disco
+    from cadence.sources.ytm import YtmClient
+    return disco.sync_three(conn, artist_id, MusicBrainz(conn), YtmClient(conn=conn), on_lane=on_lane)
+
+
 def cmd_discography_cleanup(args, conn) -> int:
     """`discography-cleanup --artist NAME`: hide the compilations and "other" releases an unfiltered three-provider sync added.
     A dry run lists them; --execute hides them (hidden_reason 'type_filtered', nothing deleted); --undo shows them again."""
@@ -2059,7 +2067,8 @@ def cmd_serve(args, conn) -> int:
                   manual=ManualSources(args.quality if args.quality in LOSSLESS else "LOSSLESS"), adder=tidal_add,
                   card_builder=CardBuild(), finder=AlbumFinder(tidal_add), suggester=_suggester(tidal_add),
                   trash_root=os.environ.get("CADENCE_TRASH") or None,
-                  discography=functools.partial(fetch_discography, quality=args.quality if args.quality in LOSSLESS else "LOSSLESS"))
+                  discography=functools.partial(fetch_discography, quality=args.quality if args.quality in LOSSLESS else "LOSSLESS"),
+                  add_discography=add_three_providers)
     if inbox.suggester is not None:
         inbox.suggester.log = inbox.log   # a catalogue that fails to answer a suggestion is named in serve's log
     httpd = serve(inbox, args.bind, args.port)

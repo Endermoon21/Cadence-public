@@ -17,7 +17,10 @@
   GET  /add                     add an artist from Tidal (cookie, as for /card); GET /add/sources: Soulseek and
                                 OrpheusDL status; POST /add/search {"q"}: Tidal's artists; POST /add/artist
                                 {"tidal_id"} (one from a search): add and sync the catalogue in the background;
-                                GET /add/job/<id>: its progress. Adding writes the ledger only, never downloads.
+                                GET /add/job/<id>: its progress (lanes per provider: Tidal, MusicBrainz, YouTube Music; a
+                                merge line; the discography step). {"tidal_id", "discography": true, "types": [...]} also
+                                queues the artist's discography once the catalogue is in; {"providers": false} is Tidal
+                                only. Without "discography" adding writes the ledger only and never downloads.
   GET  /find                    find one album (cookie, as for /add): Soulseek folders first, scored against the tracklist
                                 from Tidal / YouTube Music / MusicBrainz; POST /find/search {"q", "artist", "album"} starts
                                 ONE search at a time; GET /find/job/<id>: its state and result. The search is
@@ -323,7 +326,8 @@ class Inbox:
     def __init__(self, connect: Callable[[], sqlite3.Connection], api_key: str, *, run_fetch, notifier=None,
                  public_url: str | None = None, quality: str, include_variants: bool = False, log=print, llm=None,
                  manual=None, adder=None, card_builder=None, finder=None, trash_root: str | None = None,
-                 library: str | None = None, discography=None, suggester=None):
+                 library: str | None = None, discography=None, suggester=None, add_discography=None):
+        self.add_discography = add_discography  # cli.add_three_providers(conn, artist_id, on_lane=) -> {"lanes", "merge"}, or None: Add is Tidal-only
         self.suggester = suggester  # catalog.suggest.Suggester (GET /suggest, the Add page's type-ahead), or None: not set up
         self.discography = discography  # cli.fetch_discography(conn, artist_id, types, cancel=, stage=, out=) -> dict, or None: /artist/queue says so
         self.trash_root = trash_root  # the quarantine folder (CADENCE_TRASH), or None: /lossy and /trash then say so
@@ -937,10 +941,23 @@ class Inbox:
                 self._seen.popitem(last=False)
         return 200, {"results": add.to_json(found)}
 
-    def add_start(self, tidal_id) -> tuple[int, dict]:
-        """Add the artist now (a quick ledger write) and sync its catalogue on a thread of its own."""
+    def add_start(self, tidal_id, options: dict | None = None) -> tuple[int, dict]:
+        """Add the artist now (a quick ledger write) and sync its catalogue on a thread of its own. `options`:
+        {"discography": true, "types": [...]} also queues the artist's discography once the catalogue is in (the types
+        default to albums and EPs); {"providers": false} leaves MusicBrainz and YouTube Music out (Tidal only)."""
         if not isinstance(tidal_id, int) or isinstance(tidal_id, bool):
             return 400, {"error": "tidal_id must be a number"}
+        options = options or {}
+        want_disco = options.get("discography", False)
+        types = options.get("types")
+        if not isinstance(want_disco, bool) or not isinstance(options.get("providers", True), bool):
+            return 400, {"error": "discography and providers must be true or false"}
+        if want_disco:
+            types = DISCO_TYPES_DEFAULT if types is None else types
+            if not _types_ok(types):
+                return 400, {"error": f"types must be a list of {', '.join(ARTIST_TYPES)}"}
+            types = [t for t in ARTIST_TYPES if t in types]
+        three = self.add_discography is not None and options.get("providers", True)
         with self._add_lock:  # reserve the one job slot before anything is written
             name = self._seen.get(tidal_id)
             running = next((j for j in self.add_jobs.values() if j["state"] in ("starting", "running")), None)
@@ -949,8 +966,12 @@ class Inbox:
             if running is not None:
                 return 409, {"error": f"{running['name']} is still being added; one at a time", "job": running["id"]}
             jid = max(self.add_jobs, default=0) + 1
+            lanes = {"tidal": {"state": "waiting", "count": None, "error": None}}
+            if three:
+                lanes |= {p: {"state": "waiting", "count": None, "error": None} for p in ("mb", "ytm")}
             job = {"id": jid, "artist_id": None, "name": name, "how": None, "state": "starting", "calls": 0,
-                   "summary": None, "error": None, "until": None, "_catalog": None}
+                   "summary": None, "error": None, "until": None, "_catalog": None, "lanes": lanes, "merge": None,
+                   "discography": ({"state": "waiting", "types": types} if want_disco else None), "_three": three}
             self.add_jobs[jid] = job
         conn = self.connect()
         try:
@@ -983,10 +1004,16 @@ class Inbox:
             conn = self.connect()
             catalog = self.adder.catalog(conn)
             job["_catalog"] = catalog
+            job["lanes"]["tidal"]["state"] = "running"
             stats = add.sync_added(conn, catalog, job["artist_id"])
+            job["lanes"]["tidal"].update(state="ok", count=stats["own"])
             how = {"added": "added", "resumed": "already in the ledger, finished syncing its catalogue"}.get(
                 job["how"], "already in the ledger, now pinned to Tidal")
             job["summary"] = (f"{how}; {stats['own']} release(s) and {stats['tracks']} track(s) from Tidal, nothing downloaded")
+            if job.get("_three"):
+                self._add_three(conn, job)
+            if job.get("discography") is not None:
+                self._add_queue(job)
             job["state"] = "done"
         except GatePaused as p:
             job["state"], job["until"] = "paused", p.until.isoformat(timespec="minutes")
@@ -998,6 +1025,34 @@ class Inbox:
             if conn is not None:
                 conn.close()
             self.log(f"add {job['name']}: {job['state']}" + (f" ({job['error']})" if job["error"] else ""))
+
+    def _add_three(self, conn, job: dict) -> None:
+        """MusicBrainz and YouTube Music join the Tidal catalogue. A lane that does not answer never fails the add: the
+        artist is in, the lane says so, and `sync-catalog --providers tidal,mb,ytm` can finish it later."""
+        def lane(p: str, state: str) -> None:
+            job["lanes"][p]["state"] = state
+        try:
+            out = self.add_discography(conn, job["artist_id"], lane)
+        except Exception as exc:
+            for p in ("mb", "ytm"):
+                job["lanes"][p].update(state="error", error=f"{type(exc).__name__}"[:60])
+            self.log(f"add {job['name']}: the MusicBrainz / YouTube Music step failed ({type(exc).__name__}: {str(exc)[:150]})")
+            return
+        for p in ("mb", "ytm"):
+            got = out["lanes"].get(p) or {}
+            job["lanes"][p].update(state=got.get("state", "off"), count=got.get("count"),
+                                   error=(got.get("error") or None) and str(got["error"])[:80])
+        job["merge"] = out["merge"]
+
+    def _add_queue(self, job: dict) -> None:
+        """The box was ticked: queue the artist's discography (the same machinery as the artist page's button)."""
+        want = job["discography"]
+        code, out = self.artist_queue({"artist_id": job["artist_id"], "types": want["types"], "confirm": True})
+        if code == 202:
+            job["discography"] = {"state": "queued", "types": want["types"], "releases": out.get("releases"),
+                                  "tracks": out.get("tracks"), "position": out.get("position")}
+        else:  # not an error of the add: the artist is in and can be queued from its page
+            job["discography"] = {"state": "not_queued", "types": want["types"], "reason": str(out.get("error", ""))[:200]}
 
     def add_job(self, jid: int) -> dict | None:
         job = self.add_jobs.get(jid)
@@ -2136,7 +2191,7 @@ def make_handler(inbox: Inbox):
                 if inbox.adder is None:
                     return self._send(503, {"error": "adding from Tidal is not set up on this server"})
                 code, out = (inbox.add_search(body.get("q")) if self.path == "/add/search"
-                             else inbox.add_start(body.get("tidal_id")))
+                             else inbox.add_start(body.get("tidal_id"), {k: body[k] for k in ("discography", "types", "providers") if k in body}))
                 return self._send(code, out)
             if self.path == "/card/login":  # the locked page's form: trade the key for the cookie, as /card?key= does
                 if not self._same_site():
