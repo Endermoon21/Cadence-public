@@ -11,7 +11,7 @@ A [Quartz 5](https://quartz.jzhao.xyz) site (Obsidian-style: wikilinks, backlink
 | `quartz.config.yaml` | Quartz configuration: teal and gold koi palette, local fonts |
 | `quartz/styles/custom.scss` | the koi look for Quartz |
 | `quartz/static/` | fonts (SIL OFL), the map (`visualizer/`) and generated copies of `brand/` |
-| `../brand/` | the logo slot: replace `logo.svg`, `icon.png`, `og-image.png` there |
+| `../brand/` | the logo files; replace them there and the site picks them up |
 
 Generated and git-ignored: `quartz/static/visualizer/graph.js`, `quartz/static/brand/`, `quartz/static/icon.png`, `quartz/static/og-image.png`.
 

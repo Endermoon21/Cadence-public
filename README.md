@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="brand/logo.svg" alt="Cadence" width="140">
+  <img src="brand/logo-loop.png" alt="Two pixel koi circling a record" width="192">
 </p>
 
 <h1 align="center">Cadence</h1>
@@ -114,7 +114,7 @@ python -m cadence.web                     # the web UI
 | [`deploy/`](deploy/) | `install.sh` and `docker/` (new-server install, with `compose.yaml` and `Dockerfile` at the top), Unraid scripts (`cadence/`, `slskd/`), the Mac card-sync agent (`mac/`) |
 | [`docs/`](docs/) | [PROJECT](docs/PROJECT.md), [INSTALL](docs/INSTALL.md), [DEPLOY](docs/DEPLOY.md), [PRODUCTION](docs/PRODUCTION.md), [FALLBACK_SPEC](docs/FALLBACK_SPEC.md), [HOME_ASSISTANT](docs/HOME_ASSISTANT.md), [FIIO](docs/FIIO.md), [HIBY](docs/HIBY.md), [LOCAL_MODEL](docs/LOCAL_MODEL.md) |
 | [`site/`](site/) | the docs site (Quartz) and the pond map |
-| [`brand/`](brand/) | logo and icons |
+| [`brand/`](brand/) | the logo (gold, with teal and black alternates) and icons |
 | `m1/`, `spikes/` | the library-scan script and early experiments |
 | [`DESIGN.md`](DESIGN.md) | the original design document (partly historical) |
 

@@ -9,7 +9,7 @@
 @font-face { font-family: "Atkinson Hyperlegible"; font-weight: 400; font-display: swap; src: url("static/fonts/atkinson-hyperlegible-latin-ext-400.woff2") format("woff2"); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0; }
 @font-face { font-family: "Atkinson Hyperlegible"; font-weight: 700; font-display: swap; src: url("static/fonts/atkinson-hyperlegible-latin-ext-700.woff2") format("woff2"); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0; }
 
-// Logo slot: replace brand/logo.svg (copied to static/brand/ by site/build_site.py). Shown beside the site title.
+// The logo lives in brand/ (copied to static/brand/ by site/build_site.py). The small-size drawing sits by the title.
 .page-title {
   display: flex;
   align-items: center;
@@ -20,7 +20,7 @@
     width: 2.1rem;
     height: 2.1rem;
     flex: none;
-    background: url("static/brand/logo.svg") center / contain no-repeat;
+    background: url("static/brand/favicon.svg") center / contain no-repeat;
     image-rendering: pixelated;
   }
 }

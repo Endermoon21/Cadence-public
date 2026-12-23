@@ -3,7 +3,7 @@ title: Cadence
 description: A self-hosted music library manager. A ledger of what you own, a plan for what is missing, lossless only.
 ---
 
-<img src="static/brand/logo.svg" alt="Cadence" width="120" style="image-rendering: pixelated" />
+<img src="static/brand/logo-loop.png" alt="Two pixel koi circling a record" width="192" style="image-rendering: pixelated" />
 
 **Cadence is a self-hosted music library manager.** A SQLite ledger records every file you own, a catalogue says what exists, and a planner works out what is missing and fetches it, lossless only. It started as a replacement for a Lidarr-style stack on a home server and grew a small pixel-art web UI, a Soulseek fallback behind a VPN kill switch, and one-way sync to a portable player's microSD card.
 
