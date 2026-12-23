@@ -206,17 +206,21 @@ def podcast_shows(conn: sqlite3.Connection, device=None) -> list[dict]:
                 f"LEFT JOIN podcast_episode e ON {_SHOW_EPISODES} GROUP BY s.id ORDER BY lower(s.name), s.id")]
 
 
+def _podcast_rule(conn, dev: devices.Device, folder: str, include: bool) -> None:
+    key = _podcast_key(dev, folder)
+    if include:
+        set_setting(conn, key, "1")
+    else:
+        conn.execute("DELETE FROM setting WHERE key = ?", (key,))
+
+
 def pick_podcast(conn: sqlite3.Connection, device, folder: str, include: bool) -> str:
     """Put a registered show on the player's card (include) or take it off; a line saying what changed. The folder
     must be a registered show's folder name; logged like the album picks (event card.pick)."""
     dev = _device(conn, device)
     if not isinstance(folder, str) or not conn.execute("SELECT 1 FROM podcast_show WHERE folder = ?", (folder,)).fetchone():
         raise PickError(f"no podcast show with the folder '{folder}' (register it on the Podcasts page first)")
-    key = _podcast_key(dev, folder)
-    if include:
-        set_setting(conn, key, "1")
-    else:
-        conn.execute("DELETE FROM setting WHERE key = ?", (key,))
+    _podcast_rule(conn, dev, folder, include)
     text = f"podcast '{folder}': " + ("on the card" if include else "off the card")
     log_event(conn, "card.pick", folder, f"Card: {text}",
               {"scope": "podcast", "mode": "include" if include else "exclude", "device": dev.id})
@@ -242,19 +246,88 @@ def pick(conn: sqlite3.Connection, scope: str, key: str, mode: str | None) -> st
     key = key.strip().strip("/")
     if not _known(conn, scope, key):
         raise PickError(f"no {scope} folder '{key}' in the library (names are folder names: Artist or Artist/Album)")
+    _rule(conn, scope, key, mode)
+    text = f"{scope} '{key}': " + ({"include": "on the card", "exclude": "off the card"}.get(mode) or "rule cleared")
+    log_event(conn, "card.pick", key, f"Card: {text}", {"scope": scope, "mode": mode})
+    conn.commit()
+    return text
+
+
+def _rule(conn, scope: str, key: str, mode: str | None) -> None:
     if scope == "artist":
-        conn.execute("DELETE FROM card_pick WHERE profile = ? AND scope = 'album' AND key LIKE ? ESCAPE '\\'",
-                     (_profile(conn), key.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"))
+        conn.execute("DELETE FROM card_pick WHERE profile = ? AND scope = 'album' AND (key = ? OR key LIKE ? ESCAPE '\\')",
+                     (_profile(conn), key, key.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"))
     conn.execute("DELETE FROM card_pick WHERE profile = ? AND scope = ? AND key = ?", (_profile(conn), scope, key))
     if mode is not None:
         inherited = _inherited(conn, key) if scope == "album" else default_mode(conn)
         if not (scope == "album" and inherited == mode):
             conn.execute("INSERT INTO card_pick(profile, scope, key, mode) VALUES (?, ?, ?, ?)",
                          (_profile(conn), scope, key, mode))
-    text = f"{scope} '{key}': " + ({"include": "on the card", "exclude": "off the card"}.get(mode) or "rule cleared")
-    log_event(conn, "card.pick", key, f"Card: {text}", {"scope": scope, "mode": mode})
+
+
+MAX_CHANGES = 20000
+
+
+def pick_many(conn: sqlite3.Connection, changes: list[tuple[str, str, str]]) -> list[list[str]]:
+    """Several picks at once, all or none: [(scope, key, include | exclude), ...]. Returns the rules every touched artist
+    and show had before, which `restore` puts back (Undo). Logged as one event."""
+    if not changes or len(changes) > MAX_CHANGES:
+        raise PickError(f"between 1 and {MAX_CHANGES} changes at a time")
+    known = {"artist": set(), "album": set(), "podcast": {r[0] for r in conn.execute("SELECT folder FROM podcast_show")}}
+    for r in conn.execute("SELECT path FROM file"):
+        artist, album = split(r[0])
+        known["artist"].add(artist)
+        known["album"].add(album)
+    for scope, key, mode in changes:
+        if scope not in known or mode not in ("include", "exclude"):
+            raise PickError("each change needs a scope (artist, album or podcast) and a mode (include or exclude)")
+        if key not in known[scope]:
+            raise PickError(f"no {scope} folder '{key}' in the library")
+    before = _rules(conn, {split(k + "/x")[0] for s, k, _ in changes if s != "podcast"}, {k for s, k, _ in changes if s == "podcast"})
+    dev = devices.device(conn)
+    for scope, key, mode in changes:
+        if scope == "podcast":
+            _podcast_rule(conn, dev, key, mode == "include")
+        else:
+            _rule(conn, scope, key, mode)
+    on = sum(m == "include" for _, _, m in changes)
+    what = [f"{n} {w} the card" for n, w in ((on, "put on"), (len(changes) - on, "taken off")) if n]
+    log_event(conn, "card.pick", changes[0][1] if len(changes) == 1 else None, "Card: " + ", ".join(what),
+              {"changes": [list(c) for c in changes[:200]], "count": len(changes)})
     conn.commit()
-    return text
+    return before
+
+
+def _rules(conn, artists: set[str], shows: set[str]) -> list[list[str]]:
+    """[[scope, key, mode]] as they stand; an artist or show with no rule is there with mode '' so that `restore` knows
+    it had none."""
+    out = [["artist", a, ""] for a in sorted(artists)]
+    out += [[r["scope"], r["key"], r["mode"]] for r in conn.execute(
+        "SELECT scope, key, mode FROM card_pick WHERE profile = ? ORDER BY scope = 'album', key", (_profile(conn),))
+            if split(r["key"] + "/x")[0] in artists]
+    dev = devices.device(conn)
+    return out + [["podcast", f, "include" if get_setting(conn, _podcast_key(dev, f)) == "1" else ""] for f in sorted(shows)]
+
+
+def restore(conn: sqlite3.Connection, rules: list) -> None:
+    """Put back what `pick_many` returned."""
+    if not isinstance(rules, list) or len(rules) > 2 * MAX_CHANGES or not all(
+            isinstance(r, list) and len(r) == 3 and all(isinstance(v, str) for v in r)
+            and r[0] in ("artist", "album", "podcast") and r[2] in ("include", "exclude", "") for r in rules):
+        raise PickError("that is not a list of rules")
+    dev, prof = devices.device(conn), _profile(conn)
+    shows = {r[0] for r in conn.execute("SELECT folder FROM podcast_show")}
+    for scope, key, mode in rules:
+        if scope == "podcast":
+            if key in shows:
+                _podcast_rule(conn, dev, key, mode == "include")
+        elif not mode:
+            _rule(conn, "artist", split(key + "/x")[0], None)
+    for scope, key, mode in rules:
+        if scope != "podcast" and mode:
+            conn.execute("INSERT OR REPLACE INTO card_pick(profile, scope, key, mode) VALUES (?, ?, ?, ?)", (prof, scope, key, mode))
+    log_event(conn, "card.pick", None, "Card: the last change was undone", {"rules": len(rules)})
+    conn.commit()
 
 
 def _inherited(conn, album_key: str) -> str:

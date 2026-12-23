@@ -246,7 +246,7 @@ def test_home_asks_whether_slskd_is_up(tmp_path, monkeypatch):
 
 def test_what_needs_you_is_in_the_bell_on_every_page(tmp_path):
     cl = TestClient(create_app(_ledger(tmp_path)))
-    for url in ("/", "/library", "/library?view=table", "/add", "/activity", "/player", "/artist/1", "/diagnostics"):
+    for url in ("/", "/library", "/library?view=table", "/add", "/activity", "/player", "/player?view=list", "/artist/1", "/diagnostics"):
         page = cl.get(url).text
         bell = page[page.index('<details class="bell"'):page.index("</details>", page.index('<details class="bell"'))]
         assert "lossy" in bell and "data-dismiss" in bell and 'href="/lossy"' in bell, url

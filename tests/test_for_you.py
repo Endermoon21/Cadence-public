@@ -188,6 +188,14 @@ def test_a_refresh_replaces_the_picks_and_a_failed_one_keeps_them(conn):
     assert artists(foryou.current(conn)["picks"]) == ["Second"]
 
 
+def test_a_refresh_keeps_how_often_each_artist_was_played(conn):
+    own(conn, "Slow", 1)
+    foryou.refresh(conn, client(FakeLB(similar={1: [(10, "First")]}, top=[("Slow", mbid(1), 7)]), conn), env={})
+    assert [tuple(r) for r in conn.execute("SELECT norm_name, plays FROM artist_play")] == [("slow", 7)]
+    foryou.refresh(conn, client(FakeLB(fail=urllib.error.URLError("down")), conn), env={})  # nothing read: the last count stays
+    assert conn.execute("SELECT COUNT(*) FROM artist_play").fetchone()[0] == 1
+
+
 def test_not_for_me_hides_a_pick_for_good_until_it_is_taken_back(conn):
     own(conn, "Slow", 1)
     fake = FakeLB(similar={1: [(10, "First"), (11, "Second")]})

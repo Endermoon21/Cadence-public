@@ -272,7 +272,7 @@ def _seed_card(path, label="NO NAME"):
 def test_player_page_shows_a_registered_card(seeded):
     _seed_card(seeded)
     c = TestClient(create_app(seeded))
-    r = c.get("/player")
+    r = c.get("/player?view=list")
     assert r.status_code == 200
     assert "NO NAME" in r.text and "128 GiB" in r.text and "last seen" in r.text
     assert "No card registered yet" not in r.text
@@ -287,10 +287,10 @@ def test_fiio_address_goes_to_the_player_page(seeded):
 
 def test_player_page_without_a_card_and_with_an_unsafe_label(seeded):
     c = TestClient(create_app(seeded))
-    assert "No card registered yet" in c.get("/player").text
+    assert "No card registered yet" in c.get("/player?view=list").text
     assert c.get("/api/status").json()["card"] is None
     _seed_card(seeded, "<script>alert(1)</script>")
-    r = c.get("/player")
+    r = c.get("/player?view=list")
     assert "<script>alert(1)" not in r.text and "&lt;script&gt;alert(1)" in r.text
 
 
@@ -300,7 +300,7 @@ def test_player_page_card_never_seen(seeded):
     conn.execute("INSERT INTO card(uuid, label, capacity, last_seen) VALUES ('NV-1', 'Fresh', NULL, NULL)")
     conn.commit()
     conn.close()
-    r = TestClient(create_app(seeded)).get("/player")
+    r = TestClient(create_app(seeded)).get("/player?view=list")
     assert r.status_code == 200 and "Fresh" in r.text and "last seen" not in r.text
 
 

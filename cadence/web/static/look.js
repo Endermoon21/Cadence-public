@@ -120,9 +120,16 @@
     tell(a[0]);
     return true;
   }
+  // the real art of a release, or null while it is asked for (or when there is none)
+  function art(id) {
+    if (!id) return null;
+    const c = covers.get(id); if (c) { covers.delete(id); covers.set(id, c); return c; }
+    if (c === undefined) wanted.set(id, seen);
+    return null;
+  }
   // the cover of a release; `seed` picks the stand-in picture until (or unless) there is real art
   function cover(id, seed) {
-    if (id) { const c = covers.get(id); if (c) { covers.delete(id); covers.set(id, c); return c; } if (c === undefined) wanted.set(id, seen); }
+    const c = art(id); if (c) return c;
     const k = seed || id || 1; let s = sketches.get(k);
     if (!s) { if (sketches.size > 700) sketches.clear(); s = sketch(k); sketches.set(k, s); }
     return s;
@@ -179,5 +186,5 @@
     const x = c.getContext('2d'); x.setTransform(z, 0, 0, z, 0, 0); x.clearRect(0, 0, w, h); x.imageSmoothingEnabled = false; x.z = z; return x;
   }
 
-  window.Look = { N, BAYER, SIN, clamp, pack, still, cover, onCover: f => listeners.push(f), Sky, run, sharp, songs: n => n.toLocaleString('en') + (n === 1 ? ' song' : ' songs') };
+  window.Look = { N, BAYER, SIN, clamp, pack, still, cover, art, onCover: f => listeners.push(f), Sky, run, sharp, songs: n => n.toLocaleString('en') + (n === 1 ? ' song' : ' songs') };
 })();

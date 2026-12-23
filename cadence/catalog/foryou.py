@@ -169,6 +169,10 @@ def refresh(conn: sqlite3.Connection, lb, *, http=None, env=None) -> dict:
     picks: list[dict] = []
     try:
         plays, status["sources"] = listening.top_artists(lb, http=http, **kw)
+        if plays:  # what is known stays when every place is quiet
+            conn.execute("DELETE FROM artist_play")
+            conn.executemany("INSERT INTO artist_play(norm_name, name, plays) VALUES (?, ?, ?)",
+                             [(n, p["name"], p["plays"]) for n, p in plays.items()])
         picks = pick(conn, lb, plays)
         status["ok"] = bool(picks)
         if not picks:

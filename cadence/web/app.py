@@ -1,7 +1,7 @@
 """FastAPI app for the koi-pond UI. Server-rendered Jinja; HTMX swaps fragments; no build step.
 
 The UI reads the ledger (opened read-only) and never starts a download: `fetch --execute` stays a CLI
-decision. The one thing it writes is which albums go on the player's card (POST /player/pick, same rules as
+decision. The one thing it writes is which albums go on the player's card (POST /player/pick and /player/picks, same rules as
 `cadence card pick`); that needs a JSON body from this site and changes no file. Run it with `python -m cadence.web` (see __main__.py)."""
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from cadence.web import artwork, cardsync, data, diagnostics, feed, wall
+from cadence.web import artwork, cardsync, data, diagnostics, feed, isles, wall
 from cadence.web.serve_link import ServeError, ServeLink
 from cadence.web.covers import cover
 
@@ -647,9 +647,59 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         return RedirectResponse(f"/artist/{aid}" if aid else "/library", status_code=303)
 
     @app.get("/player", response_class=HTMLResponse)
-    def player(request: Request):
-        return with_conn(lambda c: render(request, "player.html", c, "player", cards=data.card(c), pl=data.player(c),
-                                          cs=data.card_session(c), ctx="player"))
+    def player(request: Request, view: str = ""):
+        """The islands (drawn by isles.js from /api/player), or the same picks as a list of boxes to tick (view=list)."""
+        def go(c):
+            if c is None or view == "list":
+                return render(request, "player.html", c, "player", cards=data.card(c), pl=data.player(c), cs=data.card_session(c), ctx="player")
+            return render(request, "isles.html", c, "player")
+        return with_conn(go)
+
+    card_kept: dict = {}                           # which release each album folder is, kept until the files change
+
+    @app.get("/api/player")
+    def api_player(request: Request, have: str = ""):
+        """What the Player card page draws, asked again while it is open (see isles.card)."""
+        out = with_conn(lambda c: isles.card(c, card_kept, have))
+        if out is None:
+            return JSONResponse({"error": "no ledger yet"}, status_code=409)
+        body = json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode()
+        etag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
+        headers = {"Cache-Control": "no-cache", "ETag": etag}
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        return Response(body, media_type="application/json", headers=headers)
+
+    @app.post("/player/picks")
+    async def player_picks(request: Request):
+        """Several picks at once, or the last ones taken back: {"changes": [[scope, key, mode], ...]} or {"undo": [...]}, plus
+        "have" as in /api/player. Same guards and the same rules as /player/pick; the answer is the page's new data and,
+        after a change, `undo`: what to send to take it back."""
+        body, refused = await _json_in(request)
+        if refused is not None:
+            return refused
+
+        def go():
+            from cadence.card import picks
+            from cadence.ledger import db as ledger_db
+            if not Path(db_path).expanduser().is_file():
+                return JSONResponse({"error": "no ledger yet"}, status_code=409)
+            conn = ledger_db.connect(db_path)
+            try:
+                undo = None
+                if "undo" in body:
+                    picks.restore(conn, body["undo"])
+                else:
+                    rows = body.get("changes")
+                    if not isinstance(rows, list) or not all(isinstance(r, list) and len(r) == 3 and all(isinstance(v, str) for v in r) for r in rows):
+                        raise picks.PickError("changes must be a list of [scope, key, mode]")
+                    undo = picks.pick_many(conn, [tuple(r) for r in rows])
+                return JSONResponse({**(isles.card(conn, card_kept, str(body.get("have") or "")) or {}), "undo": undo})
+            except picks.PickError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=400)
+            finally:
+                conn.close()
+        return await run_in_threadpool(go)
 
     @app.get("/card/session/live", response_class=HTMLResponse)
     def card_session_live(request: Request, ctx: str = "activity"):
