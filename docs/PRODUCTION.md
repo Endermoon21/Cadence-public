@@ -100,6 +100,9 @@ Copy `deploy/cadence/cadence-job.sh` to `/mnt/cache/appdata/cadence/` and schedu
 /mnt/cache/appdata/cadence/cadence-job.sh health --send     # every 15 minutes (CADENCE_HEALTH_URL in cadence.env)
 ```
 
+To have Unraid deploy `main` by itself, schedule `deploy/cadence/auto-update.sh` every 5 minutes (setup in
+[DEPLOY.md](DEPLOY.md), "Deploying without the Mac").
+
 `fetch --execute` and `upgrade --execute` stay manual. If they are ever scheduled, exit 4 means "another download was
 running, nothing done", and the wrapper does not alert on it.
 

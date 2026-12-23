@@ -92,7 +92,11 @@ if cmd == "run":
         if a == "--name": name = rest[i + 1]; i += 2
         elif a == "--label": label = rest[i + 1].split("=", 1)[1]; i += 2
         elif a == "-v": mounts.append(rest[i + 1].split(":")); i += 2
-        elif a == "-e": k, _, v = rest[i + 1].partition("="); env[k] = v; i += 2
+        elif a == "-e":
+            k, eq, v = rest[i + 1].partition("=")
+            if eq:  # a bare `-e NAME` passes the caller's own value on, which the child inherits here
+                env[k] = v
+            i += 2
         elif a == "-p": ports.append(rest[i + 1].rsplit(":", 1)[0]); i += 2
         elif a in ("--env-file", "--user", "--entrypoint", "--restart", "--network", "--health-cmd", "--health-interval",
                    "--health-retries", "--log-opt", "--cap-add", "--device"): i += 2
@@ -112,7 +116,13 @@ if cmd == "run":
             (farm / m[1][5:]).unlink(missing_ok=True)
             (farm / m[1][5:]).symlink_to(m[0])
 
-    def tr(s): return s.replace("/app", str(farm))
+    other = {m[1]: m[0] for m in mounts if len(m) >= 2 and m[1].startswith("/") and not m[1].startswith("/app")}
+
+    def tr(s):
+        for dst, src in other.items():  # a mount outside /app (the updater's /auto folder)
+            if s == dst or s.startswith(dst + "/"):
+                return src + s[len(dst):]
+        return s.replace("/app", str(farm))
     penv = dict(os.environ)
     for k, v in env.items():
         if k != "HOME":  # the real container's HOME is /tmp; here the test's own Python needs its user site

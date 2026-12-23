@@ -8,7 +8,14 @@
 #   apply-release.sh --rollback [--with-db]                   put the previous release back (the ledger too with --with-db)
 #   apply-release.sh --status                                 what is live, the containers, the last releases
 #
-# Options: --baseline-manifest FILE   first deploy only: sha256 list of what is live now (deploy.sh --baseline makes it)
+# Options: --auto                    for deploy/cadence/auto-update.sh (nobody is watching): the release must be one that is safe
+#                                    to ship unattended, and "not now" gets its own exit code instead of a failure:
+#                                      3  held for a person: a database migration, or a change to Dockerfile, pyproject.toml
+#                                         or deploy/cadence/ (printed as "GATED: why"); a person approves it with
+#                                         `auto-update.sh --approve` or by running deploy.sh --apply
+#                                      4  not now: a download is running, or another deploy holds the lock; try again later
+#                                      5  nothing to deploy: the release changes no code that runs on Unraid (docs, tests, Mac scripts)
+#          --baseline-manifest FILE   first deploy only: sha256 list of what is live now (deploy.sh --baseline makes it)
 #          --force-drift              deploy although files on Unraid differ from the last release (they are backed up)
 #          --force-busy               deploy although downloads are queued or running (serve restarts them, see PRODUCTION.md)
 #          --skip-web                 leave cadence-web alone
@@ -42,12 +49,13 @@ HEALTH_WAIT=${CADENCE_DEPLOY_HEALTH_WAIT:-120}
 SERVE_URL=http://127.0.0.1:8765/healthz
 WEB_URL=${CADENCE_WEB_URL:-http://127.0.0.1:8484/healthz}   # as seen inside the container (the same URL as its own healthcheck)
 
-MODE=check STAGE="" SHA="" APPLY=0 FORCE_DRIFT=0 FORCE_BUSY=0 SKIP_WEB=0 WITH_DB=0 BASELINE=""
+MODE=check STAGE="" SHA="" APPLY=0 AUTO=0 FORCE_DRIFT=0 FORCE_BUSY=0 SKIP_WEB=0 WITH_DB=0 BASELINE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --stage) STAGE=${2:?}; shift ;;
     --sha) SHA=${2:?}; shift ;;
     --apply) APPLY=1 ;;
+    --auto) AUTO=1 ;;
     --rollback) MODE=rollback ;;
     --status) MODE=status ;;
     --with-db) WITH_DB=1 ;;
@@ -133,7 +141,10 @@ fi
 
 # one deploy at a time
 exec 9> "$STATE/lock"
-flock -n 9 || fail "another deploy or rollback is running (lock $STATE/lock)"
+if ! flock -n 9; then
+  [ "$AUTO" = 1 ] && { echo "another deploy or rollback is running (lock $STATE/lock): try again later" >&2; exit 4; }
+  fail "another deploy or rollback is running (lock $STATE/lock)"
+fi
 
 # ---------------------------------------------------------------- restoring (used by --rollback and by a failed --apply)
 restart_services() {  # start the code that is on disk now
@@ -194,6 +205,10 @@ if [ "$MODE" = rollback ]; then
   if restore_release "$rel" "$WITH_DB"; then
     meta_set "$rel" status rolled-back
     rm -f "$STATE/current-release"
+    # a person backed this release out: the automatic updater must not put it (or anything else) back until told to
+    mkdir -p "$STATE/auto"; : > "$STATE/auto/paused"
+    echo "$(meta_get "$rel" sha) rolled back by hand" >> "$STATE/auto/rejected"
+    say "automatic deploys are paused (auto-update.sh --resume turns them back on)"
     ok "rolled back; the old code is running. Details: $rel"
     exit 0
   fi
@@ -250,8 +265,10 @@ for n in $(docker ps --format '{{.Names}}|{{.Image}}' 2>/dev/null | awk -F'|' -v
 done
 jobs=$(sql "SELECT COUNT(*) FROM job WHERE state IN ('queued','running')" 2>/dev/null || echo 0)
 [ "${jobs:-0}" -gt 0 ] && busy="$busy ${jobs}-download-job(s)-in-serve"
+AUTO_BUSY=0
 if [ -n "$busy" ]; then
   if [ "$FORCE_BUSY" = 1 ]; then warn "busy, continuing because of --force-busy:$busy"
+  elif [ "$AUTO" = 1 ]; then warn "something is downloading:$busy. The other checks still run; a deploy waits until it is done"; AUTO_BUSY=1
   else fail "something is downloading:$busy. Wait for it, or pass --force-busy (serve queues unfinished grabs again on start; a fetch container is not touched but old code would keep running in it)"; fi
 else ok "no download is running or queued"; fi
 
@@ -311,6 +328,29 @@ image_check || fail "the release does not run in $IMAGE (above)"
 NEW_MANIFEST=$(mktemp); manifest_of "$STAGE" > "$NEW_MANIFEST"
 NEW_COUNT=$(wc -l < "$NEW_MANIFEST" | tr -d ' ')
 ok "release holds $NEW_COUNT files"
+
+if [ "$AUTO" = 1 ]; then
+  # what this release changes against the last one: new or different files, and files it drops
+  CHANGED=$(mktemp)
+  { comm -13 <(LC_ALL=C sort "$OLD_MANIFEST") <(LC_ALL=C sort "$NEW_MANIFEST") > "$CHANGED.lines"
+    paths_of "$CHANGED.lines"
+    comm -23 <(paths_of "$OLD_MANIFEST") <(paths_of "$NEW_MANIFEST"); } | LC_ALL=C sort -u > "$CHANGED"
+  rm -f "$CHANGED.lines"
+  why=""
+  [ -n "$pending" ] && why="a database migration (v$(echo $pending | tr ' ' ','))"
+  hit=$(grep -E '^(Dockerfile|pyproject\.toml|deploy/cadence/)' "$CHANGED" | head -3 | tr '\n' ' ')
+  [ -n "$hit" ] && why="${why:+$why; }it changes ${hit% }"
+  if [ -n "$why" ]; then
+    echo "GATED: $why"
+    rm -f "$NEW_MANIFEST" "$CHANGED"; exit 3
+  fi
+  if ! grep -qE '^(cadence/|deploy/cadence/|pyproject\.toml$)' "$CHANGED"; then
+    echo "nothing to deploy: this release changes no code that runs on Unraid ($(wc -l < "$CHANGED" | tr -d ' ') files, none under cadence/)"
+    rm -f "$NEW_MANIFEST" "$CHANGED"; exit 5
+  fi
+  rm -f "$CHANGED"
+  if [ "$AUTO_BUSY" = 1 ]; then rm -f "$NEW_MANIFEST"; exit 4; fi
+fi
 
 if [ "$APPLY" = 0 ]; then
   say "checks passed. --apply would: stop $SERVE and $WEB, back up the ledger and the code files it touches, copy the $NEW_COUNT release files in, migrate, restart, verify, and roll back by itself if anything fails."
