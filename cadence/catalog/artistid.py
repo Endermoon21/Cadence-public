@@ -197,16 +197,34 @@ def find_existing(conn: sqlite3.Connection, info: dict, album_title: str | None 
     return match_existing(conn, info, album_title, mb)[0]
 
 
-def link_identity(conn: sqlite3.Connection, artist_id: int, info: dict, dry: bool = False) -> dict:
+_COLLAB = re.compile(r"\s(?:&|\+|and|feat\.?|featuring|with|vs\.?|x)\s|,", re.I)
+
+
+def weak_alias(alias: str, artist_name: str) -> str | None:
+    """Why MusicBrainz's `alias` is not safe to store as a name of `artist_name` (None when it is fine). An alias is matched
+    against every tag, search and later album, so it must be the artist's own name: a collaboration credit ("Neil Young &
+    Friends", "Kendrick Lamar, SZA") is a different credit, and one word of a longer name ("Miller", "Maiden", "Floyd")
+    is what other artists are called too."""
+    if _COLLAB.search(alias) and not _COLLAB.search(artist_name):
+        return "a collaboration credit"
+    words, own = norm_artist(alias).split(), set(norm_artist(artist_name).split())
+    if len(words) == 1 and len(own) > 1 and words[0] in own:
+        return "one word of the name"
+    return None
+
+
+def link_identity(conn: sqlite3.Connection, artist_id: int, info: dict, dry: bool = False,
+                  skip_aliases: frozenset[str] = frozenset()) -> dict:
     """Record the identity on the artist: its mbid when it has none, and each MusicBrainz name as an artist_alias (through
     catalog/alias.py, which also points files tagged with it at this artist). A name whose norm already belongs to a
     DIFFERENT artist (its name, or its alias) is not taken: it is returned in `collisions`, a sign of a possible duplicate.
     MusicBrainz's "Search hint" entries (word-order variants and the like) are never taken: they are not names, and an alias
     also points every file tagged with it at this artist, so a hint would pull in someone else's files.
     Idempotent: a second call writes nothing. {mbid_set, aliases (added), collisions, taken (files that carry an added alias
-    and belong to another artist now: they move to this one)}. `dry=True` answers the same without writing anything."""
+    and belong to another artist now: they move to this one), skipped [(alias, why)]}. A name `weak_alias` refuses, or whose
+    norm is in `skip_aliases` (the owner's say-so), is not taken. `dry=True` answers the same without writing anything."""
     row = conn.execute("SELECT * FROM artist WHERE id = ?", (artist_id,)).fetchone()
-    out = {"mbid_set": False, "aliases": [], "collisions": [], "taken": 0}
+    out = {"mbid_set": False, "aliases": [], "collisions": [], "taken": 0, "skipped": []}
     if info.get("mbid") and not row["mbid"]:
         if not dry:
             conn.execute("UPDATE artist SET mbid = ? WHERE id = ?", (info["mbid"], artist_id))
@@ -214,6 +232,9 @@ def link_identity(conn: sqlite3.Connection, artist_id: int, info: dict, dry: boo
     for name in _names(info, hints=False):
         n = norm_artist(name)
         if n == row["norm_name"] or is_various(name) or len(n) < 2:
+            continue
+        if why := weak_alias(name, row["name"]) or ("left out on request" if n in skip_aliases else None):
+            out["skipped"].append((name, why))
             continue
         owner = conn.execute("SELECT artist_id FROM artist_alias WHERE alias_norm = ?", (n,)).fetchone()
         if owner is not None:

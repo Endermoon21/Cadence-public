@@ -69,7 +69,7 @@ def test_identify_command_dry_run_then_execute(monkeypatch, capsys):
     conn = ledger()
     add_artist(conn, "Tatsuro Yamashita", tidal_id=None, match="none")
     monkeypatch.setattr(cli, "MusicBrainz", lambda c: MB(ALIASES))
-    args = argparse.Namespace(artist=None, limit=None, execute=False)
+    args = argparse.Namespace(artist=None, limit=None, execute=False, skip=[], skip_alias=[])
     assert cli.cmd_artist_identify(args, conn) == 0
     out = capsys.readouterr().out
     assert "2 alias(es) would be added (山下達郎; Yamashita Tatsuro)" in out and "dry run" in out
@@ -78,3 +78,28 @@ def test_identify_command_dry_run_then_execute(monkeypatch, capsys):
     args.execute = True
     assert cli.cmd_artist_identify(args, conn) == 0
     assert conn.execute("SELECT COUNT(*) FROM artist_alias").fetchone()[0] == 2
+
+
+def test_weak_aliases_are_named_and_never_stored():
+    from cadence.catalog.artistid import weak_alias
+    assert weak_alias("Neil Young & Friends", "Neil Young")
+    assert weak_alias("Kendrick Lamar, SZA", "Kendrick Lamar")
+    assert weak_alias("The Weeknd feat. Playboi Carti", "The Weeknd")
+    assert weak_alias("Miller", "Glenn Miller") and weak_alias("Floyd", "Pink Floyd")
+    assert weak_alias("Yamashita Tatsuro", "Tatsuro Yamashita") is None
+    assert weak_alias("Hikki", "Hikaru Utada") is None
+    assert weak_alias("Heart, Wind & Fire", "Earth, Wind & Fire") is None  # (the name itself has the separators)
+    assert weak_alias("Wilco", "Wilco") is None  # a one-word name has no fragment
+
+
+def test_skip_options_leave_out_an_artist_and_a_named_alias(monkeypatch, capsys):
+    conn = ledger()
+    add_artist(conn, "Tatsuro Yamashita", tidal_id=None, match="none")
+    add_artist(conn, "Someone Else", tidal_id=None, match="none")
+    monkeypatch.setattr(cli, "MusicBrainz", lambda c: MB(ALIASES + [{"name": "Tats & Friends", "type": "Artist name"}]))
+    args = argparse.Namespace(artist=None, limit=None, execute=True, skip=["Someone Else"], skip_alias=["山下達郎"])
+    assert cli.cmd_artist_identify(args, conn) == 0
+    out = capsys.readouterr().out
+    assert "Someone Else" not in out and "1 artist(s) to ask" in out and "Tats & Friends (a collaboration credit)" in out
+    assert {r[0] for r in conn.execute("SELECT alias_norm FROM artist_alias")} == {"yamashita tatsuro"}
+    assert conn.execute("SELECT COUNT(*) FROM artist WHERE mbid IS NOT NULL").fetchone()[0] == 1
