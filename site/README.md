@@ -32,4 +32,6 @@ The map alone needs no Quartz: run `python3 site/build_site.py`, then open `site
 with a Cloudflare Access (Zero Trust) policy in front of it, and create the policy before the hostname. To update, run
 the same `up -d --build` from a newer checkout.
 
+The project's own copy is at <https://cadence.endershare.org/>, public, with no login.
+
 The workflow [`site.yml`](../.github/workflows/site.yml) runs the same build on every pull request and publishes nothing.
