@@ -9,11 +9,12 @@
 {% block bodyclass %}{% if wall %}drawn wallpage{% endif %}{% endblock %}
 {% block scripts %}{% if wall %}<link rel="preload" href="/api/wall" as="fetch" crossorigin>
 <script src="/static/look.js?v={{ asset_v }}" defer></script>
+<script src="/static/fold.js?v={{ asset_v }}" defer></script>
 <script src="/static/wall.js?v={{ asset_v }}" defer></script>{% endif %}{% endblock %}
 {% block search %}
 <form class="topsearch searchbar" role="search" action="/library" method="get">
-  <label class="sr-only" for="q">Search your artists</label>
-  <input id="q" name="q" type="search" value="{{ q }}" placeholder="Search your artists" autocomplete="off"{% if not wall %}
+  <label class="sr-only" for="q">Search your {{ 'library' if wall else 'artists' }}</label>
+  <input id="q" name="q" type="search" value="{{ q }}" placeholder="Search your {{ 'library' if wall else 'artists' }}" autocomplete="off"{% if not wall %}
          hx-get="/library/rows" hx-trigger="input changed delay:200ms, search" hx-target="#rows" hx-include="[name=filter],[name=sort]" hx-indicator="#rows"{% endif %}>
   <input type="hidden" name="filter" value="{{ filter }}"><input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="view" value="{{ view }}">
 </form>
@@ -36,28 +37,26 @@
 <canvas class="wall-cv" aria-hidden="true"></canvas>
 <div class="wall" data-wall>
   <div class="wall-main">
-    <div class="wall-stage" tabindex="0" role="application" aria-label="A wall of covers, one for each artist, cut into one square per song. Move with the arrow keys and press Enter to open. More, then Show as a list, has the same artists as a table."></div>
+    <div class="wall-stage" tabindex="0" role="application" aria-label="A wall of covers, one for each artist, cut into one square per song. Move with the arrow keys and press Enter to open an artist. More, then Show as a list, has the same artists as a table."></div>
     <div class="wall-letters" aria-hidden="true" hidden></div>
   </div>
   <aside class="wall-side" aria-label="What is chosen">
-    <div class="wall-tools" data-l0>
+    <div class="wall-tools">
       <div class="tri" role="group" aria-label="Show">
         {% for key, label in [('', 'All'), ('missing', 'Missing'), ('lossy', 'Lossy')] %}<button type="button" data-wf="{{ key }}" aria-pressed="{{ 'true' if filter == key else 'false' }}">{{ label }}</button>{% endfor %}
       </div>
       <div class="wall-row">
         <select aria-label="Order" data-ws>
-          {% for key, label in [('name', 'A to Z'), ('missing', 'Most missing'), ('owned', 'Most songs'), ('colour', 'By colour')] %}<option value="{{ key }}"{% if sort == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+          {% for key, label in [('name', 'A to Z'), ('missing', 'Most missing'), ('owned', 'Most songs'), ('added', 'Recently added')] + ([('played', 'Most played')] if plays else []) + [('colour', 'By colour')] %}<option value="{{ key }}"{% if sort == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
         {{ more() }}
       </div>
       <div id="views" class="chips" role="group" aria-label="Saved views" hidden></div>
     </div>
-    <button class="btn ghost wall-back" type="button" data-back data-l1 hidden>&lt; All artists</button>
     <div class="wall-sheet">
       <div class="plate" data-plate aria-live="polite" hidden>
-        <h2 data-t></h2><p data-k></p><p data-a></p><p class="plate-lossy" data-fl></p><p class="plate-song" data-song hidden></p>
+        <h2 data-t></h2><p data-k></p><p data-a></p><p class="plate-lossy" data-fl></p>
         <a class="btn" data-go href="#"></a>
-        <div class="plate-more"><a data-more href="#"></a><button type="button" data-songs aria-expanded="false" hidden>Songs</button></div>
       </div>
       <ul class="plate plate-rows" data-rows hidden></ul>
       <div class="plate" data-none hidden><h2></h2><p></p><a class="btn" href="/add"></a></div>
@@ -65,6 +64,7 @@
   </aside>
   <p class="wall-foot" id="count" aria-live="polite">Fetching your artists</p>
 </div>
+{% include "_fold.html" %}
 <noscript><div class="content"><p class="lede">The wall of covers needs JavaScript. <a href="{{ url('table') }}">Show your artists as a list</a>.</p></div></noscript>
 {% else %}
 <div class="content">
@@ -84,7 +84,7 @@
         <input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="filter" value="{{ filter }}"><input type="hidden" name="view" value="table">
         <label class="sr-only" for="sort-pick">Sort</label>
         <select id="sort-pick" name="sort" data-autosubmit>
-          {% for key, label in [('name', 'A to Z'), ('missing', 'Most missing'), ('owned', 'Most owned'), ('lossy', 'Most lossy'), ('unmatched', 'Most unlinked')] %}<option value="{{ key }}"{% if sort == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+          {% for key, label in [('name', 'A to Z'), ('missing', 'Most missing'), ('owned', 'Most owned'), ('lossy', 'Most lossy'), ('unmatched', 'Most unlinked'), ('added', 'Recently added')] + ([('played', 'Most played')] if plays else []) %}<option value="{{ key }}"{% if sort == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
         <button class="chip nojs" type="submit">Sort</button>
       </form>

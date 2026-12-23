@@ -568,15 +568,17 @@ def test_a_ledger_from_before_schema_15_gives_404_covers_and_pages_that_render(t
     conn.close()
     c = TestClient(create_app(str(path), covers_dir=tmp_path / "covers", art_http=Http()))
     assert c.get("/cover/1.jpg").status_code == 404
-    for url in ("/new?scope=all", "/artist/1"):
+    for url in ("/new?scope=all", "/artist/1?view=list"):
         r = c.get(url)
         assert r.status_code == 200 and '<img class="art" src="/cover/1.jpg"' in r.text, url
+    assert c.get("/artist/1").status_code == 200 and c.get("/api/fold/1").json()["releases"][0]["title"] == "R"
+    assert c.get("/api/fold/album/1").status_code == 200
 
 
 @needs_ffmpeg
 def test_release_cards_carry_the_art_over_the_sprite_and_unowned_ones_are_dimmed(web):
     c, _ = web
-    for url in ("/new?scope=all", "/artist/1"):
+    for url in ("/new?scope=all", "/artist/1?view=list"):
         html = c.get(url).text
         assert '<img class="art" src="/cover/1.jpg" alt="" loading="lazy" decoding="async" onerror="this.remove()">' in html, url
         assert '<img class="art" src="/cover/2.jpg"' in html, url

@@ -415,7 +415,23 @@ def library(conn: sqlite3.Connection | None, q: str = "", filter: str = "", sort
         rows.sort(key=lambda r: (-r["lossy"], r["artist"].lower()))
     elif sort == "unmatched":
         rows.sort(key=lambda r: (-r["unmatched_files"], r["artist"].lower()))
+    elif sort in ("added", "played"):
+        by = artist_added(conn) if sort == "added" else artist_plays(conn)
+        rows.sort(key=lambda r: (-by.get(r["artist_id"], 0), r["artist"].lower()))
     return rows
+
+
+def artist_added(conn: sqlite3.Connection) -> dict[int, int]:
+    """{artist_id: when their newest file arrived, in seconds since 1970}."""
+    return dict(conn.execute("SELECT artist_id, CAST(MAX(mtime) AS INTEGER) FROM file WHERE artist_id IS NOT NULL AND mtime > 0 GROUP BY 1").fetchall())
+
+
+def artist_plays(conn: sqlite3.Connection) -> dict[int, int]:
+    """{artist_id: plays in the last year}, for the artists ListenBrainz has counted; empty without it."""
+    try:
+        return dict(conn.execute("SELECT a.id, p.plays FROM artist_play p JOIN artist a ON a.norm_name = p.norm_name WHERE p.plays > 0").fetchall())
+    except sqlite3.Error:
+        return {}
 
 
 def artist(conn: sqlite3.Connection | None, artist_id: int) -> dict | None:

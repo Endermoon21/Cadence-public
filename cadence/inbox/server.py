@@ -21,6 +21,10 @@
                                 merge line; the discography step). {"tidal_id", "discography": true, "types": [...]} also
                                 queues the artist's discography once the catalogue is in; {"providers": false} is Tidal
                                 only. Without "discography" adding writes the ledger only and never downloads.
+                                {"tidal_id", "artist_id"}: that artist of yours is this one (the artist page's "Which artist?").
+  POST /artist/candidates       cookie or Bearer, {"artist_id"}: the Tidal artists it could be, with what each released and how much
+                                of that you own. POST /release/tracks {"release_id"}: ask Tidal once more for the track list of a
+                                release that came without; {"tracks": N}. Both read Tidal through the gate and download nothing.
   GET  /find                    find one album (cookie, as for /add): Soulseek folders first, scored against the tracklist
                                 from Tidal / YouTube Music / MusicBrainz; POST /find/search {"q", "artist", "album"} starts
                                 ONE search at a time; GET /find/job/<id>: its state and result. The search is
@@ -106,7 +110,7 @@ from typing import Callable
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from cadence.card import page, picks, session
-from cadence.catalog import add
+from cadence.catalog import add, candidates
 from cadence.fetch import lock as fetch_lock
 from cadence.fetch.cancel import Cancelled
 from cadence.gate.bucket import GatePaused
@@ -151,6 +155,7 @@ _PEER_REFUSED = re.compile(r"rejected|denied|not shared|refus|errored|timed ?out
 _PROGRESS = re.compile(r"(\d+)\s*(?:/|of)\s*(\d+)")  # "downloading 3/12 - file": what Activity turns into a bar
 RESULT_MAX_AGE_S = 30 * 60  # a search result older than this is not used for a preview or a get: search again
 SEARCH_INTERVAL_S = 2.0  # at most one Tidal search from the /add page this often (the gate still applies)
+CANDIDATES_MAX = 6  # Tidal artists of one name compared for "Which artist?" (about one gated call each)
 CARD_TOUCH_S = 30.0  # a card build that is making progress tells its 'requested' session so, at most this often
 FILE_CLUSTERS_MAX = 500  # a delete of files in more recording clusters than this is treated as "artists unknown"
 SOURCES_TTL_S = 60.0  # how long the Soulseek / OrpheusDL status is reused (its checks make network calls)
@@ -943,8 +948,66 @@ class Inbox:
                 self._seen.popitem(last=False)
         return 200, {"results": add.to_json(found)}
 
+    def release_tracks(self, release_id) -> tuple[int, dict]:
+        """Look one release's track list up again (add.look_again). Reads Tidal once and writes the ledger; downloads nothing."""
+        if type(release_id) is not int or not 0 < release_id <= 10**15:
+            return 400, {"error": 'send {"release_id": <the number of the album>}'}
+        conn = self.connect()
+        try:
+            if until := self.adder.paused_until(conn):
+                return 503, _cooling(until)
+            try:
+                return 200, {"tracks": add.look_again(conn, self.adder.catalog(conn), release_id)}
+            except add.AddError as exc:
+                return 400, {"error": str(exc)}
+            except GatePaused as p:
+                return 503, _cooling(p.until)
+            except Exception as exc:  # Tidal did not answer, or refused the login: said, nothing written
+                self.log(f"look again {release_id}: {type(exc).__name__}: {str(exc)[:200]}")
+                return 502, {"error": "Tidal did not answer. Try again in a minute."}
+        finally:
+            conn.close()
+
+    def artist_candidates(self, artist_id) -> tuple[int, dict]:
+        """The Tidal artists one of yours could be, each with what they released and which of it you own (score_candidates:
+        about one Tidal call each, kept for a while). Read-only; the ones listed may be chosen with /add/artist."""
+        if type(artist_id) is not int or not 0 < artist_id <= 10**15:
+            return 400, {"error": 'send {"artist_id": <the number of the artist>}'}
+        conn = self.connect()
+        try:
+            row = conn.execute("SELECT * FROM artist WHERE id = ?", (artist_id,)).fetchone()
+            if row is None:
+                return 400, {"error": "no such artist"}
+            if until := self.adder.paused_until(conn):
+                return 503, _cooling(until)
+            catalog, row = self.adder.catalog(conn), dict(row)
+            try:
+                if not candidates.parse_candidates(row["tidal_candidates"]):
+                    row["tidal_candidates"] = json.dumps([{"id": m.tidal_id, "name": m.name} for m in add.search(conn, catalog, row["name"][:add.MAX_QUERY])])
+                res = candidates.score_candidates(conn, catalog, row, CANDIDATES_MAX)
+            except add.AddError as exc:
+                return 400, {"error": str(exc)}
+            except GatePaused as p:
+                return 503, _cooling(p.until)
+            except Exception as exc:
+                self.log(f"candidates {artist_id}: {type(exc).__name__}: {str(exc)[:200]}")
+                return 502, {"error": "Tidal did not answer. Try again in a minute."}
+        finally:
+            conn.close()
+        found = [{"id": c["id"], "name": add.clean_name(c["name"]), "releases": c["releases"], "first_year": c["first_year"], "last_year": c["last_year"],
+                  "matched": c["matched_library_albums"], "titles": (c["matched_titles"] or c["sample_titles"])[:3], "taken_by": c["taken_by"]}
+                 for c in res["candidates"] if not c["error"]]
+        if not found and res["stopped"]:
+            return 502, {"error": "Tidal did not answer. Try again in a minute."}
+        with self._add_lock:
+            for c in found:
+                self._seen[c["id"]] = c["name"]
+                self._seen.move_to_end(c["id"])
+        return 200, {"candidates": found, "recommendation": res["recommendation"], "stopped": bool(res["stopped"])}
+
     def add_start(self, tidal_id, options: dict | None = None) -> tuple[int, dict]:
         """Add the artist now (a quick ledger write) and sync its catalogue on a thread of its own. `options`:
+        {"artist_id": N} says which artist of yours this is instead of adding one (add.pin);
         {"discography": true, "types": [...]} also queues the artist's discography once the catalogue is in (the types
         default to albums and EPs); {"providers": false} leaves MusicBrainz and YouTube Music out (Tidal only)."""
         if not isinstance(tidal_id, int) or isinstance(tidal_id, bool):
@@ -960,8 +1023,18 @@ class Inbox:
                 return 400, {"error": f"types must be a list of {', '.join(ARTIST_TYPES)}"}
             types = [t for t in ARTIST_TYPES if t in types]
         three = self.add_discography is not None and options.get("providers", True)
+        mine = options.get("artist_id")
+        if mine is not None and (type(mine) is not int or not 0 < mine <= 10**15):
+            return 400, {"error": "artist_id must be a number"}
+        known = None
+        if mine is not None:  # an artist that already is this one only lacks its releases: no search needed first
+            conn = self.connect()
+            try:
+                known = conn.execute("SELECT name FROM artist WHERE id = ? AND tidal_id = ? AND tidal_match IN ('auto', 'manual')", (mine, tidal_id)).fetchone()
+            finally:
+                conn.close()
         with self._add_lock:  # reserve the one job slot before anything is written
-            name = self._seen.get(tidal_id)
+            name = self._seen.get(tidal_id) or (known and known["name"])
             running = next((j for j in self.add_jobs.values() if j["state"] in ("starting", "running")), None)
             if name is None:
                 return 400, {"error": "search for the artist first (only an artist Tidal listed can be added)"}
@@ -981,7 +1054,8 @@ class Inbox:
                 del self.add_jobs[jid]
                 return 503, _cooling(until)
             try:
-                job["artist_id"], job["how"] = add.add_artist(conn, tidal_id, name)
+                job["artist_id"], job["how"] = ((mine, add.pin(conn, mine, tidal_id, name)) if mine is not None
+                                                else add.add_artist(conn, tidal_id, name))
             except add.AddError as exc:
                 del self.add_jobs[jid]
                 return 409, {"error": str(exc)}
@@ -2301,7 +2375,7 @@ def make_handler(inbox: Inbox):
                 if not self._ui_ok():
                     return self._send(401, {"error": "open /card?key=... once in this browser"})
                 return self._podcast_write(body)
-            if self.path in ("/add/search", "/add/artist"):
+            if self.path in ("/add/search", "/add/artist", "/artist/candidates", "/release/tracks"):
                 if not self._same_site():
                     return self._send(403, {"error": "cross-site request refused"})
                 if not self._ui_ok():
@@ -2309,7 +2383,9 @@ def make_handler(inbox: Inbox):
                 if inbox.adder is None:
                     return self._send(503, {"error": "adding from Tidal is not set up on this server"})
                 code, out = (inbox.add_search(body.get("q")) if self.path == "/add/search"
-                             else inbox.add_start(body.get("tidal_id"), {k: body[k] for k in ("discography", "types", "providers") if k in body}))
+                             else inbox.release_tracks(body.get("release_id")) if self.path == "/release/tracks"
+                             else inbox.artist_candidates(body.get("artist_id")) if self.path == "/artist/candidates"
+                             else inbox.add_start(body.get("tidal_id"), {k: body[k] for k in ("discography", "types", "providers", "artist_id") if k in body}))
                 return self._send(code, out)
             if self.path == "/card/login":  # the locked page's form: trade the key for the cookie, as /card?key= does
                 if not self._same_site():

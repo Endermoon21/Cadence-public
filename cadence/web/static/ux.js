@@ -207,7 +207,7 @@
     if (w) { grabWin = w; e.preventDefault(); }   // pop-up blocked: let the link open a tab instead
   });
   window.addEventListener('message', function (e) {
-    if (grabWin && e.source === grabWin && e.data && e.data.type === 'cadence-grab-done') location.reload();
+    if (grabWin && e.source === grabWin && e.data && e.data.type === 'cadence-grab-done') { if (window.Fold && window.Fold.on) window.Fold.refresh(); else location.reload(); }
   });
 
   // ---- artist page: filter the release grid by state -----------------------------------------------------------------
@@ -229,6 +229,7 @@
       method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
     });
   }
+  window.cadenceApi = api;                                 // the fold (fold.js) deletes and puts back with its own words
   function stayToast(msg, ms) {   // like toast() but stays for ms; close() removes it early
     var t = toast(msg, false, ms);   // (toast() owns the one timer: a short one must not remove it early)
     t.classList.add('stay');

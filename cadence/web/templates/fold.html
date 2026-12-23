@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}{{ album.title ~ ' · ' ~ who.name if album else who.name }} &middot; Cadence{% endblock %}
+{% block bodyclass %}drawn folding{% endblock %}
+{% block scripts %}<link rel="preload" href="/api/fold/{{ who.artist }}{{ '?release=' ~ album.id if album }}" as="fetch" crossorigin>
+<script src="/static/look.js?v={{ asset_v }}" defer></script>
+<script src="/static/fold.js?v={{ asset_v }}" defer></script>{% endblock %}
+{% block search %}
+<form class="topsearch searchbar" role="search" action="/library" method="get">
+  <label class="sr-only" for="q">Search your library</label>
+  <input id="q" name="q" type="search" placeholder="Search your library" autocomplete="off">
+</form>
+{% endblock %}
+{% block body %}
+<canvas class="sky" aria-hidden="true"></canvas>
+{% include "_fold.html" %}
+<noscript><div class="content"><h1>{{ album.title if album else who.name }}</h1><p class="lede">This page is drawn with JavaScript. <a href="{{ '/album/' ~ album.id if album else '/artist/' ~ who.artist }}?view=list">Show it as a plain list</a>.</p></div></noscript>
+{% endblock %}

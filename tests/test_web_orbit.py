@@ -70,8 +70,8 @@ def test_add_is_the_orbit_and_the_list_is_one_step_away(path):
 def test_links_from_other_pages_open_the_orbit_at_the_album(path):
     c = client(path)
     rid = c.get("/api/orbit/find", params={"q": "gamma"}).json()["results"][0]["id"]
-    assert "/add?artist=" in c.get(f"/album/{rid}").text
-    for js in ("horizon.js", "wall.js", "flaps.js"):
+    assert "/add?artist=" in c.get(f"/album/{rid}?view=list").text
+    for js in ("horizon.js", "wall.js", "flaps.js", "fold.js"):
         assert "/add/album" not in c.get(f"/static/{js}").text
     assert "/static/orbit.js" in c.get("/sw.js").text
 

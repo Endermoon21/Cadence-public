@@ -109,7 +109,7 @@ def test_pixel_cover_is_deterministic_and_fills_from_the_bottom():
 
 
 def test_artist_page_has_filters_and_copy_actions(seeded):
-    html = TestClient(create_app(seeded)).get("/artist/1").text
+    html = TestClient(create_app(seeded)).get("/artist/1?view=list").text
     assert 'data-filter="all"' in html and "cadence fetch --artist" in html
     assert html.count('data-queue-discography') == 1 and 'data-discography-type="album"' in html   # one way to get what is missing
     assert '<h3 class="group" data-group="' in html and 'data-in="' in html                         # releases are grouped by type
@@ -119,7 +119,7 @@ def test_artist_page_has_filters_and_copy_actions(seeded):
 
 def test_pond_markup_and_engine_assets(seeded):
     c = TestClient(create_app(seeded))
-    html = c.get("/artist/1").text
+    html = c.get("/artist/1?view=list").text
     assert "<canvas" in html and 'data-pond' in html and 'data-koi="kohaku:3:0.1:' in html
     assert 'id="sprite-defs"' in html and 'id="koir-kohaku"' in html and 'id="koift-showa"' in html and 'id="koifb-kumonryu"' in html
     assert 'id="lily-tpl"' in html and "pond-engine.js" in html
@@ -155,7 +155,7 @@ def test_pond_follows_the_ledger(tmp_path):
     assert names[0] == "kohaku" and {"yamabuki", "kumonryu", "showa"} <= set(names)     # a source koi each, gold showa for lossy
     assert [k for k in st["koi"] if k["v"] == "showa"][0]["alert"] == 1
     assert len(st["fry"]) == 2 and all(0 <= a <= 1 for a in st["fry"])                     # only this week's non-legacy files
-    html = TestClient(create_app(path)).get("/artist/1").text
+    html = TestClient(create_app(path)).get("/artist/1?view=list").text
     assert "showa:" in html and 'data-fry="' in html and "gold showa" in html
 
 
@@ -216,7 +216,7 @@ def test_new_feed_dots_and_missing_reports(tmp_path):
     new = cl.get("/new")
     assert new.status_code == 200 and "NEW" in new.text and "--execute" not in new.text
     assert cl.get("/new?scope=all&show=missing").status_code == 200
-    assert cl.get("/artist/1").status_code == 200 and 'class="badge b-' in cl.get("/artist/1").text
+    assert cl.get("/artist/1").status_code == 200 and 'class="badge b-' in cl.get("/artist/1?view=list").text
     m = cl.get("/missing.csv")
     assert m.headers["content-type"].startswith("text/csv") and m.text.splitlines()[0].startswith("artist")
     assert cl.get("/activity.csv").text.splitlines()[0]

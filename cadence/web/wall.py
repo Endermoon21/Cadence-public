@@ -10,13 +10,11 @@ import json
 import sqlite3
 from itertools import groupby
 
-from cadence import report
 from cadence.web import data
 
 _CID = "COALESCE(rec.canon_id, rec.id)"
 _LIVE = "rel.role = 'own' AND rel.hidden_reason IS NULL"
 HAVE, MISSING, LOSSY = "a", "b", "c"
-KINDS = {"album": 0, "ep": 1, "single": 2, "compilation": 3}
 HOME_MAX = 15          # sleeves on the Home record, per group
 
 
@@ -44,7 +42,8 @@ def _letter(norm_name: str, name: str) -> str:
 
 
 def artists(conn: sqlite3.Connection | None) -> list[list]:
-    """Every artist, A to Z: [id, name, letter, releases, songs, owned, lossy, runs, cover release id or 0]."""
+    """Every artist, A to Z: [id, name, letter, releases, songs, owned, lossy, runs, cover release id or 0, when their newest
+    file arrived, plays in the last year, 1 when Cadence does not know which Tidal artist they are or 2 when it found none]."""
     if conn is None:
         return []
     own = _owned(conn)
@@ -57,34 +56,36 @@ def artists(conn: sqlite3.Connection | None) -> list[list]:
     releases = dict(conn.execute(f"SELECT rel.artist_id, COUNT(DISTINCT COALESCE(rel.group_key, rel.id)) FROM release rel WHERE {_LIVE} GROUP BY 1").fetchall())
     art = dict(conn.execute(f"SELECT rel.artist_id, MAX(rel.id) FROM release rel WHERE {_LIVE} AND rel.cover IS NOT NULL GROUP BY 1").fetchall())
     art.update(data.artist_art(conn))                 # better: the release you own most of
+    added, plays = data.artist_added(conn), data.artist_plays(conn)
     out = []
-    for a in conn.execute("SELECT id, name, norm_name FROM artist ORDER BY norm_name"):
+    for a in conn.execute("SELECT id, name, norm_name, tidal_match FROM artist ORDER BY norm_name"):
         s = "".join(own.get(c, MISSING) for c in songs.get(a["id"], ()))
         lossy = s.count(LOSSY)
         out.append([a["id"], a["name"], _letter(a["norm_name"], a["name"]), releases.get(a["id"], 0), len(s), s.count(HAVE) + lossy,
-                    lossy, _runs(s), art.get(a["id"], 0)])
+                    lossy, _runs(s), art.get(a["id"], 0), added.get(a["id"], 0), plays.get(a["id"], 0),
+                    {"ambiguous": 1, "none": 2}.get(a["tidal_match"], 0)])
     return out
 
 
-def artist(conn: sqlite3.Connection | None, artist_id: int) -> dict | None:
-    """One artist's releases with every song: {id, name, releases: [{id, title, type, year, states, songs}]}, albums first,
-    then EPs, singles and the rest, each by date. Editions are folded the way the artist page folds them."""
-    row = conn.execute("SELECT id, name FROM artist WHERE id = ?", (artist_id,)).fetchone() if conn is not None else None
-    if row is None:
-        return None
-    files = _owned(conn)
-    rows = report._release_rows(report._load_own(conn, artist_id), set(files))
-    rows.sort(key=lambda r: (KINDS.get(r["type"], 4), r["date"] is None, r["date"] or "", r["id"]))
-    tracks: dict[int, dict[int, str]] = {}
-    for rid, cid, title in conn.execute(
-            f"SELECT t.release_id, {_CID}, t.title FROM track t JOIN release rel ON rel.id = t.release_id "
-            f"JOIN recording rec ON rec.id = t.recording_id WHERE rel.artist_id = ? AND {_LIVE} "
-            "ORDER BY t.release_id, t.disc, t.number, t.id", (artist_id,)):
-        tracks.setdefault(rid, {}).setdefault(cid, title)
-    return {"id": row["id"], "name": row["name"], "releases": [
-        {"id": r["id"], "title": r["title"], "type": r["type"], "year": (r["date"] or "")[:4],
-         "states": "".join(files.get(c, MISSING) for c in tracks.get(r["id"], ())), "songs": list(tracks.get(r["id"], {}).values())}
-        for r in rows]}
+def find(conn: sqlite3.Connection | None, q: str, limit: int = 24) -> list[dict]:
+    """Albums for the Library's search: {id, title, artist, artist_id, year, type, runs}, best match first. A word of `q` has to
+    be in the title: an artist who only matches by name is on the wall already."""
+    from cadence.identity.normalize import fold
+    words = fold(q).split()
+    if conn is None or not words:
+        return []
+    rows = [r for r in data.find_releases(conn, q, limit=limit * 4) if any(t.startswith(w) for t in fold(r["title"]).split() for w in words)
+            and not all(any(t.startswith(w) for t in fold(r["artist"]).split()) for w in words)][:limit]
+    if not rows:
+        return []
+    marks = ",".join("?" * len(rows))
+    songs: dict[int, dict[int, None]] = {}
+    for rid, cid in conn.execute(f"SELECT t.release_id, {_CID} FROM track t JOIN recording rec ON rec.id = t.recording_id "
+                                 f"WHERE t.release_id IN ({marks}) ORDER BY t.release_id, t.disc, t.number, t.id", [r["id"] for r in rows]):
+        songs.setdefault(rid, {}).setdefault(cid)
+    own = _owned(conn)
+    return [{"id": r["id"], "title": r["title"], "artist": r["artist"], "artist_id": r["artist_id"], "year": r["year"] or "", "type": r["type"] or "",
+             "runs": _runs("".join(own.get(c, MISSING) for c in songs.get(r["id"], ())))} for r in rows]
 
 
 # ---- Home ----------------------------------------------------------------------------------------------------------

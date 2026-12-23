@@ -23,7 +23,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from cadence.web import artwork, cardsync, data, diagnostics, feed, isles, orbit, wall
+from cadence.web import artwork, cardsync, data, diagnostics, feed, fold, isles, orbit, wall
 from cadence.web.serve_link import ServeError, ServeLink
 from cadence.web.covers import cover
 
@@ -155,7 +155,8 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
 
         def go(c):
             return render(request, "library.html", c, "library", rows=data.library(c, q, filter, sort) if table else [], q=q,
-                          filter=filter, sort=sort, view="table" if table or c is None else "wall")
+                          filter=filter, sort=sort, view="table" if table or c is None else "wall", who=None, album=None, serve_ok=link is not None,
+                          plays=bool(c and data.artist_plays(c)))
         return with_conn(go)
 
     @app.get("/library/rows", response_class=HTMLResponse)
@@ -189,10 +190,10 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
             return Response(status_code=304, headers=headers)
         return Response(body, media_type="application/json", headers=headers)
 
-    @app.get("/api/wall/{artist_id:int}")
-    def api_wall_artist(artist_id: int):
-        out = with_conn(lambda c: wall.artist(c, artist_id))
-        return JSONResponse(out or {"error": "no such artist"}, status_code=200 if out else 404, headers={"Cache-Control": "no-cache"})
+    @app.get("/api/wall/find")
+    def api_wall_find(q: str = ""):
+        """Albums of yours whose name matches, for the Library's search (see wall.find)."""
+        return JSONResponse(with_conn(lambda c: wall.find(c, _clip(q))), headers={"Cache-Control": "no-store"})
 
     @app.get("/api/home")
     def api_home():
@@ -328,9 +329,50 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
     def offline(request: Request):
         return render(request, "offline.html", None, "inbox")
 
+    @app.get("/api/fold/{artist_id:int}")
+    def api_fold(artist_id: int, release: int = 0):
+        """An artist's releases with every song, for the fold (see fold.artist)."""
+        out = with_conn(lambda c: fold.artist(c, artist_id, release))
+        return JSONResponse(out or {"error": "no such artist"}, status_code=200 if out else 404, headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/fold/album/{release_id:int}")
+    def api_fold_album(release_id: int):
+        """What each song of one release is on disk: quality, size, where, and the files a Delete would move."""
+        out = with_conn(lambda c: fold.album(c, release_id))
+        return JSONResponse(out or {"error": "no such album"}, status_code=200 if out else 404, headers={"Cache-Control": "no-cache"})
+
+    @app.post("/artist/{artist_id:int}/follow")
+    async def follow(request: Request, artist_id: int):
+        """Follow an artist, or stop: {"on": true}. Following only decides whose new releases Home shows."""
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+        if not isinstance(body.get("on"), bool):
+            return JSONResponse({"error": 'send {"on": true} or {"on": false}'}, status_code=400)
+
+        def go():
+            from cadence.inbox import watch
+            from cadence.ledger import db as ledger_db
+            if not Path(db_path).expanduser().is_file():
+                return JSONResponse({"error": "no ledger yet"}, status_code=409)
+            conn = ledger_db.connect(db_path)
+            try:
+                if conn.execute("SELECT 1 FROM artist WHERE id = ?", (artist_id,)).fetchone() is None:
+                    return JSONResponse({"error": "no such artist"}, status_code=404)
+                watch.follow(conn, artist_id, body["on"])
+                return JSONResponse({"followed": body["on"]})
+            finally:
+                conn.close()
+        return await run_in_threadpool(go)
+
     @app.get("/artist/{artist_id}", response_class=HTMLResponse)
-    def artist(request: Request, artist_id: int):
+    def artist(request: Request, artist_id: int, view: str = ""):
+        """The fold (drawn by fold.js from /api/fold), or the same artist as lists (view=list)."""
         def go(c):
+            if view != "list":
+                row = c and c.execute("SELECT name FROM artist WHERE id = ?", (artist_id,)).fetchone()
+                if row:
+                    return render(request, "fold.html", c, "library", who={"artist": artist_id, "name": row["name"]}, album=None, serve_ok=link is not None)
             d = data.artist(c, artist_id)
             if d is None:
                 return render(request, "missing.html", c, "library", status_code=404)
@@ -339,8 +381,13 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         return with_conn(go)
 
     @app.get("/album/{release_id:int}", response_class=HTMLResponse)
-    def album(request: Request, release_id: int):
+    def album(request: Request, release_id: int, view: str = ""):
+        """The artist's fold opened at this album, or the album as a table (view=list; also for a release the fold does not
+        show, such as a hidden one)."""
         def go(c):
+            held = fold.holds(c, release_id) if view != "list" else None
+            if held and held["own"]:
+                return render(request, "fold.html", c, "library", who=held, album={"id": release_id, "title": held["title"]}, serve_ok=link is not None)
             d = data.album(c, release_id)
             if d is None:
                 return render(request, "missing.html", c, "library", status_code=404)
@@ -656,7 +703,15 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         body, refused = await _json_in(request)
         if refused:
             return refused
-        return await _forward("/add/artist", {k: body[k] for k in ("tidal_id", "discography", "types") if k in body}, 30)
+        return await _forward("/add/artist", {k: body[k] for k in ("tidal_id", "discography", "types", "artist_id") if k in body}, 30)
+
+    @app.post("/add/artist/candidates")
+    async def add_artist_candidates(request: Request):
+        """Which Tidal artist one of yours could be, with what each released (serve asks Tidal about every one of them)."""
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+        return await _forward("/artist/candidates", {"artist_id": body.get("artist_id")}, 90)
 
     @app.post("/add/artist/{action}")
     async def add_artist_queue(request: Request, action: str):
@@ -668,6 +723,14 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         if refused:
             return refused
         return await _forward(f"/artist/{action}", {k: body[k] for k in ("artist_id", "types", "confirm") if k in body}, 60)
+
+    @app.post("/add/tracks/{release_id:int}")
+    async def add_tracks(request: Request, release_id: int):
+        """Look a release's track list up on Tidal again, for one that came without (serve asks: one call)."""
+        _, refused = await _json_in(request)
+        if refused:
+            return refused
+        return await _forward("/release/tracks", {"release_id": release_id}, 60)
 
     @app.get("/add/artist/job/{jid:int}")
     async def add_artist_job(jid: int):

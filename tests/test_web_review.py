@@ -58,7 +58,7 @@ def test_copied_commands_pass_the_artist_name_through_a_shell_literally(tmp_path
     path = _ledger(tmp_path, name)
     cl = TestClient(create_app(path))
     cmds = []
-    for url in ("/artist/1", "/lossy", "/activity?view=list"):
+    for url in ("/artist/1?view=list", "/lossy", "/activity?view=list"):
         r = cl.get(url)
         assert r.status_code == 200, url
         cmds += [c for c in _commands(r.text) if "--artist" in c]
@@ -182,15 +182,14 @@ def test_the_wall_counts_what_the_list_counts(tmp_path):
     wall = {a[0]: a for a in cl.get("/api/wall").json()}
     want = {r["artist_id"]: r for r in data.library(data.open_ro(path))}
     assert set(wall) == set(want)
-    for i, (_, name, _letter, _releases, songs, owned, _lossy, runs, _art) in wall.items():
+    for i, (_, name, _letter, _releases, songs, owned, _lossy, runs, _art, *_) in wall.items():
         assert (name, songs, owned) == (want[i]["artist"], want[i]["recordings_total"], want[i]["recordings_owned"])
         states = _unroll(runs)
         assert len(states) == songs and songs - states.count("b") == owned      # one square a song; b is a gap
     assert wall[1][5] == len(recs[:2]) and wall[1][6] == 1 and "c" in wall[1][7]  # c is a lossy song
-    one = cl.get("/api/wall/1").json()
-    assert one["name"] == "Bo" and one["releases"]
-    assert all(len(r["states"]) == len(r["songs"]) for r in one["releases"])
-    assert cl.get("/api/wall/99999").status_code == 404
+    one = cl.get("/api/fold/1").json()                                           # the artist's page counts the same songs
+    assert (one["name"], one["total"], one["owned"]) == ("Bo", wall[1][4], wall[1][5]) and one["releases"]
+    assert cl.get("/api/fold/99999").status_code == 404
 
 
 def test_the_wall_is_only_sent_again_when_the_ledger_changed(tmp_path):
@@ -338,7 +337,7 @@ def test_an_artist_is_shown_by_the_cover_you_own_most_of(tmp_path):
                   (f"own/{rec}.flac", rec))
     c.commit()
     cl = TestClient(create_app(path))
-    assert "Owned &middot; Lossless" in cl.get("/artist/1").text                 # the badge says the quality in words
+    assert "Owned &middot; Lossless" in cl.get("/artist/1?view=list").text                 # the badge says the quality in words
     assert cl.get("/api/wall").json()[0][8] == 0                                 # no art known: the wall draws a stand-in
     c.execute("UPDATE release SET cover = 'x'")                                  # every release has art: the owned one is used
     c.commit()
