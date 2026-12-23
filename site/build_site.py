@@ -53,7 +53,7 @@ PKG_STYLE = {
 
 # The journey the visualizer animates: search -> download -> library -> card. Module ids are checked against the code.
 STAGES = [
-    {"id": "search", "name": "Search", "blurb": "Type an album or artist. Cadence asks Tidal, MusicBrainz and YouTube Music and shows what exists.",
+    {"id": "search", "name": "Search", "blurb": "You type an album or artist. Cadence asks Tidal, MusicBrainz and YouTube Music what exists.",
      "steps": [
          ("Suggest as you type", ["catalog.suggest", "web.serve_link"]),
          ("Three-provider discography", ["catalog.discography", "sources.tidal", "sources.musicbrainz", "sources.ytm"]),
@@ -62,21 +62,21 @@ STAGES = [
          ("Picks from what you play", ["sources.listenbrainz", "catalog.listening", "catalog.foryou"]),
          ("New and coming releases", ["web.news", "inbox.wish"]),
      ]},
-    {"id": "download", "name": "Download", "blurb": "Soulseek first, Tidal when nothing usable turns up. Only lossless is accepted, and nothing is overwritten.",
+    {"id": "download", "name": "Download", "blurb": "It tries Soulseek first, then Tidal if nothing usable turns up. Only lossless gets in, and nothing gets overwritten.",
      "steps": [
          ("Plan what is missing", ["fetch.plan", "catalog.groups"]),
          ("Look for a copy", ["fetch.albumsearch", "fetch.manual", "fetch.fallback"]),
          ("Lossless gate", ["fetch.spectral", "audit.flac_sig", "gate.bucket"]),
          ("Get it and place it", ["fetch.getalbum", "fetch.gettidal", "fetch.stream", "fetch.run", "fetch.lock"]),
      ]},
-    {"id": "library", "name": "Library", "blurb": "Every file becomes a row in the ledger. Matching links files to catalogue recordings; unsure matches wait for you.",
+    {"id": "library", "name": "Library", "blurb": "Every file gets a row in the ledger and gets matched to a recording. If it isn't sure, it waits for you.",
      "steps": [
          ("Scan and record files", ["ledger.scan", "ledger.db", "ledger.naming", "ledger.quality"]),
          ("Match files to recordings", ["identity.normalize", "identity.matcher", "identity.grouping", "identity.distance", "catalog.link"]),
          ("Tell the media servers", ["hooks"]),
          ("Browse it", ["web.wall", "web.fold", "web.data", "web.artwork", "report"]),
      ]},
-    {"id": "card", "name": "Card", "blurb": "Pick albums against a size budget; Cadence builds a player-ready copy and the Mac helper rsyncs it to the card.",
+    {"id": "card", "name": "Card", "blurb": "You pick albums that fit. Cadence makes a copy for your player and the Mac helper syncs it to the card.",
      "steps": [
          ("Choose albums", ["card.picks", "card.page", "card.devices", "web.isles"]),
          ("Build the card copy", ["card.fiio", "dsd"]),
@@ -365,7 +365,7 @@ def build_docs() -> list[str]:
 def cli_page(cmds: list[dict]) -> str:
     lines = ["---", 'title: "Command line"', 'description: "Every `cadence` command, read from cadence/cli.py"', "tags: [reference]", "---", "",
              f"{len(cmds)} commands and subcommands, read from the argparse setup in [`cadence/cli.py`]({BLOB}cadence/cli.py). "
-             "Anything that changes something is a dry run until you add `--execute`. Add `--help` to any of them.", "",
+             "Anything that changes something is a dry run until you add `--execute`. If you're not sure what one does, add `--help`.", "",
              "| Command | What it does |", "|---|---|"]
     for c in cmds:
         lines.append(f"| `cadence {c['name']}` | {c['help'].replace('|', chr(92) + '|')} |")
@@ -374,7 +374,7 @@ def cli_page(cmds: list[dict]) -> str:
 
 def web_page(routes: list[tuple[str, str]]) -> str:
     lines = ["---", 'title: "Web routes"', 'description: "The pages and endpoints of the koi web UI, read from cadence/web/app.py"', "tags: [reference]", "---", "",
-             f"Read from [`cadence/web/app.py`]({BLOB}cadence/web/app.py). The web UI mostly reads the ledger. What it writes itself are small choices (card picks, follows, wanted releases); downloads are forwarded to `cadence serve`.", "",
+             f"Read from [`cadence/web/app.py`]({BLOB}cadence/web/app.py). The web UI mostly reads the ledger. The only things it writes are small choices (card picks, follows, wanted releases), and downloads get passed to `cadence serve`.", "",
              "| Method | Path |", "|---|---|"]
     lines += [f"| {m} | `{p}` |" for m, p in routes]
     return "\n".join(lines) + "\n"
@@ -383,7 +383,7 @@ def web_page(routes: list[tuple[str, str]]) -> str:
 def schema_page(migs: list[dict]) -> str:
     lines = ["---", 'title: "Ledger schema"', 'description: "How the SQLite ledger grew, one migration at a time"', "tags: [reference]", "---", "",
              f"{len(migs)} migrations in [`cadence/ledger/migrations/`]({REPO_URL}/tree/main/cadence/ledger/migrations). "
-             "Each is applied once, in order, by {{mod:ledger.db}}; a ledger is backed up and integrity-checked first.", "",
+             "{{mod:ledger.db}} runs each one once, in order. It backs up and checks your ledger first.", "",
              "| # | What changed | New tables |", "|---:|---|---|"]
     for m in migs:
         t = ", ".join(f"`{x}`" for x in m["tables"]) or (f"{m['columns']} new column(s)" if m["columns"] else "")
@@ -397,7 +397,7 @@ def stats_page(mods: dict, tests: dict, cmds, migs) -> str:
     for m in code:
         by_pkg.setdefault(m["pkg"], []).append(m)
     lines = ["---", 'title: "By the numbers"', 'description: "Counted from the code at build time"', "tags: [reference]", "---", "",
-             f"Counted from the repository when this site was built: **{sum(m['loc'] for m in code):,}** lines of Python in **{len(code)}** modules, "
+             f"These got counted from the code when the site was built: **{sum(m['loc'] for m in code):,}** lines of Python in **{len(code)}** modules, "
              f"**{tests['tests']:,}** tests in {tests['files']} files, **{len(cmds)}** CLI commands, **{len(migs)}** ledger migrations.", "",
              "| Package | Modules | Lines |", "|---|---:|---:|"]
     for pkg, ms in sorted(by_pkg.items(), key=lambda kv: -sum(m["loc"] for m in kv[1])):
@@ -434,7 +434,7 @@ def main() -> None:
         if not (OUT / "modules" / pkg / "index.md").exists():
             write(OUT / "modules" / pkg / "index.md", package_index(pkg, mods, used_by))
     write(OUT / "modules" / "index.md", "---\ntitle: \"Modules\"\ndescription: \"Every module in the cadence package, one page each\"\n---\n\n"
-          "One page per module, generated from the code. Open the **graph** (top right) to see how they depend on each other, or try the "
+          "There's one page for each module, made straight from the code. Open the **graph** (top right) to see how they depend on each other, or try the "
           "[[map|interactive map]].\n\n" + "\n".join(f"- [[modules/{p}/index|{p}]]: {PKG_STYLE[p][1]}" for p in PKG_STYLE if p != "core" and (OUT / "modules" / p / "index.md").exists())
           + "\n- [[modules/core/index|core]]: the CLI and cross-cutting modules\n")
     write(OUT / "reference" / "cli.md", cli_page(cmds))

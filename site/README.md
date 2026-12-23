@@ -1,12 +1,11 @@
 # The docs site
 
-A [Quartz 5](https://quartz.jzhao.xyz) site (Obsidian-style: wikilinks, backlinks, a graph, search) plus an interactive
-map of the code. It is built from the repository by [`build.sh`](build.sh) and
-served from a Docker host.
+This is a [Quartz 5](https://quartz.jzhao.xyz) site (like Obsidian: wikilinks, backlinks, a graph, search) plus a clickable
+map of the code. [`build.sh`](build.sh) builds it straight from the repository, and it runs on a Docker host.
 
 | Path | What |
 |---|---|
-| `build.sh` | the whole build, into `site/public` (git-ignored). the Docker image and GitHub both run it |
+| `build.sh` | the whole build, into `site/public` (git-ignored). The Docker image and GitHub both run it |
 | `build_site.py` | reads `cadence/`, `tests/` and `docs/` and writes the vault Quartz renders (in the temp folder, or `--out DIR`) and the map's data. Standard library only |
 | `notes/` | the hand-written pages. `{{mod:fetch.run}}` links to a module page and fails the build if that module is renamed or removed |
 | `quartz.config.yaml` | Quartz configuration: the app's night palette, local fonts |
@@ -28,10 +27,12 @@ The map alone needs no Quartz: run `python3 site/build_site.py`, then open `site
 ## Publishing
 
 [`compose.yaml`](compose.yaml) builds the site into a small nginx image ([`Dockerfile`](Dockerfile)) and serves it on
-`127.0.0.1:8088` (`CADENCE_DOCS_BIND`, `CADENCE_DOCS_PORT`). The site has no login of its own: put a Cloudflare Tunnel
-with a Cloudflare Access (Zero Trust) policy in front of it, and create the policy before the hostname. To update, run
-the same `up -d --build` from a newer checkout.
+`127.0.0.1:8088` (change that with `CADENCE_DOCS_BIND` and `CADENCE_DOCS_PORT`). To update it, run the same `up -d --build`
+from a newer checkout. It doesn't update itself.
 
-The project's own copy is at <https://cadence.endershare.org/>, public, with no login.
+The catch is that the site has no login of its own. If you want it private, put a Cloudflare Tunnel with a Cloudflare Access
+(Zero Trust) policy in front, and make the policy **before** the hostname. The project's own copy at
+<https://cadence.endershare.org/> is public on purpose.
 
-The workflow [`site.yml`](../.github/workflows/site.yml) runs the same build on every pull request and publishes nothing.
+[`site.yml`](../.github/workflows/site.yml) runs the same build on every pull request, so a broken page fails there. It doesn't
+publish anything.

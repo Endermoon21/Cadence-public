@@ -24,25 +24,27 @@
 
 ![The home page of the koi web UI: the newest albums on a turning record](docs/img/home.png)
 
-Cadence grew out of running a large FLAC library on a home server. It replaces a Lidarr-style stack with one auditable SQLite ledger and a **dry run by default** workflow. It drives a pixel-art web UI, a Soulseek (slskd) source behind a VPN kill switch, and one-way sync to a portable player's microSD card.
+Cadence started because running a big FLAC library on a home server got messy. It does the job of a Lidarr-style stack, but everything it knows sits in one SQLite ledger that you can actually open and check. And it doesn't change anything until you tell it to: every stage that could is a **dry run by default**.
+
+On top of that you get a pixel-art web UI, a Soulseek (slskd) source behind a VPN kill switch, and one-way sync to a portable player's microSD card.
 
 ## What it does
 
 | | |
 |---|---|
-| **Knows what you own** | Every file, recording, release and artist in one SQLite ledger with versioned migrations and an event log |
-| **Knows what exists** | Catalogues from Tidal, MusicBrainz and YouTube Music, so "owned vs missing" is a query, not a guess |
-| **Gets what is missing** | Soulseek or Tidal; verified with ffmpeg, a FLAC signature check and a spectral fake-FLAC check; placed without overwriting |
-| **Keeps matching honest** | Fuzzy matching with a review queue: ambiguous matches wait for you instead of being guessed |
-| **Shows it off** | A pixel-art web UI: a home record, the library as a mosaic, new releases, picks from what you play, the player card as a sea |
-| **Lets you ask** | Plain-words requests become plans you approve in the web UI or from an ntfy push |
-| **Goes with you** | Pick albums against a size budget; a clean 16-bit copy is synced to the player's card |
+| **Knows what you own** | Every file, recording, release and artist is in one SQLite ledger, with an event log of what happened |
+| **Knows what exists** | It pulls catalogues from Tidal, MusicBrainz and YouTube Music, so "what am I missing?" is a real query and not a guess |
+| **Gets what's missing** | From Soulseek or Tidal. Then it checks the file (ffmpeg, FLAC signature, fake-FLAC check) and places it without overwriting anything |
+| **Doesn't guess matches** | If a match is ambiguous, it waits in a review queue for you |
+| **Shows it off** | A pixel-art web UI: a home record, your library as a mosaic, new releases, picks from what you play, the player card as a sea |
+| **Lets you just ask** | Type a request in plain words, then approve the plan in the web UI or from an ntfy push |
+| **Goes with you** | Pick albums against a size budget, and a clean 16-bit copy gets synced to the player's card |
 | **Tells your servers** | Music Assistant, Jellyfin, Navidrome and Home Assistant hear about new files |
-| **Looks after itself** | Rescans, integrity-checked ledger backups, health alerts, scheduled jobs |
+| **Looks after itself** | Rescans, checked ledger backups, health alerts and scheduled jobs |
 
 ![The library as a mosaic: every square is a song, the gaps are the ones you do not have](docs/img/library.png)
 
-<sub>Screenshots use made-up demo data.</sub>
+<sub>The screenshots use made-up demo data.</sub>
 
 ## How it fits together
 
@@ -57,22 +59,22 @@ flowchart LR
   L --> D[card/] --> M[Mac helper<br/>rsync to the card]
 ```
 
-The **map** is an interactive version of this, built from the code itself: follow one album from search to the card, or explore how every module depends on the others.
+If you want to poke at it, the [**map**](https://cadence.endershare.org/map) is the same picture but built straight from the code. You can follow one album from search to the card, or click any module and see what leans on it.
 
 ![The map: search, download, library and card as sleeves on a turning record](docs/img/map.png)
 
 ## Quick start
 
-**On a server** (any Linux host with Docker):
+**On a server** (any Linux box with Docker):
 
 ```bash
 git clone https://github.com/Endermoon21/cadence && cd cadence
 deploy/install.sh --library /path/to/music
 ```
 
-It builds the image, creates the ledger and starts the request API, the web UI and the scheduled jobs. Details in [docs/INSTALL.md](docs/INSTALL.md).
+That one script builds the image, creates the ledger and starts everything: the request API, the web UI and the scheduled jobs. If you get stuck, [docs/INSTALL.md](docs/INSTALL.md) walks through it.
 
-**For development** (Python 3.11+ and ffmpeg):
+**If you're working on the code** (you need Python 3.11+ and ffmpeg):
 
 ```bash
 python3 -m venv .venv
@@ -81,7 +83,7 @@ python3 -m venv .venv
 .venv/bin/python -m cadence --help
 ```
 
-Configuration is flags and environment variables only. Copy [`.env.example`](.env.example) to `cadence.env`, fill in your own values and keep it out of git (`*.env` is ignored).
+All the settings are flags and environment variables. Copy [`.env.example`](.env.example) to `cadence.env` and fill in your own values. Don't commit that file (git already ignores `*.env`).
 
 ## A typical session
 
@@ -98,13 +100,15 @@ cadence serve                             # request API, card page, search page
 python -m cadence.web                     # the web UI
 ```
 
-## Safety rules the code is built around
+## Safety rules
 
-1. Never delete or overwrite a user file (placement is no-clobber; removal goes through a trash).
-2. Dry run is the default for every stage that changes anything.
-3. No download without an explicit `--execute` or approval.
-4. Secrets are never stored in the repo and never printed.
-5. Soulseek traffic only leaves through the VPN container; if the VPN is down, the stage stops.
+This is a tool that moves and downloads your music, so the scary thing would be it doing that when you didn't mean it to. The code is built around five rules to stop that:
+
+1. **It never deletes or overwrites your files.** New files never replace old ones, and removals go through a trash.
+2. **Dry run is the default** for anything that changes something.
+3. **Nothing downloads** without `--execute` or your approval.
+4. **Secrets stay out of the repo** and never get printed.
+5. **Soulseek only goes through the VPN container.** If the VPN is down, it stops.
 
 ## Repository map
 
@@ -121,7 +125,7 @@ python -m cadence.web                     # the web UI
 
 ## Status
 
-A personal project in active use by its author; APIs and schema change without notice. The Tidal, OrpheusDL and Soulseek integrations talk to third-party services under their own terms: use them only with accounts and content you are entitled to use. Provided as-is, without any commitment to support.
+This is a personal project that I actually use, so APIs and the schema can change without notice. The Tidal, OrpheusDL and Soulseek integrations talk to other people's services under their rules, so only use them with accounts and content you're allowed to use. It's provided as-is, with no promise of support.
 
 ## License
 
