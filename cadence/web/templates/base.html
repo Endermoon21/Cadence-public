@@ -36,7 +36,7 @@
     <a class="logo" href="/" aria-label="Cadence home">{{ koi(1, 'kohaku', wag=True) }}<span>Cadence</span></a>
     <nav class="nav" aria-label="Main">
       {% for key, href, label in nav %}
-      <a class="navlink" href="{{ href }}"{% if key == active %} aria-current="page"{% endif %}>{{ ico(key) }}<span>{{ label }}</span></a>
+      <a class="navlink" href="{{ href }}"{% if key == active %} aria-current="page"{% endif %}>{{ ico(key) }}<span>{{ 'Player' if key == 'player' else label }}{% if key == 'player' %}<span class="short-label"> card</span>{% endif %}</span></a>
       {% endfor %}
     </nav>
     {% block search %}
@@ -99,6 +99,7 @@
       <dt><kbd>g</kbd> then <kbd>a</kbd></dt><dd>Add</dd>
       <dt><kbd>g</kbd> then <kbd>t</kbd></dt><dd>Activity</dd>
       <dt><kbd>g</kbd> then <kbd>f</kbd></dt><dd>Player card</dd>
+      <dt><kbd>g</kbd> then <kbd>p</kbd></dt><dd>Podcasts</dd>
       <dt><kbd>g</kbd> then <kbd>h</kbd></dt><dd>Held as lossy</dd>
       <dt><kbd>g</kbd> then <kbd>n</kbd></dt><dd>New releases</dd>
       <dt><kbd>g</kbd> then <kbd>d</kbd></dt><dd>Diagnostics</dd>

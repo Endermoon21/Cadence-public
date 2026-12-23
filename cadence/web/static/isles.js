@@ -100,8 +100,8 @@
   }
   let logKey = '';
   function words() {
-    if (!D) return; const g = free(), a = adds(), r = subs(), n = AL.filter(b => b.on && !pod(b)).length, few = songs() < 1;
-    put(el.sum.firstElementChild, g < .15e9 || few ? 'Full' : gbs(g) + ' free'); put(el.sum.lastElementChild, !AL.length ? 'No music in your library yet' : n ? (G.small ? cnt(n, 'album') + ' on' : cnt(n, 'album') + ' on your ' + D.device) : G.small ? 'Nothing picked yet' : 'Nothing picked for your ' + D.device + ' yet');
+    if (!D) return; const g = free(), a = adds(), r = subs(), al = AL.filter(b => b.on && !pod(b)).length, ps = AL.filter(b => b.on && pod(b)).length, n = [al && cnt(al, 'album'), ps && cnt(ps, 'podcast')].filter(Boolean).join(' and '), few = songs() < 1;
+    put(el.sum.firstElementChild, g < .15e9 || few ? 'Full' : gbs(g) + ' free'); put(el.sum.lastElementChild, !AL.length ? 'No music in your library yet' : n ? n + (G.small ? ' on' : ' on your ' + D.device) : G.small ? 'Nothing picked yet' : 'Nothing picked for your ' + D.device + ' yet');
     const [w, bad] = line(); put(el.state, w); el.state.dataset.warn = bad ? 1 : ''; el.state.setAttribute('aria-expanded', open);
     el.undo.hidden = !hist.length; el.sync.hidden = !(D.card.state === 'waiting' && D.card.can_sync && a.length + r.length);
     for (const b of el.ords.children) b.setAttribute('aria-pressed', b.dataset.ord === ord);
@@ -117,7 +117,7 @@
       put(el.q, mk.length ? 'Make room takes off ' + (mk.length < 3 ? mk.map(b => b.n).join(' and ') : mk[0].n + ' and ' + (mk.length - 1) + ' more') + ', ' + why + '.' : gbs(s.b) + ', ' + cnt(s.files, pod(s) ? 'episode' : 'song') + (s.lossy ? ', ' + (s.lossy >= s.files ? 'lossy' : s.lossy + ' lossy') : s.depth > 16 ? ', 24-bit' : '') + (s.ruled && s.on ? '. New albums by them go on by themselves.' : ''));
       put(el.go, s.wont ? 'Make room' : s.on ? 'Take it off' : 'Put it on'); el.go.hidden = s.wont && !mk.length;
       const m = kin(s), off = m.filter(b => !b.on), all = s.on ? m.length - off.length : off.length; el.more.hidden = m.length < 2 || all < 2 || s.wont; put(el.more, (s.on ? 'Take off all ' : 'Put on all ') + all); el.more.setAttribute('aria-label', el.more.textContent + ' by ' + s.a);
-      el.open.hidden = !s.rel; if (s.rel) el.open.href = '/album/' + s.rel;
+      el.open.hidden = !s.rel && !pod(s); el.open.href = pod(s) ? '/podcasts#' + encodeURIComponent(s.key.slice(8)) : '/album/' + s.rel; put(el.open, pod(s) ? 'Its episodes' : 'Open album');
     }
     if (AL.length) {
       const o = AL.filter(b => !b.on), k = isle ? o.filter(b => b.a === isle).length : 0;

@@ -52,6 +52,8 @@
                                 _CORS_POST; so does /jobs/clear-queue). All of these answer 503 unless the server has a trash folder (CADENCE_TRASH); the
                                 moves and restores take the fetch lock and answer 409 while a download holds it.
   GET  /podcasts                the Podcasts page (cookie); GET /podcasts/data: {"enabled", "message", "shows", "unregistered"} as JSON;
+                                GET /podcasts/art?show=<folder>: the show's picture as a JPEG, 404 when it has none (the koi page asks once
+                                and keeps it);
                                 POST /podcasts/add {"folder"}: register one folder of the podcasts root as a show; POST /podcasts/scan {}:
                                 register new files of the shows already added. POST /podcasts/upload: ONE audio file as the raw body
                                 (headers X-Filename and X-Show percent-encoded, Content-Length, X-Cadence-Upload: 1; at most 2 GiB, 413
@@ -117,7 +119,7 @@ from cadence.fetch.cancel import Cancelled
 from cadence.fetch.plan import plan_missing
 from cadence.fetch.stream import ext_for_quality
 from cadence.gate.bucket import GatePaused
-from cadence import podcasts
+from cadence import podcast_art, podcasts
 from cadence.inbox import add_page, find_page, flow, podcast_page, search_page, store, trash_page, wish
 from cadence.ledger import trash
 
@@ -2269,6 +2271,22 @@ def make_handler(inbox: Inbox):
             finally:
                 conn.close()
 
+        def _podcast_picture(self, folder: str) -> None:
+            conn = inbox.connect()
+            try:
+                db_path = next((r[2] for r in conn.execute("PRAGMA database_list") if r[1] == "main"), "")
+                data = podcast_art.show_picture(conn, podcast_art.default_art_root(db_path), podcasts.root(), folder)
+            finally:
+                conn.close()
+            if data is None:
+                return self._send(404, {"error": "no picture"})
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(data)
+
         def _podcast_write(self, body: dict) -> None:
             """POST /podcasts/add and /podcasts/scan (already authorised): one at a time with any upload."""
             if why := podcasts.unavailable():
@@ -2460,6 +2478,10 @@ def make_handler(inbox: Inbox):
                 if b is not None and not _DIGITS.fullmatch(b):
                     return self._send(400, {"error": "batch must be a number"})
                 return self._send(*inbox.trash_data(int(b) if b is not None else None))
+            if url.path == "/podcasts/art":
+                if not self._ui_ok():
+                    return self._send(401, {"error": "unauthorized"})
+                return self._podcast_picture((parse_qs(url.query).get("show") or [""])[0])
             if url.path in ("/podcasts", "/podcasts/data"):
                 if not self._ui_ok():
                     return self._html(401, _LOCKED) if url.path == "/podcasts" else self._send(401, {"error": "unauthorized"})

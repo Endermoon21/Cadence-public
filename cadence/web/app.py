@@ -1,7 +1,7 @@
 """FastAPI app for the koi-pond UI. Server-rendered Jinja; HTMX swaps fragments; no build step.
 
 The UI reads the ledger (opened read-only); downloads are `serve`'s to start, and are forwarded to it. What it writes itself are
-small choices: which albums go on the player's card (POST /player/pick and /player/picks, same rules as `cadence card pick`),
+small choices: which albums and shows go on the player's card (POST /player/pick and /player/picks, same rules as `cadence card pick`),
 whom you follow and which releases to get on their day. Each needs a JSON body from this site and changes no file. Run it with `python -m cadence.web` (see __main__.py)."""
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from cadence.web import artwork, cardsync, data, diagnostics, feed, fold, isles, news, orbit, wall
+from cadence.web import artwork, cardsync, data, diagnostics, feed, fold, isles, news, orbit, pods, wall
 from cadence.web.serve_link import ServeError, ServeLink
 from cadence.web.covers import cover
 
@@ -38,7 +38,7 @@ WISDOM = ["A tidy library is a pond with the lily pads in the right places.",
           "If the water is still, the music is probably playing."]
 
 NAV = [("inbox", "/", "Home"), ("library", "/library", "Library"), ("add", "/add", "Add"),
-       ("activity", "/activity", "Activity"), ("player", "/player", "Player card")]
+       ("activity", "/activity", "Activity"), ("player", "/player", "Player card"), ("podcasts", "/podcasts", "Podcasts")]
 
 
 LIBRARY_FILTERS = ("", "missing", "lossy", "unmatched", "review", "ambiguous")
@@ -885,6 +885,72 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
                 conn.close()
         return await run_in_threadpool(go)
 
+    @app.get("/podcasts", response_class=HTMLResponse)
+    def podcasts_page(request: Request, view: str = ""):
+        """The wave (drawn by wave.js from /api/podcasts), or the same shows and episodes as lists (view=list)."""
+        if view == "list":
+            return with_conn(lambda c: render(request, "podcasts.html", c, "podcasts", feed=pods.feed(c)))
+        return with_conn(lambda c: render(request, "wave.html", c, "podcasts"))
+
+    @app.get("/api/podcasts")
+    def api_podcasts(request: Request):
+        """Every show with its episodes and where it stands on the card (see pods.feed)."""
+        body = json.dumps(with_conn(pods.feed), ensure_ascii=False, separators=(",", ":")).encode()
+        etag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
+        headers = {"Cache-Control": "no-cache", "ETag": etag}
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        return Response(body, media_type="application/json", headers=headers)
+
+    @app.get("/api/podcasts/folders")
+    async def api_podcasts_folders():
+        """The folders in the podcasts folder that are not shows yet; serve looks, when the owner opens "Add a show"."""
+        return await _forward("/podcasts/data", None, 60, method="get")
+
+    @app.post("/podcasts/{action}")
+    async def podcasts_do(request: Request, action: str):
+        """add {"folder"}: make a folder a show; scan {}: register new files of the shows there are; upload: one audio file as
+        the raw body, passed on to serve as it comes in. The files are serve's to read, so it can take a few minutes."""
+        if action == "upload":
+            return await _podcast_upload(request)
+        if action not in ("add", "scan"):
+            return JSONResponse({"error": "not found"}, status_code=404)
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+        return await _forward(f"/podcasts/{action}", {"folder": body.get("folder")} if action == "add" else {}, 900)
+
+    async def _podcast_upload(request: Request) -> JSONResponse:
+        from urllib.parse import urlsplit
+
+        import anyio.from_thread
+        from starlette.requests import ClientDisconnect
+        origin, size = request.headers.get("origin"), (request.headers.get("content-length") or "").strip()
+        if request.headers.get("x-cadence-upload") != "1" or (origin is not None and urlsplit(origin).netloc != (request.headers.get("host") or "")):
+            return JSONResponse({"error": "cross-site request refused"}, status_code=403)
+        if link is None:
+            return await _forward("", {}, 0)               # says what is missing
+        if not (size.isascii() and size.isdigit()) or len(size) > 15:
+            return JSONResponse({"error": "Content-Length is required"}, status_code=411)
+        stream = request.stream()
+
+        async def piece() -> bytes | None:
+            return await anext(stream, None)
+
+        def chunks():
+            while (data := anyio.from_thread.run(piece)) is not None:
+                if data:
+                    yield data
+        try:
+            code, out = await run_in_threadpool(link.send, "/podcasts/upload", {
+                "Content-Type": "application/octet-stream", "X-Cadence-Upload": "1", "X-Filename": request.headers.get("x-filename") or "",
+                "X-Show": request.headers.get("x-show") or ""}, int(size), chunks())
+        except ServeError as exc:
+            code, out = exc.status, {"error": str(exc)}
+        except ClientDisconnect:                           # serve saw the body end early and threw the part away
+            return JSONResponse({"error": "cancelled"}, status_code=499)
+        return JSONResponse(out, status_code=code, headers={"Cache-Control": "no-store"})
+
     @app.get("/card/session/live", response_class=HTMLResponse)
     def card_session_live(request: Request, ctx: str = "activity"):
         """HTMX fragment: the "Copying to the card" panel, polled by the Player and Activity pages. Read-only."""
@@ -955,17 +1021,18 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
     no_art = Response("no art", status_code=404, media_type="text/plain",
                       headers={"Cache-Control": "max-age=300", "X-Content-Type-Options": "nosniff"})
 
-    def _picture(request: Request, art) -> Response:
+    def _picture(request: Request, art, age: int = 604800) -> Response:
         if art is artwork.BUSY:                   # not "no art": the browser should ask again soon, not remember a 404
             return Response("busy, try again", status_code=503, media_type="text/plain",
                             headers={"Cache-Control": "no-store", "Retry-After": "5", "X-Content-Type-Options": "nosniff"})
         if art is None:
             return no_art
         etag = '"' + hashlib.sha1(art).hexdigest()[:16] + '"'
-        headers = {"Cache-Control": "public, max-age=604800", "ETag": etag, "X-Content-Type-Options": "nosniff"}
+        headers = {"Cache-Control": f"public, max-age={age}", "ETag": etag, "X-Content-Type-Options": "nosniff"}
         if request.headers.get("if-none-match") == etag:
             return Response(status_code=304, headers=headers)
-        return Response(art, media_type="image/jpeg", headers=headers)
+        kind = "image/jpeg" if art[:2] == b"\xff\xd8" else "image/png" if art[:4] == b"\x89PNG" else "image/webp"
+        return Response(art, media_type=kind, headers=headers)
 
     @app.get("/cover/{release_id}.jpg")
     def release_cover(request: Request, release_id: str):
@@ -978,6 +1045,11 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
             return artwork.release_art(c, int(release_id), library=Path(lib_root) if lib_root else None,
                                        covers_dir=covers_dir, ffmpeg=shutil.which("ffmpeg"), http=art_http or requests)
         return _picture(request, with_conn(go))
+
+    @app.get("/cover/podcast/{show_id:int}.jpg")
+    def podcast_cover(request: Request, show_id: int):
+        """A podcast show's picture (see pods.art); 404 keeps the page's own drawing."""
+        return _picture(request, with_conn(lambda c: pods.art(c, show_id, db_path=db_path, covers_dir=covers_dir, link=link)), age=86400)
 
     @app.get("/cover/{kind}/{ref}.jpg")
     def remote_cover(request: Request, kind: str, ref: str):
