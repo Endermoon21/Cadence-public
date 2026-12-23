@@ -88,7 +88,7 @@
   // Android only shows a notification through the service worker (new Notification throws there); desktop browsers
   // take either, so try the worker first and fall back.
   function notify(body, tag) {
-    var opts = { body: body, icon: '/static/icon.svg', tag: tag };
+    var opts = { body: body, icon: '/static/icon-192.png', tag: tag };
     function direct() { try { new Notification('Cadence', opts); } catch (e) {} }
     if (!navigator.serviceWorker || !navigator.serviceWorker.getRegistration) { direct(); return; }
     navigator.serviceWorker.getRegistration().then(function (reg) {
