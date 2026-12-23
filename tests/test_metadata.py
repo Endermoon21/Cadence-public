@@ -477,3 +477,47 @@ def test_cli_fill_dry_run_then_execute_with_backup_and_log(env, capsys, monkeypa
 def test_cli_fill_needs_a_library_and_something_to_do(env, capsys):
     assert cli.main(["metadata", "fill"]) == 2
     assert cli.main(["metadata", "fill", "--library", str(env), "--no-covers"]) == 2
+
+
+@needs_ffmpeg
+def test_cli_fill_waits_and_retries_when_musicbrainz_is_busy_and_limit_counts_only_real_lookups(env, capsys, monkeypatch):
+    conn = db.connect(env / "c.db")
+    db.migrate(conn)
+    lib, aid, rid = seed_library(env, conn, album="Harvest")
+    seed_library(env, conn, album="Complete", link=False)
+    seed_library(env, conn, album="Second", link=False)
+    d = lib / "Neil Young" / "Complete"
+    (d / "cover.jpg").write_bytes(JPEG)                    # nothing to fetch: must not use up --limit
+    conn.close()
+    calls = {"n": 0}
+
+    def search(self, q, **kw):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise http_error(503)
+        return [hit(title=kw["album"])]
+    monkeypatch.setattr(MusicBrainz, "search_releases", search)
+    monkeypatch.setattr(MusicBrainz, "release_group", lambda self, mbid: INFO)
+    monkeypatch.setattr(CoverArt, "front", lambda self, group, size=500: JPEG)
+    slept = []
+    monkeypatch.setattr(cli.time, "sleep", slept.append)
+    assert cli.main(["metadata", "fill", "--library", str(lib), "--limit", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "MusicBrainz is busy (HTTP 503)" in out and slept == [cli.MB_BUSY_WAIT]
+    assert calls["n"] == 2 and "would cover.jpg" in out and "error" not in out.splitlines()[-1]     # retried, then stopped at the limit
+
+
+@needs_ffmpeg
+def test_audit_on_a_ledger_with_clustered_recordings_counts_owned_releases_once(tmp_path):
+    conn = fresh()
+    aid = conn.execute("INSERT INTO artist(name, norm_name) VALUES ('A', 'a')").lastrowid
+    canon = conn.execute("INSERT INTO recording(artist_id, title, norm_title) VALUES (?, 't', 't')", (aid,)).lastrowid
+    dup = conn.execute("INSERT INTO recording(artist_id, title, norm_title, canon_id) VALUES (?, 't', 't', ?)", (aid, canon)).lastrowid
+    albums = [conn.execute("INSERT INTO release(artist_id, title, norm_title, type) VALUES (?, ?, ?, 'album')", (aid, n, n)).lastrowid
+              for n in ("X", "Y")]
+    conn.execute("INSERT INTO track(release_id, recording_id, number, title) VALUES (?, ?, 1, 't')", (albums[0], canon))
+    conn.execute("INSERT INTO track(release_id, recording_id, number, title) VALUES (?, ?, 1, 't')", (albums[1], dup))
+    conn.execute("INSERT INTO file(path, artist_id, recording_id, tag_album) VALUES ('A/X/1.flac', ?, ?, 'X')", (aid, canon))
+    conn.commit()
+    assert metadata.audit(conn)["releases"]["owned"] == 2     # the same song on a second release counts as owned there too
+    assert conn.execute("SELECT COUNT(*) FROM sqlite_temp_master WHERE name = 'owned_rel'").fetchone()[0] == 0

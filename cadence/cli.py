@@ -12,6 +12,7 @@ import signal
 import sqlite3
 import sys
 import threading
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -758,6 +759,10 @@ def cmd_metadata_audit(args, conn) -> int:
     return 0
 
 
+MB_BUSY_RETRIES = 2   # extra tries of a folder when MusicBrainz answers 503 / 429 (after the client's own retries)
+MB_BUSY_WAIT = 45.0   # seconds, times the attempt number
+
+
 def cmd_metadata_fill(args, conn) -> int:
     """`metadata fill`: covers from the Cover Art Archive, and with --tags / --embed year, genre and pictures in the files,
     for albums that lack them. Dry run unless --execute (which backs up the ledger first)."""
@@ -775,8 +780,6 @@ def cmd_metadata_fill(args, conn) -> int:
         return 2
     todo = [f for f in metadata.folders(conn, args.artist) if not f.skip
             and (not args.album or norm_artist(args.album) in norm_artist(f.title or ""))]
-    if args.limit:
-        todo = todo[:args.limit]
     backup_dir = Path(os.environ.get("CADENCE_BACKUP_DIR") or Path(_db_path()).expanduser().parent / "backups")
     journal = None
     if args.execute:
@@ -792,15 +795,27 @@ def cmd_metadata_fill(args, conn) -> int:
     mb = MusicBrainz(conn if args.execute else None)
     caa = CoverArt()
     tally: Counter = Counter()
-    print(f"metadata fill{'' if args.execute else ' (dry run)'}: {len(todo)} folder(s) to look at "
+    print(f"metadata fill{'' if args.execute else ' (dry run)'}: {len(todo)} folder(s) to check"
+          + (f", stopping after {args.limit} that need MusicBrainz" if args.limit else "") + " "
           f"(covers {'on' if opts.covers else 'off'}, tags {'on' if opts.tags else 'off'}, embed {'on' if opts.embed else 'off'}); "
           "about one MusicBrainz request a second", flush=True)
     stopped = None
+    looked = 0
     try:
         for i, f in enumerate(todo, 1):
+            if args.limit and looked >= args.limit:
+                break
             tag = f"[{i}/{len(todo)}] {f.artist} / {f.title}:"
             try:
-                p = metadata.plan_folder(conn, lib, f, opts, mb, caa)
+                for attempt in range(MB_BUSY_RETRIES + 1):
+                    try:
+                        p = metadata.plan_folder(conn, lib, f, opts, mb, caa)
+                        break
+                    except urllib.error.HTTPError as exc:       # 503 / 429 after the client's own retries: MusicBrainz is busy
+                        if exc.code not in (429, 502, 503, 504) or attempt == MB_BUSY_RETRIES:
+                            raise
+                        print(f"{tag} MusicBrainz is busy (HTTP {exc.code}); waiting {MB_BUSY_WAIT:.0f}s", flush=True)
+                        time.sleep(MB_BUSY_WAIT * (attempt + 1))
             except (urllib.error.URLError, OSError, ValueError) as exc:
                 tally["error"] += 1
                 print(f"{tag} error: {type(exc).__name__}: {str(exc)[:120]}", flush=True)
@@ -809,6 +824,8 @@ def cmd_metadata_fill(args, conn) -> int:
                     break
                 continue
             tally[p.status] += 1
+            if p.status not in ("complete", "skipped", "local"):
+                looked += 1
             acts = p.actions()
             if not acts:
                 if p.status not in ("complete", "skipped"):
@@ -3650,7 +3667,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--library", metavar="DIR", help="default: $CADENCE_LIBRARY")
     s.add_argument("--artist", metavar="NAME", help="only this artist")
     s.add_argument("--album", metavar="TEXT", help="only albums whose title contains TEXT")
-    s.add_argument("--limit", type=_at_least_one, metavar="N", help="look at most N folders")
+    s.add_argument("--limit", type=_at_least_one, metavar="N", help="stop after N folders that needed MusicBrainz (folders that are already complete do not count)")
     s.add_argument("--no-covers", action="store_true", help="do not fetch covers")
     s.add_argument("--tags", action="store_true", help="also write a missing year and genre tag into the files")
     s.add_argument("--embed", action="store_true", help="also embed the cover into files that carry no picture")

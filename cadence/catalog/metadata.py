@@ -19,6 +19,7 @@ than one such release group is left alone rather than guessed."""
 from __future__ import annotations
 
 import csv
+import functools
 import json
 import os
 import posixpath
@@ -39,6 +40,7 @@ MAX_PIC_BYTES = 12 * 1024 ** 2
 MIXED_SHARE = 0.8       # a folder is one album when this share of its files name the same album
 
 
+@functools.lru_cache(maxsize=50000)
 def _base(title: str) -> str:
     return split_title(title or "", None, release=True).base
 
@@ -70,7 +72,7 @@ def _release_for(conn: sqlite3.Connection, artist_id: int | None, title: str | N
         return None
     hits: Counter = Counter()
     marks = ",".join("?" * len(recording_ids))
-    for r in conn.execute(f"SELECT t.release_id, rel.title FROM track t JOIN release rel ON rel.id = t.release_id "
+    for r in conn.execute(f"SELECT t.release_id, rel.title FROM track t CROSS JOIN release rel ON rel.id = t.release_id "
                           f"WHERE rel.artist_id = ? AND rel.role = 'own' AND t.recording_id IN ({marks})",
                           [artist_id, *recording_ids]):
         hits[(r["release_id"], r["title"])] += 1
@@ -135,9 +137,11 @@ def folder_picture(directory: Path) -> Path | None:
 
 # ---- the audit (ledger; with a library, one file per folder) ----------------------------------------------------------
 
+# Releases that have an owned file: one of their tracks is a recording, or a duplicate in the same cluster, of a file's recording.
+# Built once into a temp table (the cluster join cannot use an index, and the audit asks five times).
 _OWNED = ("SELECT DISTINCT t.release_id FROM track t JOIN recording r ON r.id = t.recording_id "
-          "JOIN recording r2 ON COALESCE(r2.canon_id, r2.id) = COALESCE(r.canon_id, r.id) "
-          "JOIN file f ON f.recording_id = r2.id")
+          "WHERE COALESCE(r.canon_id, r.id) IN (SELECT DISTINCT COALESCE(r2.canon_id, r2.id) FROM file f "
+          "JOIN recording r2 ON r2.id = f.recording_id)")
 
 
 def audit(conn: sqlite3.Connection) -> dict:
@@ -146,7 +150,10 @@ def audit(conn: sqlite3.Connection) -> dict:
         "SELECT a.id, a.name, a.mbid, a.tidal_match, (SELECT COUNT(*) FROM file f WHERE f.artist_id = a.id) AS files "
         "FROM artist a") if r["files"] and not is_various(r["name"])]
     no_mbid = [r for r in artists if not (r["mbid"] or "").strip()]
-    owned = f"({_OWNED})"
+    conn.execute("DROP TABLE IF EXISTS temp.owned_rel")
+    conn.execute(f"CREATE TEMP TABLE owned_rel(release_id INTEGER PRIMARY KEY) ")
+    conn.execute(f"INSERT OR IGNORE INTO temp.owned_rel {_OWNED}")
+    owned = "(SELECT release_id FROM temp.owned_rel)"
     rel = {
         "owned": _count(conn, f"SELECT COUNT(*) FROM release WHERE id IN {owned}"),
         "no_date": _count(conn, f"SELECT COUNT(*) FROM release WHERE id IN {owned} AND COALESCE(release_date, '') = ''"),
@@ -171,6 +178,7 @@ def audit(conn: sqlite3.Connection) -> dict:
         art[d] = art.get(d, False) or bool(r["has_art"])
     artless = [f for f in ok if not art.get(f.dir)]
     tally = Counter(r["tidal_match"] for r in no_mbid)
+    conn.execute("DROP TABLE IF EXISTS temp.owned_rel")
     return {"artists": {"owned": len(artists), "no_mbid": len(no_mbid), "no_mbid_by_tidal_match": dict(tally),
                         "no_mbid_examples": [r["name"] for r in sorted(no_mbid, key=lambda r: -r["files"])[:15]]},
             "releases": rel, "files": files,
