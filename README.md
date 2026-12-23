@@ -16,8 +16,6 @@
 </p>
 
 <p align="center">
-  <a href="https://endermoon21.github.io/cadence/">Docs site</a> ·
-  <a href="https://endermoon21.github.io/cadence/map">Map</a> ·
   <a href="docs/INSTALL.md">Install</a> ·
   <a href="docs/PROJECT.md">Full reference</a>
 </p>
