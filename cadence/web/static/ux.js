@@ -104,6 +104,13 @@
   }
   [help, $('#settings')].forEach(function (d) { if (d) d.addEventListener('click', function (e) { if (e.target === d) d.close(); }); });
 
+  // ---- the bell: a click elsewhere, Escape or its own key (b) closes it -------------------------------------------------
+  var bell = $('.bell');
+  if (bell) {
+    document.addEventListener('click', function (e) { if (bell.open && !bell.contains(e.target) && !e.target.closest('.toast')) bell.open = false; });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && bell.open) { bell.open = false; $('summary', bell).focus(); } });
+  }
+
   // ---- overflow menus (<details class="menu">): one open at a time; a choice, a click elsewhere or Escape closes them ----
   function closeMenus(except) { $$('details.menu[open]').forEach(function (m) { if (m !== except) m.open = false; }); }
   document.addEventListener('click', function (e) {
@@ -139,6 +146,7 @@
     else if (k === '/') { e.preventDefault(); openPalette(); }
     else if (k === '?') { help && help.showModal && help.showModal(); }
     else if (k === 'n') { location.href = '/surprise'; }
+    else if (k === 'b' && bell) { bell.open = !bell.open; $('summary', bell).focus(); }
   });
 
   // ---- easter eggs: Konami code or five quick clicks on the logo make it rain koi --------------------------------
@@ -165,7 +173,10 @@
   function applyTucked() {
     var o = tucked(), n = 0;
     $$('[data-key]').forEach(function (c) { var t = !!o[c.dataset.key]; c.hidden = t; if (t) n++; });
-    var bar = $('#tucked'); if (bar) { bar.hidden = !n; var s = $('span', bar); if (s) s.textContent = n + ' card' + (n === 1 ? '' : 's') + ' tucked away until tomorrow.'; }
+    var bar = $('#tucked'); if (bar) { bar.hidden = !n; var s = $('span', bar); if (s) s.textContent = n + ' tucked away until tomorrow.'; }
+    var left = $$('.bell [data-key]').length - n, num = $('[data-bell-n]'); if (!num) return;
+    var words = left ? left + ' thing' + (left === 1 ? ' needs' : 's need') + ' you' : 'Nothing needs you';
+    num.textContent = left; num.hidden = !left; $('[data-bell-h]').textContent = words; $('[data-bell-none]').hidden = !!left; $('.bell > summary').setAttribute('aria-label', words);
   }
   document.addEventListener('click', function (e) {
     var d = e.target.closest('[data-dismiss]'), u = e.target.closest('[data-untuck]');

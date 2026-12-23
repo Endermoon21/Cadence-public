@@ -6,6 +6,7 @@
   'add': 'M4 1h1v3h3v1H5v3H4V5H1V4h3z',
   'activity': 'M0 5h2V3h1V1h1v7H3V5H2v1H0zM5 3h1v4h1V4h2v1H8v3H5z',
   'player': 'M1 0h5l2 2v7H1zM3 1v2h1V1zM5 1v2h1V1z',
+  'bell': 'M4 0h1v1h1v1h1v3h1v1h1v1H0V6h1V5h1V2h1V1h1zM3 8h3v1H3z',
   'search': 'M2 0h3v1h1v1h1v3H6v1H5v1H2V6H1V5H0V2h1V1h1zM2 2v3h3V2zM6 6h1v1h1v1h1v1H8V8H7V7H6z',
   'settings': 'M0 1h5V0h2v1h2v1H7v1H5V2H0zM0 4h1V3h2v1h6v1H3v1H1V5H0zM0 7h5V6h2v1h2v1H7v1H5V8H0z',
 } %}<svg class="{{ cls }} px" viewBox="0 0 9 9" aria-hidden="true" fill="currentColor"><path fill-rule="evenodd" d="{{ P[name] }}"/></svg>
@@ -23,4 +24,23 @@
   <span class="row"><span>Tidal</span><span data-led="tidal" class="led {{ 'ok' if t == 'ok' else 'warn' if t == 'cooling' else 'off' }}">{{ 'OK' if t == 'ok' else 'COOLING' if t == 'cooling' else '—' }}</span></span>
   <span class="row"><span>Player card</span>{% if status.card %}<span class="led off" title="{{ status.card.label or 'Card' }}: Cadence can tell when it last saw the card, not whether it is plugged in">{{ 'SEEN ' ~ (status.card.seen_s|short_ago) if status.card.seen_s is not none else 'ON FILE' }}</span>{% else %}<span class="led off">—</span>{% endif %}</span>
 </div>
+{% endmacro %}
+
+{# The bell in the top bar: everything that needs the owner, on every page. "Later" tucks one away for a day (ux.js). It is
+   a <details>, so it opens without scripts. #}
+{% macro bell(needs) %}
+<details class="bell" data-bell>
+  <summary class="iconbtn" aria-label="{{ needs|length ~ (' thing needs you' if needs|length == 1 else ' things need you') if needs else 'Nothing needs you' }}">{{ ico('bell', '') }}<span class="bell-n" data-bell-n{% if not needs %} hidden{% endif %}>{{ needs|length }}</span></summary>
+  <div class="bell-in" role="region" aria-label="Needs you">
+    <h2 data-bell-h>{% if needs %}{{ needs|length }} thing{{ 's' if needs|length != 1 }} need{{ 's' if needs|length == 1 }} you{% else %}Nothing needs you{% endif %}</h2>
+    <ul>
+      {% for c in needs %}
+      <li data-key="{{ c.tag }}|{{ c.title }}"><h3>{{ c.title }}</h3><p>{{ c.body }}</p>
+        <div class="chips"><a class="chip" href="{{ c.href }}">{{ c.cta }}</a><button class="chip quiet js-only" type="button" data-dismiss aria-label="Later: {{ c.title }}" hidden>Later</button></div></li>
+      {% endfor %}
+    </ul>
+    <p class="bell-none" data-bell-none{% if needs %} hidden{% endif %}>All caught up. Put a record on.</p>
+    <div id="tucked" class="tucked" hidden><span></span> <button class="chip quiet" type="button" data-untuck>Bring them back</button></div>
+  </div>
+</details>
 {% endmacro %}

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import json
 import os
 import random
 import re
@@ -22,7 +23,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from cadence.web import artwork, cardsync, data, diagnostics
+from cadence.web import artwork, cardsync, data, diagnostics, wall
 from cadence.web.serve_link import ServeError, ServeLink
 from cadence.web.covers import cover
 
@@ -38,6 +39,9 @@ WISDOM = ["A tidy library is a pond with the lily pads in the right places.",
 
 NAV = [("inbox", "/", "Home"), ("library", "/library", "Library"), ("add", "/add", "Add"),
        ("activity", "/activity", "Activity"), ("player", "/player", "Player card")]
+
+
+LIBRARY_FILTERS = ("", "missing", "lossy", "unmatched", "review", "ambiguous")
 
 
 def asset_version() -> str:
@@ -114,8 +118,9 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
     templates.env.globals["wisdom"] = lambda: random.choice(WISDOM)
 
     def render(request: Request, name: str, conn, active: str, status_code: int = 200, **ctx) -> HTMLResponse:
-        return templates.TemplateResponse(request, name, {"nav": NAV, "active": active, "status": data.status(conn),
-                                                          "ledger": conn is not None, "pondstate": data.pond_state(conn), "alerts": diagnostics.alerts(), **ctx},
+        needs = ctx.pop("needs", None)                  # what the bell in the top bar holds, on every page
+        return templates.TemplateResponse(request, name, {"nav": NAV, "active": active, "status": data.status(conn), "ledger": conn is not None,
+                                                          "needs": data.inbox(conn)["cards"] if needs is None else needs, "pondstate": data.pond_state(conn), "alerts": diagnostics.alerts(), **ctx},
                                           status_code=status_code)
 
     def with_conn(fn):
@@ -129,8 +134,11 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
 
     @app.get("/", response_class=HTMLResponse)
     def inbox(request: Request):
-        return with_conn(lambda c: render(request, "inbox.html", c, "inbox", inbox=data.inbox(c),
-                                          fresh=data.new_releases(c, days=30, limit=6)))
+        """The record: what is new, out, coming in and waiting for the card, drawn by horizon.js (see wall.home)."""
+        def go(c):
+            box = data.inbox(c)
+            return render(request, "inbox.html", c, "inbox", needs=box["cards"], totals=box["totals"], home=wall.home(c))
+        return with_conn(go)
 
     @app.get("/new", response_class=HTMLResponse)
     def new(request: Request, show: str = "all", scope: str = "followed"):
@@ -139,23 +147,72 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
                                           feed=data.new_releases(c, scope=scope, show=show)))
 
     @app.get("/library", response_class=HTMLResponse)
-    def library(request: Request, q: str = "", filter: str = "", sort: str = "name", view: str = "table"):
+    def library(request: Request, q: str = "", filter: str = "", sort: str = "name", view: str = ""):
+        """The wall of covers (drawn by wall.js from /api/wall), or the same artists as a table (view=table). The filters
+        that are jobs to do, not ways to browse, always open the table."""
+        filter = filter if filter in LIBRARY_FILTERS else ""
+        table = view == "table" or filter in ("unmatched", "review", "ambiguous") or sort in ("lossy", "unmatched")
+
         def go(c):
-            rows = data.library(c, q, filter, sort)
-            return render(request, "library.html", c, "library", rows=rows, q=q, filter=filter, sort=sort,
-                          view="grid" if view == "grid" else "table", art=data.artist_art(c) if view == "grid" else {})
+            return render(request, "library.html", c, "library", rows=data.library(c, q, filter, sort) if table else [], q=q,
+                          filter=filter, sort=sort, view="table" if table or c is None else "wall")
         return with_conn(go)
 
     @app.get("/library/rows", response_class=HTMLResponse)
-    def library_rows(request: Request, q: str = "", filter: str = "", sort: str = "name", view: str = "table"):
-        """HTMX fragment: just the table body (or the covers, view=grid), so typing in the search box never reloads
-        the page."""
-        def go(c):
-            rows = data.library(c, q, filter, sort)
-            name = "_library_cards.html" if view == "grid" else "_library_rows.html"
-            return templates.TemplateResponse(request, name, {"rows": rows, "q": q, "filter": filter,
-                                                               "art": data.artist_art(c) if view == "grid" else {}})
-        return with_conn(go)
+    def library_rows(request: Request, q: str = "", filter: str = "", sort: str = "name"):
+        """HTMX fragment: just the table body, so typing in the search box never reloads the page."""
+        return with_conn(lambda c: templates.TemplateResponse(request, "_library_rows.html", {
+            "rows": data.library(c, q, filter, sort), "q": q, "filter": filter}))
+
+    walls: dict = {}                               # the last wall, kept until the ledger file changes
+
+    @app.get("/api/wall")
+    def api_wall(request: Request):
+        """Every artist with their songs, for the Library wall (see wall.artists). Kept in memory between ledger writes."""
+        def stamp():
+            out = []
+            for p in (Path(db_path), Path(f"{db_path}-wal")):
+                try:
+                    st = p.stat()
+                    out.append((st.st_mtime_ns, st.st_size))
+                except OSError:
+                    out.append(None)
+            return tuple(out)
+        now = stamp()
+        kept = walls.get("last")
+        if kept is None or kept[0] != now:
+            body = json.dumps(with_conn(wall.artists), ensure_ascii=False, separators=(",", ":")).encode()
+            kept = walls["last"] = (now, body, '"' + hashlib.sha1(body).hexdigest()[:16] + '"')
+        _, body, etag = kept
+        headers = {"Cache-Control": "no-cache", "ETag": etag}
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        return Response(body, media_type="application/json", headers=headers)
+
+    @app.get("/api/wall/{artist_id:int}")
+    def api_wall_artist(artist_id: int):
+        out = with_conn(lambda c: wall.artist(c, artist_id))
+        return JSONResponse(out or {"error": "no such artist"}, status_code=200 if out else 404, headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/home")
+    def api_home():
+        """What rides the Home record, asked again while the page is open so a download moves along."""
+        return JSONResponse(with_conn(wall.home) or {}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/slskd")
+    def api_slskd():
+        """Whether Soulseek works right now, as `cadence serve` sees it: {"state": ready | not_ready | not_set_up | unknown}."""
+        state = "unknown"
+        if link is not None:
+            try:
+                code, out = link.get("/add/sources", timeout=25)
+                rows = out.get("sources") if code == 200 else None
+                row = next((r for r in rows or [] if isinstance(r, dict) and r.get("source") == "soulseek"), None)
+                if row and row.get("state") in ("ready", "not_ready", "not_set_up"):
+                    state = row["state"]
+            except ServeError:
+                pass
+        return JSONResponse({"state": state}, headers={"Cache-Control": "no-store"})
 
     @app.get("/library.csv")
     def library_csv(q: str = "", filter: str = "", sort: str = "name"):

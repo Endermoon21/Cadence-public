@@ -119,7 +119,7 @@ def test_artist_page_has_filters_and_copy_actions(seeded):
 
 def test_pond_markup_and_engine_assets(seeded):
     c = TestClient(create_app(seeded))
-    html = c.get("/").text
+    html = c.get("/artist/1").text
     assert "<canvas" in html and 'data-pond' in html and 'data-koi="kohaku:3:0.1:' in html
     assert 'id="sprite-defs"' in html and 'id="koir-kohaku"' in html and 'id="koift-showa"' in html and 'id="koifb-kumonryu"' in html
     assert 'id="lily-tpl"' in html and "pond-engine.js" in html
@@ -155,7 +155,7 @@ def test_pond_follows_the_ledger(tmp_path):
     assert names[0] == "kohaku" and {"yamabuki", "kumonryu", "showa"} <= set(names)     # a source koi each, gold showa for lossy
     assert [k for k in st["koi"] if k["v"] == "showa"][0]["alert"] == 1
     assert len(st["fry"]) == 2 and all(0 <= a <= 1 for a in st["fry"])                     # only this week's non-legacy files
-    html = TestClient(create_app(path)).get("/").text
+    html = TestClient(create_app(path)).get("/artist/1").text
     assert "showa:" in html and 'data-fry="' in html and "gold showa" in html
 
 
@@ -169,7 +169,6 @@ def test_library_sorts_aligns_and_adds_chips(seeded):
     html = c.get("/library?sort=lossy").text
     assert 'aria-sort="descending"' in html and 'class="pct"' in html and 'data-label="Lossy"' in html
     assert c.get("/library/rows?sort=unmatched").status_code == 200
-    assert 'href="/library?filter=lossy"' in c.get("/").text and 'class="tile' in c.get("/").text    # inbox tiles are links
     assert "Cast a line" in c.get("/add").text and "Cast a line" not in c.get("/add?q=a").text
 
 
@@ -254,7 +253,7 @@ def test_server_errors_show_a_friendly_page_without_details(seeded, monkeypatch)
     def boom(*a, **k):
         raise RuntimeError("secret detail /home/me/token")
     monkeypatch.setattr(data, "library", boom)
-    r = TestClient(create_app(seeded), raise_server_exceptions=False).get("/library")
+    r = TestClient(create_app(seeded), raise_server_exceptions=False).get("/library?view=table")
     assert r.status_code == 500 and "secret detail" not in r.text and "/home/me" not in r.text
     assert "RuntimeError" in r.text
 

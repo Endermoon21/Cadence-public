@@ -182,13 +182,13 @@
     keepSearch();
   });
   // The live search swaps only the list, so carry the search into the address bar (reload, back and saved views keep
-  // it) and into the page's other library links: filters, sort, Table/Covers and the CSV export.
+  // it) and into the page's other library links: filters, sort, Covers/List and the CSV export.
   function keepSearch() {
     var form = $('form.searchbar[action="/library"]'); if (!form) return;
     var qv = form.elements.q.value.trim(), p = new URLSearchParams();
     ['q', 'filter', 'sort', 'view'].forEach(function (k) {
       var v = k === 'q' ? qv : form.elements[k] && form.elements[k].value;
-      if (v && !(k === 'sort' && v === 'name') && !(k === 'view' && v === 'table')) p.set(k, v);
+      if (v && !(k === 'sort' && v === 'name')) p.set(k, v);
     });
     var s = p.toString(); try { history.replaceState(history.state, '', '/library' + (s ? '?' + s : '')); } catch (x) {}
     $$('.content a[href^="/library"]').forEach(function (a) {
@@ -206,9 +206,9 @@
   var VIEWS = 'cadence.views', box = $('#views');
   function here() { return location.pathname + location.search; }
   function viewName() {
-    var p = new URLSearchParams(location.search), bits = [], f = $('.filters[aria-label="Filter"] [aria-current]');
+    var p = new URLSearchParams(location.search), bits = [], f = $('.filters[aria-label="Filter"] [aria-current], .tri [aria-pressed="true"]');
     if (f && f.textContent.trim() !== 'All') bits.push(f.textContent.trim()); if (p.get('q')) bits.push('“' + p.get('q') + '”');
-    if (p.get('sort') && p.get('sort') !== 'name') bits.push('by ' + p.get('sort')); if (p.get('view') === 'grid') bits.push('covers');
+    if (p.get('sort') && p.get('sort') !== 'name') bits.push('by ' + p.get('sort')); if (p.get('view') === 'table') bits.push('list');
     return bits.join(' · ') || 'Everyone';
   }
   function drawViews() {
@@ -227,7 +227,7 @@
     }
     var f = e.target.closest('[data-forgetview]'); if (f) { var v2 = json(VIEWS, []); v2.splice(+f.dataset.forgetview, 1); store(VIEWS, JSON.stringify(v2)); drawViews(); }
   });
-  drawViews();
+  drawViews(); document.addEventListener('cadence:view', drawViews);   // the wall of covers changes the address without a reload
   // ---- back to top: a pill that appears once you have scrolled a screen or so --------------------------------------
   var topBtn = document.createElement('button'), reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
   topBtn.type = 'button'; topBtn.className = 'totop notch'; topBtn.hidden = true; topBtn.setAttribute('aria-label', 'Back to top'); topBtn.textContent = '\u2191 Top';

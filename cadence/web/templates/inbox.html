@@ -1,63 +1,40 @@
 {% extends "base.html" %}
-{% from "_pond.html" import pond, empty, relcard with context %}
-{% from "_sprites.html" import koi with context %}
+{% from "_pond.html" import pond, empty with context %}
 {% block title %}Home · Cadence{% endblock %}
+{% block bodyclass %}{% if home %}drawn homepage{% endif %}{% endblock %}
+{% block scripts %}{% if home %}<script src="/static/look.js?v={{ asset_v }}" defer></script>
+<script src="/static/horizon.js?v={{ asset_v }}" defer></script>{% endif %}{% endblock %}
 {% block body %}
+{% if not home %}
 <div class="content">
-  {% call pond(tall=True) %}<h1 data-greet>Hello</h1>{% if inbox.ledger %}<p>{% if inbox.cards %}{{ inbox.cards|length }} thing{{ '' if inbox.cards|length == 1 else 's' }} need{{ 's' if inbox.cards|length == 1 else '' }} you.{% else %}Nothing needs you.{% endif %}</p>{% endif %}{% endcall %}
-
-  <form class="searchbar wide" action="/add" role="search">
-    <label class="sr-only" for="q">Find an album or an artist</label>
-    <input id="q" name="q" type="search" placeholder="Find an album or an artist" autocomplete="off">
-    <button class="btn" type="submit">Search</button>
-  </form>
-
-  {% if not inbox.ledger %}
-    {% call empty("The pond is empty", "pond") %}
-      <p>There is no ledger yet. Create one and import your library, then come back.</p>
-      <p><code>cadence init</code> then <code>cadence import-legacy</code></p>
-    {% endcall %}
-  {% else %}
-    {% set t = inbox.totals %}
-    {% if inbox.cards %}
-    <section class="stack" aria-labelledby="needsh">
-      <h2 id="needsh">Needs you</h2>
-      <div id="tucked" class="tucked" hidden><span></span> <button class="chip" type="button" data-untuck>Bring them back</button></div>
-      <ul class="todo">
-        {% for c in inbox.cards %}
-        <li{% if c.tone == 'gold' %} class="gold"{% endif %} data-key="{{ c.tag }}|{{ c.title }}">
-          {% if c.tone == 'gold' %}<span data-flip aria-hidden="true">{{ koi(2, c.koi or 'showa') }}</span>{% endif %}
-          <div><h3>{{ c.title }}</h3><p>{{ c.body }}</p></div>
-          <div class="chips"><a class="chip" href="{{ c.href }}">{{ c.cta }}</a><button class="chip quiet" type="button" data-dismiss aria-label="Later: {{ c.title }}">Later</button></div>
-        </li>
-        {% endfor %}
-      </ul>
-    </section>
-    {% endif %}
-
-    {% if fresh.count %}
-    <section class="stack" aria-labelledby="freshh">
-      <div class="row-between"><h2 id="freshh">New in the pond</h2><a class="chip quiet" href="/new">See all</a></div>
-      <div class="shelfgrid">{% for g in fresh.groups %}{% for r in g['items'] %}{{ relcard(r) }}{% endfor %}{% endfor %}</div>
-    </section>
-    {% endif %}
-
-    {% if not inbox.cards %}
-      {% call empty("Nothing needs you", "sleepy") %}
-        <p>Every file is where it belongs and the koi are napping. Go listen to something.</p>
-        <p class="fine">{{ wisdom() }}</p>
-      {% endcall %}
-    {% endif %}
-
-    <section class="stack" aria-labelledby="numh">
-      <div class="row-between"><h2 id="numh">Your library</h2>{% if t.artists %}<a class="chip" href="/surprise" data-net title="Open a random artist with something missing">Cast a net</a>{% endif %}</div>
-      <div class="tiles">
-        <a class="tile" href="/library"><span class="n">{{ '{:,}'.format(t.artists) }}</span><span class="label">Artists</span></a>
-        <a class="tile" href="/library"><span class="n">{{ '{:,}'.format(t.files) }}</span><span class="label">Tracks on disk</span></a>
-        <a class="tile{{ ' hot' if t.lossy }}" href="/library?filter=lossy"><span class="n">{{ '{:,}'.format(t.lossy) }}</span><span class="label">Lossy</span></a>
-        <a class="tile{{ ' good' if t.running }}" href="/activity"><span class="n">{{ t.running }}</span><span class="label">Downloading now</span></a>
-      </div>
-    </section>
-  {% endif %}
+  {% call pond(tall=True) %}<h1 data-greet>Hello</h1>{% endcall %}
+  {% call empty("The pond is empty", "pond") %}
+    <p>There is no ledger yet. Create one and import your library, then come back.</p>
+    <p><code>cadence init</code> then <code>cadence import-legacy</code></p>
+  {% endcall %}
 </div>
+{% else %}
+<canvas class="sky" aria-hidden="true"></canvas>
+<div class="home" data-home>
+  <div class="home-words" data-h-words aria-live="polite"><p data-h-k></p><h1 data-h-t>Home</h1><p class="who" data-h-a></p></div>
+  <div class="home-acts" data-h-acts>
+    <button class="btn ghost" type="button" data-h-prev aria-label="Back">&lt;<span>&nbsp;Back</span></button>
+    <a class="btn" data-h-go href="/library">Open library</a><button class="btn" type="button" data-h-sync hidden></button>
+    <button class="btn ghost" type="button" data-h-next aria-label="Next"><span>Next&nbsp;</span>&gt;</button>
+  </div>
+  <div class="home-stage" data-h-stage><div class="sleeves"></div></div>
+  <canvas class="rim" aria-hidden="true"></canvas>
+  <div role="tablist" aria-label="What rides the record">
+    {% for t in ['New', 'Releases', 'Coming in', 'Card'] %}<button type="button" role="tab" aria-selected="{{ 'true' if loop.first else 'false' }}"><b>{{ t }}</b><span></span></button>{% endfor %}
+  </div>
+  <p class="home-foot" data-h-foot><span data-h-sum>{{ '{:,}'.format(totals.files) }} song{{ '' if totals.files == 1 else 's' }} by {{ '{:,}'.format(totals.artists) }} artist{{ '' if totals.artists == 1 else 's' }}.<span data-h-sk></span></span><a href="/new" data-h-all hidden>See every new release</a></p>
+</div>
+<script type="application/json" id="home-data">{{ home|tojson }}</script>
+<noscript><div class="content">
+  <p class="lede">The record needs JavaScript. Here is what rides it.</p>
+  {% for title, rows in [('New', home.new), ('Releases', home.releases), ('Coming in', home.coming), ('Card', home.card.albums)] if rows %}
+  <section class="stack"><h2>{{ title }}</h2><ul>{% for r in rows %}<li>{% if r.id %}<a href="/album/{{ r.id }}">{{ r.title }}</a>{% else %}{{ r.title }}{% endif %}, {{ r.artist }}</li>{% endfor %}</ul></section>
+  {% endfor %}
+</div></noscript>
+{% endif %}
 {% endblock %}

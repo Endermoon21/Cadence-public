@@ -1,5 +1,5 @@
 {% from "_sprites.html" import sprite_defs, koi, ripple, lily, tape with context %}
-{% from "_ui.html" import ico, statuslines %}
+{% from "_ui.html" import ico, statuslines, bell %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -22,35 +22,35 @@
 <script src="/static/pond.js?v={{ asset_v }}" defer></script>
 <script src="/static/ux.js?v={{ asset_v }}" defer></script>
 <script src="/static/qol.js?v={{ asset_v }}" defer></script>
+{% block scripts %}{% endblock %}
 <script type="speculationrules">{"prefetch":[{"where":{"selector_matches":".navlink"},"eagerness":"moderate"}]}</script>
 </head>
-<body>
+<body class="{% block bodyclass %}{% endblock %}">
 {{ sprite_defs() }}
 <template id="lily-tpl">{{ lily(1, animate=False) }}</template>
 <template id="ripple-tpl">{{ ripple(2) }}</template>
 <template id="koi-tpl">{{ koi(2, 'kohaku') }}</template>
 <a class="skip" href="#main">Skip to content</a>
 <div class="shell">
-  <nav class="rail" aria-label="Main">
+  <header class="top">
     <a class="logo" href="/" aria-label="Cadence home">{{ koi(1, 'kohaku', wag=True) }}<span>Cadence</span></a>
-    <button class="jump js-only" type="button" data-open="palette" hidden>{{ ico('search', '') }}<span>Search</span><kbd>Ctrl K</kbd></button>
-    <div class="nav">
+    <nav class="nav" aria-label="Main">
       {% for key, href, label in nav %}
       <a class="navlink" href="{{ href }}"{% if key == active %} aria-current="page"{% endif %}>{{ ico(key) }}<span>{{ label }}</span></a>
       {% endfor %}
-    </div>
-    <div class="railfoot">
-      {{ statuslines(status) }}
-      <button class="railbtn js-only" type="button" data-open="settings" hidden>{{ ico('settings') }}<span>Settings</span></button>
-      <noscript><a class="railbtn" href="/diagnostics">Diagnostics</a></noscript>
-    </div>
-  </nav>
+    </nav>
+    {% block search %}
+    <form class="topsearch" role="search" action="/add">
+      <label class="sr-only" for="top-q">Find an album or artist</label>
+      <input id="top-q" name="q" type="search" placeholder="Find an album or artist" autocomplete="off">
+    </form>
+    {% endblock %}
+    <button class="iconbtn js-only phone-only" type="button" data-open="palette" aria-label="Search" hidden>{{ ico('search', '') }}</button>
+    {{ bell(needs) }}
+    <button class="navlink settingsbtn js-only" type="button" data-open="settings" aria-label="Settings" hidden>{{ ico('settings', '') }}<span>Settings</span></button>
+    <noscript><a class="navlink" href="/diagnostics">Diagnostics</a></noscript>
+  </header>
   <main id="main" tabindex="-1">
-    <div class="topbar">
-      <a class="logo" href="/" aria-label="Cadence home">{{ koi(1, 'kohaku') }}<span>Cadence</span></a>
-      <button class="iconbtn js-only" type="button" data-open="palette" aria-label="Search" hidden>{{ ico('search', '') }}</button>
-      <button class="iconbtn js-only" type="button" data-open="settings" aria-label="Settings" hidden>{{ ico('settings', '') }}</button>
-    </div>
     {% for a in alerts %}<div class="banner notch" role="alert"><span>{{ a.text }}</span><span class="chips"><button class="chip notch" type="button" onclick="location.reload()">Try again</button><a class="chip notch" href="/diagnostics">Details</a></span></div>{% endfor %}
     {% block body %}{% endblock %}
   </main>
@@ -93,6 +93,7 @@
     <div class="row-between"><h2>Keyboard shortcuts</h2><span aria-hidden="true">{{ tape(2, playing=False) }}</span></div>
     <dl class="keys">
       <dt><kbd>Ctrl K</kbd> or <kbd>/</kbd></dt><dd>Search: go to a page or an artist</dd>
+      <dt><kbd>b</kbd></dt><dd>What needs you</dd>
       <dt><kbd>g</kbd> then <kbd>i</kbd></dt><dd>Home</dd>
       <dt><kbd>g</kbd> then <kbd>l</kbd></dt><dd>Library</dd>
       <dt><kbd>g</kbd> then <kbd>a</kbd></dt><dd>Add</dd>

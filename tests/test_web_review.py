@@ -148,29 +148,117 @@ def test_release_facts_match_a_brute_force_count(tmp_path):
 HTML = {"accept": "text/html,application/xhtml+xml"}
 
 
-def test_library_search_works_in_covers_and_keeps_the_view(tmp_path):
+def test_library_opens_as_the_wall_and_keeps_the_list(tmp_path):
     cl = TestClient(create_app(_ledger(tmp_path, "Bo")))
-    page = cl.get("/library?view=grid").text
-    assert 'id="rows"' in page and 'name="view" value="grid"' in page and "[name=view]" in page
-    assert 'class="sortpick"' in page                        # Covers has no column headers: the picker sorts
-    cards = cl.get("/library/rows?view=grid&q=Bo").text
-    assert "data-card" in cards and "<tr" not in cards and "/artist/1" in cards
-    assert "data-card" not in cl.get("/library/rows?view=grid&q=zzzz").text
+    wall = cl.get("/library?sort=missing&q=Bo").text
+    assert "data-wall" in wall and "/static/wall.js" in wall and "<table" not in wall
+    assert 'href="/library?view=table&amp;sort=missing&amp;q=Bo"' in wall      # the same artists, as a list
+    table = cl.get("/library?view=table").text
+    assert 'aria-sort="ascending"' in table and 'class="sortpick phone-only"' in table and "/static/wall.js" not in table
+    assert 'name="view" value="table"' in table                                 # searching stays in the list
+    assert 'aria-sort="descending"' in cl.get("/library?view=table&sort=missing").text
+    for tidy in ("filter=unmatched", "filter=review", "filter=ambiguous", "sort=lossy"):
+        assert "<table" in cl.get("/library?" + tidy).text, tidy                 # jobs to do always open the list
     rows = cl.get("/library/rows?q=Bo").text
-    assert "<tr" in rows and "data-card" not in rows
-    table = cl.get("/library").text
-    assert 'class="sortpick phone-only"' in table and 'aria-sort="ascending"' in table
-    assert 'aria-sort="descending"' in cl.get("/library?sort=missing").text
+    assert "<tr" in rows and "/artist/1" in rows
+    assert "/artist/1" not in cl.get("/library/rows?q=zzzz").text
+
+
+def _unroll(runs: str) -> str:
+    return "".join(s * int(n or 1) for s, n in re.findall(r"([abc])(\d*)", runs))      # a run of one has no number
+
+
+def test_the_wall_counts_what_the_list_counts(tmp_path):
+    path = _ledger(tmp_path, "Bo")
+    c = sqlite3.connect(path)
+    recs = [r for r, in c.execute("SELECT DISTINCT t.recording_id FROM track t JOIN release r ON r.id = t.release_id WHERE r.artist_id = 1 "
+                                  "AND r.role = 'own' AND r.hidden_reason IS NULL AND t.recording_id IS NOT NULL ORDER BY 1")]
+    for rec, lossy in zip(recs, (0, 1)):
+        c.execute("INSERT INTO file(path, source, codec, lossy, artist_id, recording_id, match) VALUES (?, 'tidal', 'x', ?, 1, ?, 'isrc')",
+                  (f"own/{rec}", lossy, rec))
+    c.commit()
+    c.close()
+    cl = TestClient(create_app(path))
+    wall = {a[0]: a for a in cl.get("/api/wall").json()}
+    want = {r["artist_id"]: r for r in data.library(data.open_ro(path))}
+    assert set(wall) == set(want)
+    for i, (_, name, _letter, _releases, songs, owned, _lossy, runs, _art) in wall.items():
+        assert (name, songs, owned) == (want[i]["artist"], want[i]["recordings_total"], want[i]["recordings_owned"])
+        states = _unroll(runs)
+        assert len(states) == songs and songs - states.count("b") == owned      # one square a song; b is a gap
+    assert wall[1][5] == len(recs[:2]) and wall[1][6] == 1 and "c" in wall[1][7]  # c is a lossy song
+    one = cl.get("/api/wall/1").json()
+    assert one["name"] == "Bo" and one["releases"]
+    assert all(len(r["states"]) == len(r["songs"]) for r in one["releases"])
+    assert cl.get("/api/wall/99999").status_code == 404
+
+
+def test_the_wall_is_only_sent_again_when_the_ledger_changed(tmp_path):
+    path = _ledger(tmp_path, "Bo")
+    cl = TestClient(create_app(path))
+    first = cl.get("/api/wall")
+    tag = {"If-None-Match": first.headers["etag"]}
+    assert first.status_code == 200 and cl.get("/api/wall", headers=tag).status_code == 304
+    c = sqlite3.connect(path)
+    c.execute("UPDATE artist SET name = 'Someone else entirely' WHERE id = 1")
+    c.commit()
+    c.close()
+    again = cl.get("/api/wall", headers=tag)
+    assert again.status_code == 200 and "Someone else entirely" in again.text
+
+
+def test_home_puts_four_groups_on_the_record(tmp_path):
+    path = _ledger(tmp_path, "Bo")
+    c = sqlite3.connect(path)
+    rid, title = c.execute("SELECT id, title FROM release WHERE artist_id = 1 AND role = 'own' AND hidden_reason IS NULL").fetchone()
+    rec, = c.execute("SELECT recording_id FROM track WHERE release_id = ? AND recording_id IS NOT NULL", (rid,)).fetchone()
+    song = "Bo/Album/01.flac"
+    c.execute("INSERT INTO file(path, source, codec, lossy, artist_id, recording_id, match) VALUES (?, 'tidal', 'flac', 0, 1, ?, 'isrc')", (song, rec))
+    c.execute("INSERT INTO event_log(kind, subject, message) VALUES ('fetch.placed', ?, 'x')", (song,))
+    c.execute("INSERT INTO job(kind, target, stage, state) VALUES ('fetch', ?, 'download', 'queued')", (f"Bo - {title}",))
+    c.commit()
+    c.close()
+    cl = TestClient(create_app(path))
+    home = cl.get("/api/home").json()
+    assert [r["artist"] for r in home["new"]] == ["Bo"]
+    assert [(r["title"], r["artist"], r["running"]) for r in home["coming"]] == [(title, "Bo", False)]
+    assert home["releases"] == [] and home["card"]["known"] is False and home["card"]["albums"] == []
+    page = cl.get("/").text
+    assert "data-home" in page and "/static/horizon.js" in page and 'id="home-data"' in page
+    assert page.count('role="tab"') == 4
+    assert f'<a href="/album/{home["new"][0]["id"]}">' in page[page.index("<noscript><div"):]      # the same albums without JavaScript
+
+
+def test_a_title_cannot_break_out_of_the_home_data(tmp_path):
+    path = _ledger(tmp_path, "</script><script>alert(1)</script>")
+    c = sqlite3.connect(path)
+    c.execute("INSERT INTO job(kind, target, stage, state) VALUES ('fetch', '</script><script>alert(2)</script> - x', 'download', 'queued')")
+    c.commit()
+    c.close()
+    assert "<script>alert(" not in TestClient(create_app(path)).get("/").text
+
+
+def test_home_asks_whether_slskd_is_up(tmp_path, monkeypatch):
+    monkeypatch.delenv("CADENCE_SERVE_URL", raising=False)
+    monkeypatch.delenv("CADENCE_API_KEY", raising=False)
+    assert TestClient(create_app(_ledger(tmp_path))).get("/api/slskd").json() == {"state": "unknown"}
+
+
+def test_what_needs_you_is_in_the_bell_on_every_page(tmp_path):
+    cl = TestClient(create_app(_ledger(tmp_path)))
+    for url in ("/", "/library", "/library?view=table", "/add", "/activity", "/player", "/artist/1", "/diagnostics"):
+        page = cl.get(url).text
+        bell = page[page.index('<details class="bell"'):page.index("</details>", page.index('<details class="bell"'))]
+        assert "lossy" in bell and "data-dismiss" in bell and 'href="/lossy"' in bell, url
 
 
 def test_phones_reach_search_settings_and_the_shelf(tmp_path):
     page = TestClient(create_app(_ledger(tmp_path))).get("/").text
-    top = page[page.index('class="topbar"'):page.index("</main>")]
-    assert 'data-open="palette"' in top and 'data-open="settings"' in top
+    top = page[page.index('<header class="top"'):page.index("</header>")]
+    assert 'data-open="palette"' in top and 'data-open="settings"' in top and 'class="bell"' in top
     sheet = page[page.index('id="settings"'):page.index('id="shelf"')]
     assert all(x in sheet for x in ('data-open="shelf"', 'data-open="help"', 'data-pref="quiet"', 'data-cycle="text"', "/diagnostics"))
     css = (STATIC / "app.css").read_text()
-    assert ".topbar" in css
     assert ".tbl thead { display: none; }" in css
 
 
@@ -251,14 +339,12 @@ def test_an_artist_is_shown_by_the_cover_you_own_most_of(tmp_path):
     c.commit()
     cl = TestClient(create_app(path))
     assert "Owned &middot; Lossless" in cl.get("/artist/1").text                 # the badge says the quality in words
-    assert "/cover/" not in cl.get("/library?view=grid").text                    # no art known: the sprite stays
+    assert cl.get("/api/wall").json()[0][8] == 0                                 # no art known: the wall draws a stand-in
     c.execute("UPDATE release SET cover = 'x'")                                  # every release has art: the owned one is used
     c.commit()
     c.close()
     assert data.artist_art(data.open_ro(path))[1] == rel and data.artist_art(None) == {}
-    assert f'src="/cover/{rel}.jpg"' in cl.get("/library?view=grid").text
-    assert f'src="/cover/{rel}.jpg"' in cl.get("/library/rows?view=grid").text
-    assert "/cover/" not in cl.get("/library").text                              # the table shows no art
+    assert cl.get("/api/wall").json()[0][8] == rel
 
 
 def test_day_reads_as_a_date_and_leaves_anything_else_alone():
