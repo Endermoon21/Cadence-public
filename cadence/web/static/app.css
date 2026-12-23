@@ -58,6 +58,9 @@ svg.px { shape-rendering: crispEdges; display: block; }
 .top { position: sticky; top: 0; z-index: 20; height: 60px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 20px 0 24px; background: var(--pond-deep); }
 .logo { display: flex; align-items: center; gap: 6px; margin-right: 18px; text-decoration: none; color: var(--foam); font-family: var(--font-pixel); font-size: 26px; font-weight: 700; text-shadow: 3px 3px 0 #06141A; font-variant-ligatures: none; }
 .logo:hover { color: var(--foam); }
+/* the two koi and their record; pointing at the logo sets them swimming (logo-swim.png is an animated PNG) */
+.logo-mark { width: 52px; height: 52px; flex: none; background: url(logo.png) center / contain no-repeat; }
+@media (prefers-reduced-motion: no-preference) { html:not([data-quiet="1"]) .logo:is(:hover, :focus-visible) .logo-mark { background-image: url(logo-swim.png); } }
 .nav { display: flex; }
 .navlink { min-height: var(--tap); display: flex; align-items: center; gap: 10px; padding: 0 12px; text-decoration: none; color: var(--mist); font-family: var(--font-pixel); font-size: 17px; font-variant-ligatures: none; white-space: nowrap; }
 .navlink .ico { display: none; }

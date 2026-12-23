@@ -1063,7 +1063,10 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
             "background_color": "#0B1F26", "theme_color": "#0B1F26",
             "description": "A quiet pond for your music.",
             "icons": [{"src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
-                      {"src": "/static/icon-maskable.svg", "sizes": "any", "type": "image/svg+xml",
+                      {"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+                      {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+                      {"src": "/static/icon-maskable.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable"},
+                      {"src": "/static/icon-maskable-512.png", "sizes": "512x512", "type": "image/png",
                        "purpose": "maskable"}]},
             media_type="application/manifest+json")
 

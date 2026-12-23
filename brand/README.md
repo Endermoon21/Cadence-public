@@ -14,4 +14,4 @@ Two koi circling a record. The gold second koi is the main logo; teal and black 
 
 The site build copies this folder into the site (`site/build_site.py`), so replacing a file here under the same name
 changes it everywhere. The pixel art is drawn on whole pixels: scale raster files by whole numbers where you can.
-The web app still ships its own icon and header koi (`cadence/web/`); this folder does not change them.
+The web app serves its own copies from `cadence/web/static/` (header, tab and app icons): change both together.
