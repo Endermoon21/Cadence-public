@@ -187,16 +187,17 @@
     for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) { base[i] = (.16 + .40 * x / w) * Math.min(1, .4 + y / 90); swing[i] = base[i] * .6; phase[i] = x * 1.7 + y * 2.3 + 150 * Math.sin(x * .012 + y * .004) + 90 * Math.sin(y * .021); }
   }
 
-  // a cover as three little canvases to cut from: as it is, for a lossy song (bigger pixels) and for one you do not have (a
-  // faint, colourless print)
+  // a cover as little canvases to cut from: 0 as it is, 1 for a lossy song (bigger pixels), 2 for one you do not have (a
+  // faint, colourless print), and from 4 on that many blocks across, a number that divides 120 (120 is the whole cover)
   const prints = new WeakMap();
   function print(tex, kind) {
     let o = prints.get(tex); if (!o) prints.set(tex, o = []); if (o[kind]) return o[kind];
     const pal = Uint32Array.from(tex.sh[1], v => { let r = v & 255, g = v >> 8 & 255, b = v >> 16 & 255; const l = r * .3 + g * .59 + b * .11, up = Math.max(0, 30 - l); return pack(r + up * .8, g + up * .95, b + up * 1.2); });    // never quite black, so a dark cover still shows
     const p = Uint32Array.from(tex.ix, i => pal[i]);
-    if (kind === 1) for (let y = 0; y < N; y += 12) for (let x = 0; x < N; x += 12) {
-      let r = 0, g = 0, b = 0; for (let j = 0; j < 12; j += 2) for (let i = 0; i < 12; i += 2) { const v = p[(y + j) * N + x + i]; r += v & 255; g += v >> 8 & 255; b += v >> 16 & 255; }
-      const v = pack(r / 36, g / 36, b / 36); for (let j = 0; j < 12; j++) p.fill(v, (y + j) * N + x, (y + j) * N + x + 12);
+    const s = kind === 1 ? 12 : kind > 2 ? N / kind : 1;
+    if (s > 1) for (let y = 0; y < N; y += s) for (let x = 0; x < N; x += s) {
+      let r = 0, g = 0, b = 0, n = 0; for (let j = 0; j < s; j += 2) for (let i = 0; i < s; i += 2) { const v = p[(y + j) * N + x + i]; r += v & 255; g += v >> 8 & 255; b += v >> 16 & 255; n++; }
+      const v = pack(r / n, g / n, b / n); for (let j = 0; j < s; j++) p.fill(v, (y + j) * N + x, (y + j) * N + x + s);
     }
     if (kind === 2) p.forEach((v, i) => { const l = (v & 255) * .3 + (v >> 8 & 255) * .59 + (v >> 16 & 255) * .11; p[i] = pack(10 + l * .16, 16 + l * .2, 24 + l * .24); });
     const c = document.createElement('canvas'); c.width = c.height = N; const x = c.getContext('2d'), im = x.createImageData(N, N); new Uint32Array(im.data.buffer).set(p); x.putImageData(im, 0, 0);

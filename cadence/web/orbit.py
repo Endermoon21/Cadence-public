@@ -147,7 +147,8 @@ def gaps(conn: sqlite3.Connection | None) -> list[dict]:
     rel: dict[int, dict] = {}
     for r in conn.execute(f"SELECT rel.id, rel.title, rel.type, substr(rel.release_date, 1, 4) AS year, a.id AS artist_id, a.name AS artist, {_CID} AS cid "
                           "FROM track t JOIN release rel ON rel.id = t.release_id JOIN artist a ON a.id = rel.artist_id "
-                          f"JOIN recording rec ON rec.id = t.recording_id WHERE {_LIVE} AND rel.type IN ('album', 'ep')"):
+                          f"JOIN recording rec ON rec.id = t.recording_id WHERE {_LIVE} AND rel.type IN ('album', 'ep') "
+                          "AND (rel.release_date IS NULL OR rel.release_date <= date('now'))"):       # what is not out yet is not missing: see New releases
         a = rel.setdefault(r["id"], {**dict(r), "n": 0, "got": 0})
         a["n"] += 1
         a["got"] += r["cid"] in owned

@@ -1833,15 +1833,15 @@ def _request_runner(quality: str):
               "using tidal", file=sys.stderr)
         source = "tidal"
 
-    def run_fetch(conn, items):
-        from cadence.fetch import lock
-        with lock.held(conn, wait=True, on_wait=lambda: print("request: waiting for another fetch to finish",
-                                                             flush=True)):
+    def run_fetch(conn, items, *, cancel=None, out=functools.partial(print, flush=True), artists=None):
+        from cadence.fetch import getalbum
+        with getalbum._held(conn, wait=True, on_wait=lambda: out("request: waiting for another fetch to finish"), cancel=cancel,
+                            artists=artists):
             gate = session = why = None
             if source == "soulseek-first":  # Soulseek still runs when Tidal is paused or the login fails
                 gate, session, why, _ = _tidal_or_none(conn)
                 if why:
-                    print(f"request: Tidal skipped ({why}); only Soulseek is tried", flush=True)
+                    out(f"request: Tidal skipped ({why}); only Soulseek is tried")
             elif source != "soulseek":
                 gate = _gate(conn)
                 if until := gate.paused_until():
@@ -1852,7 +1852,7 @@ def _request_runner(quality: str):
             if source == "soulseek":
                 fresh = [f for f in fresh if f.name == "soulseek"]  # orpheus (possibly Tidal) never runs
             res = fetch_items(conn, session, gate, items, staging, library, dry_run=False, quality=quality,
-                              fallbacks=fresh, source=source)
+                              fallbacks=fresh, source=source, cancel=cancel, out=out)
             if why and res.get("tidal_skipped"):  # misses were left because Tidal was not asked: the request says so
                 res["tidal_skipped"] = why
             _announce(conn, res.get("placed_dirs"))
@@ -2173,6 +2173,7 @@ def cmd_serve(args, conn) -> int:
     print(f"serve: listening on http://{args.bind}:{httpd.server_address[1]}"
           + ("" if notifier else " (no ntfy configured: approve with `cadence requests --approve ID`)"), flush=True)
     inbox.resume()
+    inbox.watch_wishes()
 
     def stop(signum, frame):  # docker stop sends SIGTERM: shut down like Ctrl-C, so the finally below runs
         raise KeyboardInterrupt

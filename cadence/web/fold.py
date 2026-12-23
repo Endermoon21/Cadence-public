@@ -19,7 +19,7 @@ def _day(date: str | None) -> str:
 
 def artist(conn: sqlite3.Connection | None, artist_id: int, release_id: int = 0) -> dict | None:
     """{id, name, followed, match, linked, tidal, total, owned, today, jobs, releases}, releases oldest first (undated ones lead), as
-    {id, title, type, date, editions, tracks, songs: [[song, title, seconds, state, disc, number]]}. Editions of one album are
+    {id, title, type, date, editions, tracks, wait, songs: [[song, title, seconds, state, disc, number]]}. Editions of one album are
     one release, the edition the artist report picks; `release_id` asks for that edition of its album instead, so a link to
     a certain edition opens that one; `total` and `owned` count every edition, as the Library does. `tracks` is how many songs the release says it has, for one without a track list."""
     row = conn.execute("SELECT id, name, followed, tidal_match, tidal_id, date('now') AS today FROM artist WHERE id = ?",
@@ -33,6 +33,11 @@ def artist(conn: sqlite3.Connection | None, artist_id: int, release_id: int = 0)
               for eds in own.groups.values()]
     picked.sort(key=lambda p: (p[0].date or "", p[0].id))
     says = dict(conn.execute("SELECT id, num_tracks FROM release WHERE artist_id = ?", (artist_id,)).fetchall())
+    try:                                          # not out yet, and Cadence gets it that day: the wish is for every edition
+        waits = {r[0] for r in conn.execute("SELECT o.id FROM release_wish w JOIN release r ON r.id = w.release_id JOIN release o "
+                                            "ON o.artist_id = r.artist_id AND o.norm_title = r.norm_title WHERE r.artist_id = ? AND w.gave_up = 0", (artist_id,))}
+    except sqlite3.Error:                         # a ledger from before the table
+        waits = set()
     songs: dict[int, dict[int, list]] = {}
     for rid, cid, title, secs, disc, number in conn.execute(
             f"SELECT t.release_id, {_CID}, t.title, COALESCE(t.duration_s, rec.duration_s), t.disc, t.number FROM track t "
@@ -42,7 +47,7 @@ def artist(conn: sqlite3.Connection | None, artist_id: int, release_id: int = 0)
     return {"id": row["id"], "name": row["name"], "followed": bool(row["followed"]), "match": row["tidal_match"],
             "linked": row["tidal_id"] is not None and row["tidal_match"] in ("auto", "manual"), "tidal": row["tidal_id"],
             "total": len(own.clusters), "owned": len(yours), "today": row["today"], "jobs": _jobs(conn, row["name"]),
-            "releases": [{"id": e.id, "title": e.title, "type": e.type or "", "date": _day(e.date), "editions": n, "tracks": says.get(e.id) or 0,
+            "releases": [{"id": e.id, "title": e.title, "type": e.type or "", "date": _day(e.date), "editions": n, "tracks": says.get(e.id) or 0, "wait": e.id in waits,
                           "songs": list(songs.get(e.id, {}).values())} for e, n in picked]}
 
 

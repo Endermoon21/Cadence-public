@@ -10,8 +10,8 @@
   {% else %}
   <div class="row-between"><div class="filters" role="group" aria-label="Filter">
     {% for key, label in [('all', 'Everything'), ('missing', 'Not fully owned'), ('upcoming', 'Upcoming')] %}
-    <a class="chip notch" href="/new?show={{ key }}&scope={{ feed.scope }}"{% if show == key %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</div>
-    <a class="chip notch" href="/new?show={{ show }}&scope={{ 'all' if feed.scope == 'followed' else 'followed' }}">{{ 'Show every artist' if feed.scope == 'followed' else 'Only artists you follow' }}</a>
+    <a class="chip notch" href="/new?view=list&show={{ key }}&scope={{ feed.scope }}"{% if show == key %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</div>
+    <a class="chip notch" href="/new?view=list&show={{ show }}&scope={{ 'all' if feed.scope == 'followed' else 'followed' }}">{{ 'Show every artist' if feed.scope == 'followed' else 'Only artists you follow' }}</a>
   </div>
   {% if feed.fell_back %}<p class="lede">Nobody is followed in the ledger yet, so this shows every artist. Followed artists will narrow it down.</p>{% endif %}
   {% for g in feed.groups %}

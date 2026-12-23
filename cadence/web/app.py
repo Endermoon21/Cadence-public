@@ -1,8 +1,8 @@
 """FastAPI app for the koi-pond UI. Server-rendered Jinja; HTMX swaps fragments; no build step.
 
-The UI reads the ledger (opened read-only) and never starts a download: `fetch --execute` stays a CLI
-decision. The one thing it writes is which albums go on the player's card (POST /player/pick and /player/picks, same rules as
-`cadence card pick`); that needs a JSON body from this site and changes no file. Run it with `python -m cadence.web` (see __main__.py)."""
+The UI reads the ledger (opened read-only); downloads are `serve`'s to start, and are forwarded to it. What it writes itself are
+small choices: which albums go on the player's card (POST /player/pick and /player/picks, same rules as `cadence card pick`),
+whom you follow and which releases to get on their day. Each needs a JSON body from this site and changes no file. Run it with `python -m cadence.web` (see __main__.py)."""
 from __future__ import annotations
 
 import datetime as dt
@@ -23,7 +23,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from cadence.web import artwork, cardsync, data, diagnostics, feed, fold, isles, orbit, wall
+from cadence.web import artwork, cardsync, data, diagnostics, feed, fold, isles, news, orbit, wall
 from cadence.web.serve_link import ServeError, ServeLink
 from cadence.web.covers import cover
 
@@ -141,10 +141,49 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         return with_conn(go)
 
     @app.get("/new", response_class=HTMLResponse)
-    def new(request: Request, show: str = "all", scope: str = "followed"):
+    def new(request: Request, show: str = "all", scope: str = "followed", view: str = ""):
+        """What came out and what is coming, drawn by focus.js from /api/new, or the same releases as a list (view=list)."""
         show = show if show in ("all", "missing", "upcoming") else "all"
+        scope = "all" if scope == "all" else "followed"
+        if view != "list":
+            return with_conn(lambda c: render(request, "focus.html" if c else "new.html", c, "inbox", show=show, scope=scope,
+                                              feed={"ledger": False}))
         return with_conn(lambda c: render(request, "new.html", c, "inbox", show=show,
                                           feed=data.new_releases(c, scope=scope, show=show)))
+
+    @app.get("/api/new")
+    def api_new(scope: str = "followed"):
+        """The releases of the last 90 days and the next 60 with what is yours of each (see news.feed)."""
+        return JSONResponse(with_conn(lambda c: news.feed(c, "all" if scope == "all" else "followed")), headers={"Cache-Control": "no-cache"})
+
+    @app.post("/new/{release_id:int}/wait")
+    async def new_wait(request: Request, release_id: int):
+        """Get this release on the day it comes out, or not after all: {"on": true}. `serve` does the getting (inbox/wish.py)."""
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+        if not isinstance(body.get("on"), bool):
+            return JSONResponse({"error": 'send {"on": true} or {"on": false}'}, status_code=400)
+
+        def go():
+            from cadence.inbox import wish
+            from cadence.ledger import db as ledger_db
+            if not Path(db_path).expanduser().is_file():
+                return JSONResponse({"error": "no ledger yet"}, status_code=409)
+            conn = ledger_db.connect(db_path)
+            try:
+                if not wish.ask(conn, release_id, body["on"]):
+                    return JSONResponse({"error": "no such album"}, status_code=404)
+                return JSONResponse({"wait": body["on"]})
+            finally:
+                conn.close()
+        return await run_in_threadpool(go)
+
+    @app.post("/new/{release_id:int}/get")
+    async def new_get(request: Request, release_id: int):
+        """Queue the missing songs of a release that is out (serve's /release/get)."""
+        _, refused = await _json_in(request)
+        return refused or await _forward("/release/get", {"release_id": release_id}, 20)
 
     @app.get("/library", response_class=HTMLResponse)
     def library(request: Request, q: str = "", filter: str = "", sort: str = "name", view: str = ""):

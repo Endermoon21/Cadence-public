@@ -35,7 +35,7 @@
   const secs = s => s.d || 210, dur = a => a.s.reduce((n, s) => n + s.d, 0), kindOf = a => a.type === 'ep' || a.type === 'single' ? 'ep' : 'album';
   const year = a => a.date.slice(0, 4), soon = a => a.date > S.A.today;
   function release(r, i) {
-    const a = { id: r.id, n: r.title, type: r.type, date: r.date, editions: r.editions, i, blank: r.tracks || 6, discs: r.songs.some(s => s[4] > 1) };
+    const a = { id: r.id, n: r.title, type: r.type, date: r.date, editions: r.editions, i, blank: r.tracks || 6, wait: r.wait, discs: r.songs.some(s => s[4] > 1) };
     a.s = r.songs.map(([k, n, d, st, disc, no], j) => ({ k, n, d, st: STATE[st], disc, no: no || j + 1, i: j, al: a, v: STATE[st] ? 1 : 0 })); return a;
   }
   // new answers for the same artist: whatever changed eases over, whatever is open stays open
@@ -107,10 +107,10 @@
     put(f('k'), a ? 'By ' + A.name + (a.date ? ', ' + year(a) : '') + '.' + (n ? ' ' + songs(n) + (dur(a) ? ', ' + long(dur(a)) : '') + '.' : '')
       : AL.length ? plural(AL.length, 'release') + (years.length ? years[0] === years[years.length - 1] ? ' from ' + years[0] : ' from ' + years[0] + ' to ' + years[years.length - 1] : '') + '.' : 'No releases yet.');
     const extra = !a && A.total > n && !miss ? A.total - A.owned : 0;
-    put(f('a'), S.busy || (S.note ? S.note.text : job ? (a || !job.title ? about(job) : job.title + ': ' + about(job).toLowerCase()) : !AL.length ? '' : tally(n, have, lossy, a ? 'Not yours yet' : 'None of the ' + songs(n) + ' are yours yet') + (extra ? ' Other editions have ' + extra + ' more.' : '')));
+    put(f('a'), S.busy || (S.note ? S.note.text : job ? (a || !job.title ? about(job) : job.title + ': ' + about(job).toLowerCase()) : !AL.length ? '' : a && soon(a) ? 'Out on ' + day(a.date) + '.' + (a.wait ? ' Cadence gets it that day.' : '') : tally(n, have, lossy, a ? 'Not yours yet' : 'None of the ' + songs(n) + ' are yours yet') + (extra ? ' Other editions have ' + extra + ' more.' : '')));
     const act = S.note && S.note.act; f('undo').hidden = !act || !!S.busy; if (act) put(f('undo'), act[0]);
-    const go = f('go'), which = f('which'); which.hidden = !unsure() || !!a || !AL.length; go.hidden = !which.hidden || !miss || !!job || !!S.ask || !!(S.note && S.note.act) || (!a && !A.linked);
-    put(go, have ? 'Get the missing ' + (miss === 1 ? 'song' : miss) : a ? 'Get this ' + ({ ep: 'EP', single: 'single' }[a.type] || 'album') : PH ? 'Get it all' : 'Get everything'); go.href = find(a);
+    const go = f('go'), which = f('which'); which.hidden = !unsure() || !!a || !AL.length; go.hidden = !which.hidden || !miss || !!job || !!S.ask || !!(S.note && S.note.act) || (!a && !A.linked); const early = !!a && soon(a) && (miss || !n) && !job; if (early) go.hidden = !!(S.note && S.note.act) || !!S.busy; go.classList.toggle('ghost', early && a.wait);
+    put(go, have ? 'Get the missing ' + (miss === 1 ? 'song' : miss) : a ? 'Get this ' + ({ ep: 'EP', single: 'single' }[a.type] || 'album') : PH ? 'Get it all' : 'Get everything'); go.href = find(a); go.role = early ? 'button' : null; if (early) { put(go, a.wait ? 'Do not get it' : 'Get it that day'); go.href = '/new#' + a.id; }
     f('follow').hidden = !!a; put(f('follow'), A.followed ? 'Following' : 'Follow'); f('follow').setAttribute('aria-pressed', A.followed);
     const count = { all: AL.length, album: 0, ep: 0, miss: 0 }; for (const r of AL) { count[kindOf(r)]++; if (own(r) < r.s.length || !r.s.length) count.miss++; }
     for (const b of f('show').children) { const k = b.dataset.show; b.setAttribute('aria-pressed', S.show === k); b.hidden = k !== 'all' && (!count[k] || count[k] === count.all); put(b.lastChild, count[k]); } f('show').hidden = !!a || !!S.ask || AL.length < 2 || [...f('show').children].every(b => b.hidden || b.dataset.show === 'all');
@@ -237,6 +237,9 @@
       for (let i = 0; i < 400; i++) { await wait(i < 5 ? 1000 : 2500); const { ok, j } = await fetch('/add/artist/job/' + r.j.job).then(x => x.json().then(k => ({ ok: x.ok, j: k }))); if (!ok) break; if (!S.A || S.A.id !== id) return; if (j.state === 'done') break; if (j.state === 'failed' || j.state === 'paused') { S.busy = ''; await refresh(true); return say(j.state === 'paused' ? 'Tidal asked for a pause. The albums follow on the next check.' : 'Tidal did not answer. Try again in a minute.'); } if (i === 20) busy('Still reading. A long career takes a few minutes.'); }
     } catch (e) { S.busy = ''; return say(LOST); }
     S.busy = ''; await refresh(true); if (AL.length) say('Found ' + plural(AL.length, 'release') + '.'); else say('Tidal lists no albums for them.');
+  }
+  function onTheDay(a) {
+    const on = !a.wait; a.wait = on; words(); post('/new/' + a.id + '/wait', { on }).then(({ ok, j }) => { if (ok) return refresh(true); a.wait = !on; say(j.error || LOST); }).catch(() => { a.wait = !on; say(LOST); });
   }
   function lookAgain() { const a = S.al; busy('Asking Tidal.'); post('/add/tracks/' + a.id, {}).then(async ({ ok, j }) => { S.busy = ''; if (!ok) return say(j.error || 'Tidal did not answer. Try again in a minute.'); if (j.tracks) await refresh(true); say(j.tracks ? 'Found ' + songs(j.tracks) + '.' : 'Still nothing. Cadence looks again by itself on its next check.'); }).catch(() => { S.busy = ''; say(LOST); }); }
   function follow() { const A = S.A, to = !A.followed; A.followed = to; words(); post('/artist/' + A.id + '/follow', { on: to }).then(({ ok }) => { if (!ok) throw 0; say(to ? 'New releases by them show up on Home.' : 'Their new releases no longer show up on Home.', null, 4000); }).catch(() => { A.followed = !to; say(LOST); }); }
@@ -387,7 +390,7 @@
   });
   L.addEventListener('focusin', e => { const l = e.target.closest('li'); if (l && S.al && e.target.matches(':focus-visible')) { S.song = l._o; mark(); } });
   f('back').onclick = up; f('follow').onclick = follow; f('which').onclick = choices; f('no').onclick = close; f('yes').onclick = getThem; m('copy').onclick = copyMissing; f('undo').onclick = () => { const a = S.note && S.note.act; if (a) { S.note = null; words(); a[1](); } };
-  f('go').onclick = e => { if (S.al || !reach || e.ctrlKey || e.metaKey) return; e.preventDefault(); askWhat(); };
+  f('go').onclick = e => { const a = S.al; if (a && soon(a) && !e.ctrlKey && !e.metaKey) { e.preventDefault(); onTheDay(a); return; } if (a || !reach || e.ctrlKey || e.metaKey) return; e.preventDefault(); askWhat(); };
   m('delete').onclick = () => { const a = S.al; if (detail && detail.ids.length) trash(detail.ids, a.n); };
   for (const b of f('ask').querySelectorAll('[data-kind]')) b.onchange = () => { S.ask[b.dataset.kind] = b.checked; prices(); mark(); lay(); };
   for (const b of f('show').children) b.onclick = () => { S.show = b.dataset.show; S.over = null; root.scrollTop = 0; words(); lay(); mark(); };

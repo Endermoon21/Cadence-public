@@ -213,9 +213,9 @@ def test_new_feed_dots_and_missing_reports(tmp_path):
     c.commit()
     c.close()
     cl = TestClient(create_app(path))
-    new = cl.get("/new")
+    new = cl.get("/new?view=list")
     assert new.status_code == 200 and "NEW" in new.text and "--execute" not in new.text
-    assert cl.get("/new?scope=all&show=missing").status_code == 200
+    assert cl.get("/new?view=list&scope=all&show=missing").status_code == 200 and "data-focus" in cl.get("/new").text
     assert cl.get("/artist/1").status_code == 200 and 'class="badge b-' in cl.get("/artist/1?view=list").text
     m = cl.get("/missing.csv")
     assert m.headers["content-type"].startswith("text/csv") and m.text.splitlines()[0].startswith("artist")

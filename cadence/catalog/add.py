@@ -157,15 +157,16 @@ def sync_added(conn: sqlite3.Connection, catalog: CatalogSource, artist_id: int)
     return sync_artist(conn, catalog, row)
 
 
-def look_again(conn: sqlite3.Connection, catalog: CatalogSource, release_id: int) -> int:
+def look_again(conn: sqlite3.Connection, catalog: CatalogSource, release_id: int, fresh: bool = False) -> int:
     """Ask Tidal once more for the track list of one release that came without (a 404 at the time, or announced before its
-    songs were). One gated call, never from the cache. Returns how many songs it has now; 0 when Tidal still has none."""
+    songs were). One gated call, never from the cache. Returns how many songs it has now; 0 when Tidal still has none.
+    `fresh`: ask even when there is a track list (on its release day: songs were added, or can be played now)."""
     rel = conn.execute("SELECT r.id, r.title, r.artist_id, a.name FROM release r JOIN artist a ON a.id = r.artist_id WHERE r.id = ?",
                        (release_id,)).fetchone()
     if rel is None:
         raise AddError("no such album")
     have = conn.execute("SELECT COUNT(*) FROM track WHERE release_id = ?", (release_id,)).fetchone()[0]
-    if have:
+    if have and not fresh:
         return have
     ref = conn.execute("SELECT provider_ref FROM release_source WHERE release_id = ? AND provider = 'tidal'", (release_id,)).fetchone()
     if ref is None:
@@ -181,11 +182,13 @@ def look_again(conn: sqlite3.Connection, catalog: CatalogSource, release_id: int
     for t in tracks:
         _upsert_track(conn, release_id, _upsert_recording(conn, rel["artist_id"], t, stats), t)
     if tracks:
+        if fresh:                                 # what was announced may not be what came out
+            conn.execute("UPDATE release SET num_tracks = ? WHERE id = ?", (len(tracks), release_id))
         regroup_artist(conn, rel["artist_id"])
     log_event(conn, "catalog.look_again", rel["name"], f"Looked for the track list of '{rel['title']}' again: {len(tracks)} track(s)",
               {"release_id": release_id, "tracks": len(tracks)})
     conn.commit()
-    return len(tracks)
+    return max(have, len(tracks))
 
 
 def releases(conn: sqlite3.Connection, artist_id: int) -> list[dict]:

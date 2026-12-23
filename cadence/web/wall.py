@@ -139,8 +139,10 @@ def _releases(conn: sqlite3.Connection) -> list[dict]:
     feed = data.new_releases(conn, days=30, show="missing", limit=60)
     rows = [r for g in feed["groups"] for r in g["items"]]
     rows.sort(key=lambda r: r["upcoming"])
+    waits = {r[0] for r in conn.execute("SELECT o.id FROM release_wish w JOIN release r ON r.id = w.release_id JOIN release o "
+                                        "ON o.artist_id = r.artist_id AND o.norm_title = r.norm_title WHERE w.gave_up = 0")}
     return [{"id": r["id"], "title": r["title"], "artist": r["artist"], "date": r["date"][:10], "upcoming": r["upcoming"],
-             "owned": r["owned"], "total": r["total"]} for r in rows[:HOME_MAX]]
+             "owned": r["owned"], "total": r["total"], "wait": r["id"] in waits} for r in rows[:HOME_MAX]]
 
 
 def _coming(conn: sqlite3.Connection) -> list[dict]:

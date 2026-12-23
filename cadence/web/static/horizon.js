@@ -31,7 +31,7 @@
     groups = [
       (H.new || []).map(r => item(r, { k: () => ago(r.at), act: 'Open album', href: '/album/' + r.id, disc: true })),
       mine.picks.map(r => item(r, { key: 'pick' + r.pick, pick: r.pick, arts: r.id ? null : r.art, k: () => 'Because you play ' + r.why.join(' and '), act: r.album ? 'Get it' : 'Look at them', href: r.album ? find(r) : '/add?artist=' + encodeURIComponent(r.artist), a: r.artist === r.title ? '' : r.artist })),
-      (H.releases || []).map(r => item(r, r.upcoming ? { k: () => 'Comes out ' + day(r.date), act: 'Open album', href: '/album/' + r.id }
+      (H.releases || []).map(r => item(r, r.upcoming ? { k: () => 'Comes out ' + day(r.date) + (r.wait ? ', Cadence gets it that day' : ''), act: 'See how close it is', href: '/new#' + r.id }
         : { k: () => 'Out ' + day(r.date) + ', ' + (r.owned ? 'you have ' + r.owned + ' of ' + r.total : 'not in your library'), act: r.owned ? 'Get the rest' : 'Get it', href: find(r) })),
       (H.coming || []).map(r => { const n = r.running ? 0 : ++line; return item(r, { k: () => r.running ? 'Coming in now' + (r.total ? ', ' + (r.done || 0) + ' of ' + Look.songs(r.total) : '') : n === 1 ? 'Next in line' : 'Number ' + n + ' in line', act: 'See the download', href: '/activity', p: r.running && r.total ? (r.done || 0) / r.total : 0 }); }),
       (c.albums || []).map(r => item(r, { k: () => copying ? 'Copying to the card' + (c.progress && c.progress.total ? ', ' + c.progress.done + ' of ' + Look.songs(c.progress.total) : '') : c.in ? c.state === 'waiting' ? 'The card is in' + (c.free ? ', with ' + c.free + ' free' : '') : 'Getting the card ready' : 'Goes on next time the card is in',
