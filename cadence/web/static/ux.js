@@ -65,7 +65,7 @@
   var pal = $('#palette'), help = $('#help'), q = $('#pal-q'), list = $('#pal-list');
   var pages = [['Home', '/', 'inbox'], ['Library', '/library', 'library'], ['Add', '/add', 'add'], ['Activity', '/activity', 'activity'],
                ['Player card', '/player', 'player'], ['Podcasts', '/podcasts', 'podcasts'], ['New releases', '/new', 'M4 0h1v3h1v1h3v1H6v1H5v3H4V6H3V5H0V4h3V3h1z'],
-               ['Held as lossy', '/lossy', 'M0 0h4v4H0zM5 5h4v4H5z'], ['Diagnostics', '/diagnostics', 'M0 1h2v2H0zM3 1h6v2H3zM0 6h2v2H0zM3 6h6v2H3z'],
+               ['Held as lossy', '/lossy', 'M0 0h4v4H0zM5 5h4v4H5z'], ['Trash', '/trash', 'M3 0h3v1h3v1H0V1h3zM1 3h7v6H1zM3 4v4h1V4zM5 4v4h1V4z', 'Deleted music, to put back'], ['Diagnostics', '/diagnostics', 'M0 1h2v2H0zM3 1h6v2H3zM0 6h2v2H0zM3 6h6v2H3z'],
                ['Command shelf', '#shelf', 'M0 1h1v1h1v1h1v1h1v1H3v1H2v1H1v1H0V7h1V6h1V5h1V4H2V3H1V2H0zM5 7h4v1H5z'], ['Settings', '#settings', 'settings'],
                ['Surprise me', '/surprise', 'M0 0h9v9H0zM2 2v1h1V2zM4 4v1h1V4zM6 6v1h1V6z', 'An artist with something missing']];
   var artists = null, albums = [], albumsFor = '', items = [], sel = 0, asking = 0, drawing = false;
@@ -245,16 +245,12 @@
     $$('#releases .group').forEach(function (h) { h.hidden = !$$('#releases [data-in="' + h.dataset.group + '"]').some(function (r) { return !r.hidden; }); });
   });
 
-  // ---- Delete buttons: one click moves files to the Trash on the action server (:8765), then an Undo toast -------------
-  // The action server allows this page's origin (CORS + cookie); a 401 means this browser has not signed in to :8765 yet.
+  // ---- Delete buttons: one click moves files to the Trash (POST /trash/delete), then an Undo toast -------------
   var delBusy = false;
   function idle() { delBusy = false; $$('[data-delete]').forEach(function (x) { x.disabled = false; }); }
   function api(path, body) {
-    return fetch('http://' + location.hostname + ':8765' + path, {
-      method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
-    });
+    return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   }
-  window.cadenceApi = api;                                 // the fold (fold.js) deletes and puts back with its own words
   function stayToast(msg, ms) {   // like toast() but stays for ms; close() removes it early
     var t = toast(msg, false, ms);   // (toast() owns the one timer: a short one must not remove it early)
     t.classList.add('stay');
@@ -300,9 +296,8 @@
       if (gone) return 'Removed ' + gone + tail + '.';
       return failed ? 'Nothing was deleted, ' + failed + ' failed.' : 'Nothing was deleted (already in the Trash or gone).';
     }
-    function stop(msg, link) {   // stop on the first failure; whatever was already moved can still be undone
-      var s = stayToast(msg, 10000);
-      if (link) { var a = document.createElement('a'); a.href = link; a.target = '_blank'; a.rel = 'noopener'; a.textContent = ' Sign in'; s.el.appendChild(a); }
+    function stop(msg) {   // stop on the first failure; whatever was already moved can still be undone
+      stayToast(msg, 10000);
       if (batches.length) undoToast(batches, summary()); else idle();
     }
     function next() {
@@ -313,9 +308,7 @@
         return;
       }
       api('/trash/delete', { ids: ids.slice(i, i += 300) }).then(function (r) {
-        if (r.status === 401) return stop('Open Cadence once to sign in.', 'http://' + location.hostname + ':8765/trash');
-        if (r.status === 409) return r.json().catch(function () { return {}; }).then(function (j) { stop((j && j.error) || 'Cadence is busy with a download; try again in a minute'); });
-        if (!r.ok) return stop('Delete failed (HTTP ' + r.status + ').');
+        if (!r.ok) return r.json().catch(function () { return {}; }).then(function (j) { stop((j && j.error) || 'Delete failed (HTTP ' + r.status + ').'); });
         return r.json().then(function (j) {
           if (j.batch) batches.push(j.batch);
           moved += j.moved || 0; failed += count(j.failed); skipped += count(j.skipped); forgotten += j.forgotten || 0;
@@ -325,28 +318,22 @@
     }
     next();
   }
-  // ---- Cancel buttons on the Activity page: stop a manual download that `serve` is running or has queued (POST /jobs/cancel) ----
-  function signInToast() {
-    var s = stayToast('Open Cadence once to sign in.', 10000), a = document.createElement('a');
-    a.href = 'http://' + location.hostname + ':8765/trash'; a.target = '_blank'; a.rel = 'noopener'; a.textContent = ' Sign in'; s.el.appendChild(a);
-  }
+  // ---- Cancel buttons on the Activity page: stop a manual download that `serve` is running or has queued ----
   document.addEventListener('click', function (e) {
     var b = e.target.closest('[data-cancel-job]'); if (!b || b.disabled) return;
     var id = parseInt(b.dataset.cancelJob, 10); if (!(id > 0)) return;
     b.disabled = true;
-    api('/jobs/cancel', { job: id }).then(function (r) {
-      if (r.status === 401) { signInToast(); b.disabled = false; return; }
+    api('/add/jobs/cancel', { job: id }).then(function (r) {
       if (r.status === 404) { toast('That download has already finished.'); return; }
       if (!r.ok) { toast('Could not cancel (HTTP ' + r.status + ').'); b.disabled = false; return; }
       b.textContent = 'Cancelling\u2026'; toast('Cancelling. Tracks already placed stay in your library.'); document.dispatchEvent(new Event('cadence:queue'));
     }).catch(function () { toast('Could not reach Cadence. Is it running?'); b.disabled = false; });
   });
-  // "Clear queue": drops every download that is still waiting in line (POST /jobs/clear-queue); the one running goes on
+  // "Clear queue": drops every download that is still waiting in line; the one running goes on
   document.addEventListener('click', function (e) {
     var b = e.target.closest('[data-clear-queue]'); if (!b || b.disabled) return;
     b.disabled = true;
-    api('/jobs/clear-queue', {}).then(function (r) {
-      if (r.status === 401) { signInToast(); b.disabled = false; return; }
+    api('/add/jobs/clear-queue', {}).then(function (r) {
       if (!r.ok) { toast('Could not clear the queue (HTTP ' + r.status + ').'); b.disabled = false; return; }
       return r.json().catch(function () { return {}; }).then(function (j) {
         toast(j.cleared ? 'Cleared ' + j.cleared + ' from the queue.' : 'Nothing was waiting in line.');
@@ -364,7 +351,7 @@
     delBusy = true; $$('[data-delete]').forEach(function (x) { x.disabled = true; });
     deleteIds(ids);
   });
-  // ---- artist page: "Queue discography" -> POST /artist/preview, a calm confirm panel, then POST /artist/queue (:8765) ----
+  // ---- artist page: "Queue discography": what it would get, a calm confirm panel, then queue it ----
   var discBusy = false, discPending = null;
   var DISC_NAMES = [['album', 'Albums'], ['ep', 'EPs'], ['single', 'Singles'], ['compilation', 'Compilations']];
   function discBusySet(on) {
@@ -396,8 +383,7 @@
     var types = $$('[data-discography-type]').filter(function (c) { return c.checked; }).map(function (c) { return c.dataset.discographyType; });
     if (!types.length) { toast('Tick Albums, EPs or Singles first.'); return; }
     discClose(); discBusySet(true);
-    api('/artist/preview', { artist_id: id, types: types }).then(function (r) {
-      if (r.status === 401) { signInToast(); return; }
+    api('/add/artist/preview', { artist_id: id, types: types }).then(function (r) {
       if (!r.ok) return discText(r, 'Could not check the discography (HTTP ' + r.status + ').').then(function (t) { stayToast(t, 6000); });
       return r.json().then(function (j) {
         if (j.reason) stayToast(j.reason, 6000);   // e.g. 'too big: narrow the types': said, and no confirm panel
@@ -414,8 +400,7 @@
     var b = e.target.closest('[data-discography-go]'); if (!b || b.disabled || discBusy || !discPending) return;
     var p = discPending;
     discBusySet(true);
-    api('/artist/queue', { artist_id: p.id, types: p.types, confirm: true }).then(function (r) {
-      if (r.status === 401) { signInToast(); return; }   // the panel stays: sign in, then press Queue it again
+    api('/add/artist/queue', { artist_id: p.id, types: p.types, confirm: true }).then(function (r) {
       if (r.status === 202) return r.json().catch(function () { return {}; }).then(function (j) {
         var s = stayToast('Queued: ' + discNoun(p.types, j.releases || 0) + (j.position != null ? (j.position === 0 ? ' (starts next)' : ' (' + j.position + ' ahead)') : '') + '. Watch it on Activity.', 10000);
         var a = document.createElement('a'); a.href = '/activity'; a.textContent = ' Open Activity'; s.el.appendChild(a);

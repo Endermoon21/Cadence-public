@@ -3,7 +3,8 @@
 {% block title %}Held as lossy &middot; Cadence{% endblock %}
 {% block bodyclass %}drawn plainpage{% endblock %}
 {% block scripts %}<script src="/static/look.js?v={{ asset_v }}" defer></script>
-<script src="/static/plain.js?v={{ asset_v }}" defer></script>{% endblock %}
+<script src="/static/plain.js?v={{ asset_v }}" defer></script>
+<script src="/static/trash.js?v={{ asset_v }}" defer></script>{% endblock %}
 {% block body %}
 {% set s = held.albums %}
 <canvas class="sky" aria-hidden="true"></canvas>
@@ -17,15 +18,19 @@
       {% if s|length > 1 %}<div class="tri js-only" role="group" aria-label="Order" data-order hidden><button type="button" data-by="low" aria-pressed="true">Lowest</button><button type="button" data-by="many" aria-pressed="false">Most songs</button><button type="button" data-by="az" aria-pressed="false">A to Z</button></div>{% endif %}
       {% call menu('More', 'btn ghost') %}
         <a class="chip" href="/lossy?view=list">Show every file</a>
-        <a class="chip" href="http://{{ request.url.hostname }}:8765/lossy">Delete lossy files</a>
-        <a class="chip" href="http://{{ request.url.hostname }}:8765/trash">Open the Trash</a>
+        {% if s and serve_ok %}<button class="chip js-only" type="button" data-c-open hidden>Delete lossy songs</button>{% endif %}
+        <a class="chip" href="/trash">Open the Trash</a>
       {% endcall %}
     </div>{% endif %}
   </header>
   {% if s %}
+  <div class="ch-top" data-c-top hidden>
+    <input type="search" data-c-find placeholder="Find an artist or album" aria-label="Find an artist or album" autocomplete="off">
+    <button class="btn ghost" type="button" data-c-twins hidden></button>
+  </div>
   <ul class="sq" aria-label="Albums with lossy songs">
     {% for a in s %}
-    <li data-low="{{ loop.index0 }}" data-many="{{ a.lossy }}" data-az="{{ a.artist }} {{ a.title }}">
+    <li data-low="{{ loop.index0 }}" data-many="{{ a.lossy }}" data-az="{{ a.artist }} {{ a.title }}" data-key="{{ a.key }}">
       {% set href = '/album/%d' % a.id if a.id else '/artist/%d' % a.artist_id if a.artist_id else '' %}
       <{{ 'a href="%s"'|safe|format(href) if href else 'div' }} data-jk>
         <canvas width="120" height="120" data-cover="{{ a.id }}" data-seed="{{ a.id or loop.index * 31 }}" data-blocks="{{ a.blocks }}" aria-hidden="true"></canvas>
@@ -35,6 +40,13 @@
     </li>
     {% endfor %}
   </ul>
+  <div class="tbar" role="region" aria-label="Delete lossy songs" data-c-bar hidden>
+    <p><b data-c-n></b><span data-c-warn></span></p>
+    <button class="btn ghost" type="button" data-c-no>Cancel</button><button class="btn" type="button" data-c-go disabled>Delete</button>
+  </div>
+  <dialog id="ch-songs" class="sheet" aria-labelledby="ch-songs-h">
+    <form method="dialog" class="sheet-in"><h2 id="ch-songs-h"></h2><ul class="tr-list"></ul><button class="btn ghost" value="close">Done</button></form>
+  </dialog>
   <p class="pl-foot">Open an album to look for a lossless copy. {{ held.origin|capitalize if held.origin and not held.origin[0].isdigit() else held.origin }}.
     {% if held.staged %}{{ held.staged }} more song{{ '' if held.staged == 1 else 's' }} came from Tidal as AAC and {{ 'waits' if held.staged == 1 else 'wait' }} outside your library until a lossless copy turns up.{% endif %}</p>
   {% else %}

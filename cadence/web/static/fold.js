@@ -9,7 +9,7 @@
   const root = document.querySelector('[data-fold]'); if (!root || !window.Look) return;
   const { clamp, still, N } = Look, f = k => root.querySelector('[data-f="' + k + '"]'), m = k => root.querySelector('[data-m="' + k + '"]');
   const cv = root.querySelector('.fold-cv'), inner = root.querySelector('.fold-in'), hit = root.querySelector('.fold-hit'), head = root.querySelector('.fold-head'), L = f('list');
-  const phone = matchMedia('(max-width: 760px)'), HOST = 'http://' + location.hostname + ':8765', reach = root.dataset.serve === '1';
+  const phone = matchMedia('(max-width: 760px)'), reach = root.dataset.serve === '1';
   const wall = !!document.querySelector('[data-wall]');                    // opened over the Library, or a page of its own
   const KIND = { album: 'Album', ep: 'EP', single: 'Single', compilation: 'Compilation' }, STATE = { a: 2, b: 0, c: 1 };
   const plural = (n, w) => n.toLocaleString('en') + ' ' + w + (n === 1 ? '' : 's'), songs = n => plural(n, 'song'), put = (e, t) => { if (e.textContent !== t) e.textContent = t; };
@@ -179,14 +179,12 @@
     }).catch(() => { if (!quiet) say(LOST); });
   }
   function rebind() { const y = document.activeElement, i = LI.findIndex(e => e.contains(y)); rows(); if (i >= 0 && LI[i]) LI[i].firstChild.focus({ preventScroll: true }); }
-  const server = (path, body) => window.cadenceApi(path, body).then(r => r.json().catch(() => ({})).then(j => ({ ok: r.ok, status: r.status, j })));
-  const signIn = ['Sign in', () => window.open(HOST + '/trash', '_blank', 'noopener')];
   async function trash(ids, name) {
     if (S.busy) return; busy('Moving it to the Trash.'); let moved = 0, gone = 0, bad = 0; const batches = [];
     try {
       for (let i = 0; i < ids.length; i += 300) {
-        const { ok, status, j } = await server('/trash/delete', { ids: ids.slice(i, i + 300) }); S.busy = '';
-        if (status === 401) return say('Sign in to Cadence once in this browser, then delete.', signIn); if (!ok) { if (batches.length) break; return say(j.error || 'It could not be deleted. Nothing was changed.'); }
+        const { ok, j } = await post('/trash/delete', { ids: ids.slice(i, i + 300) }); S.busy = '';
+        if (!ok) { if (batches.length) break; return say(j.error || 'It could not be deleted. Nothing was changed.'); }
         if (j.batch) batches.push(j.batch); moved += j.moved || 0; gone += j.forgotten || 0; bad += [].concat(j.failed || [], j.skipped || []).filter(v => typeof v !== 'number').length + (typeof j.failed === 'number' ? j.failed : 0);
       }
     } catch (e) { S.busy = ''; return say(LOST); }
@@ -195,8 +193,8 @@
   }
   async function restore(batches) {
     busy('Putting it back.'); let back = 0, why = '';
-    try { for (const n of batches) { const { ok, j } = await server('/trash/restore', { batch: n, confirm: true }); if (ok) back += j.restored || 0; else why = why || j.error || 'It could not be put back.'; } } catch (e) { why = LOST; }
-    S.busy = ''; await refresh(true); say(back ? 'It is back.' + (why ? ' Not all of it: ' + why : '') : (why || 'Nothing was put back.') + ' The files are safe in the Trash.', back && !why ? null : ['Open the Trash', () => window.open(HOST + '/trash', '_blank', 'noopener')]);
+    try { for (const n of batches) { const { ok, j } = await post('/trash/restore', { batch: n, confirm: true }); if (ok) back += j.restored || 0; else why = why || j.error || 'It could not be put back.'; } } catch (e) { why = LOST; }
+    S.busy = ''; await refresh(true); say(back ? 'It is back.' + (why ? ' Not all of it: ' + why : '') : (why || 'Nothing was put back.') + ' The files are safe in the Trash.', back && !why ? null : ['Open the Trash', () => { location.href = '/trash'; }]);
   }
   // "Get the missing 23": which kinds, how many, and about how big, from the same plan the download makes
   function askWhat() {

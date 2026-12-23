@@ -1,9 +1,9 @@
 // Minimal service worker: caches the static shell (CSS, JS, fonts, icons) so the PWA installs and the chrome paints
 // instantly. Pages themselves always come from the network; ledger data is never cached. It also shows the
 // "fetches finished" notifications, which Android only accepts from a service worker.
-const CACHE = 'cadence-shell-v20';
+const CACHE = 'cadence-shell-v21';
 const SHELL = ['/static/tokens.css', '/static/app.css', '/static/pond-engine.js', '/static/pond.js', '/static/ux.js', '/static/qol.js',
-  '/static/look.js', '/static/horizon.js', '/static/fold.js', '/static/focus.js', '/static/wall.js', '/static/flaps.js', '/static/land.js', '/static/isles.js', '/static/wave.js', '/static/orbit.js', '/static/plain.js', '/offline',
+  '/static/look.js', '/static/horizon.js', '/static/fold.js', '/static/focus.js', '/static/wall.js', '/static/flaps.js', '/static/land.js', '/static/isles.js', '/static/wave.js', '/static/orbit.js', '/static/plain.js', '/static/trash.js', '/offline',
   '/static/htmx.min.js', '/static/icon.svg', '/static/fonts/pixelify-sans-latin-wght.woff2',
   '/static/fonts/atkinson-hyperlegible-latin-400.woff2', '/static/fonts/atkinson-hyperlegible-latin-700.woff2'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); self.skipWaiting(); });

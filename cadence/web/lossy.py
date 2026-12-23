@@ -1,7 +1,7 @@
 """What the Held as lossy page draws: the albums with lossy songs in them, worst first. Read-only.
 
 A cover is printed in squares, and the lower the bitrate the fewer of them there are (`blocks`). The page only shows what is
-there; a lossless copy is asked for on the album's own page. File by file, with the fallback log: data.held (?view=list)."""
+there; a lossless copy is asked for on the album's own page, and what is deleted here goes to the Trash (`songs`). File by file, with the fallback log: data.held (?view=list)."""
 from __future__ import annotations
 
 import sqlite3
@@ -20,8 +20,8 @@ def blocks(kbps: int | None) -> int:
 
 
 def albums(conn: sqlite3.Connection | None, keep: dict | None = None) -> dict:
-    """{ledger, files, staged, kinds, origin, albums: [{id, artist_id, title, artist, lossy, songs, kind, kbps, blocks}]}. `lossy` of the
-    `songs` you have in the album's folder; id and artist_id are 0 when Cadence does not know which they are."""
+    """{ledger, files, staged, kinds, origin, albums: [{key, id, artist_id, title, artist, lossy, songs, kind, kbps, blocks}]}. `lossy` of the
+    `songs` you have in the album's folder (`key`); id and artist_id are 0 when Cadence does not know which they are."""
     out = {"ledger": conn is not None, "files": 0, "staged": 0, "kinds": "", "origin": "", "albums": []}
     if conn is None:
         return out
@@ -49,10 +49,17 @@ def albums(conn: sqlite3.Connection | None, keep: dict | None = None) -> dict:
         rid = rel.get(key, 0)
         folder = key.rsplit("/", 1)[-1] or "Loose files"
         title, aid, artist = names.get(rid) or (folder, mine[0]["artist_id"] or 0, mine[0]["artist"] or (key.split("/", 1)[0] if "/" in key else "Not in a folder"))
-        out["albums"].append({"id": rid if rid in names else 0, "artist_id": aid, "title": title, "artist": artist, "lossy": len(mine), "songs": songs[key],
+        out["albums"].append({"key": key, "id": rid if rid in names else 0, "artist_id": aid, "title": title, "artist": artist, "lossy": len(mine), "songs": songs[key],
                               "kind": codec.most_common(1)[0][0], "kbps": kbps, "blocks": blocks(kbps)})
     out["albums"].sort(key=lambda a: (a["blocks"], a["kbps"] or 0, -a["lossy"], a["artist"].casefold(), a["title"].casefold()))
     names3 = [k for k, _ in kinds.most_common(3)]
     out.update(files=sum(a["lossy"] for a in out["albums"]), staged=data.held_in_staging(conn), origin=data.lossy_origin(data.lossy_sources(conn)),
                kinds=" or ".join([", ".join(names3[:-1]), names3[-1]] if len(names3) > 1 else names3))
     return out
+
+
+def songs(answer: dict) -> dict:
+    """serve's list of lossy files as the page needs it: {songs: [[file id, album folder, title, bytes, 1 when there is a lossless copy on
+    the disk too]], truncated}."""
+    return {"songs": [[r["id"], split(r["path"])[1], r["title"], r["size"], int(bool(r["twin"]))] for r in answer.get("rows", [])],
+            "truncated": bool(answer.get("truncated"))}
