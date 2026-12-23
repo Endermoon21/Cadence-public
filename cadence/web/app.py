@@ -418,7 +418,9 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
     _FORWARD = {"search": ("/find/search", ("q", "artist", "album", "fresh"), 20),
                 "candidate": ("/find/candidate", ("job", "candidate"), 60),
                 "preview": ("/find/preview", ("job", "folder", "candidate", "source", "override"), 90),
-                "get": ("/find/get", ("job", "folder", "candidate", "source", "override", "confirm"), 30)}
+                "get": ("/find/get", ("job", "folder", "candidate", "source", "override", "confirm"), 30),
+                "tidal-preview": ("/find/tidal/preview", ("job", "candidate"), 30),
+                "tidal-get": ("/find/tidal/get", ("job", "candidate", "confirm"), 30)}
 
     async def _forward(path: str, body: dict, timeout: float, method: str = "post") -> JSONResponse:
         if link is None:

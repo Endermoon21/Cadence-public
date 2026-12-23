@@ -2476,6 +2476,29 @@ class AlbumFinder:
         return getalbum.preview(conn, result, folder, candidate, library=library, staging=staging, source=source,
                                 override=override, musicbrainz=self._mb(conn))
 
+    def preview_tidal(self, conn, result: dict, candidate: int | None = None) -> dict:
+        """What getting the album from Tidal (no usable Soulseek copy) would do (read-only, no Tidal call; fetch/gettidal.py)."""
+        from cadence.fetch import gettidal
+        library, staging = self._dirs()
+        return gettidal.preview(conn, result, candidate, library=library, staging=staging)
+
+    def get_tidal(self, conn, result: dict, candidate: int | None = None, progress=None, out=print, cancel=None, setup=None) -> dict:
+        """Add the album to the ledger and fetch its missing tracks from Tidal; the media servers are told after. `cancel`: as `get`."""
+        from cadence.fetch import gettidal
+        from cadence.fetch.cancel import Cancelled
+        library, staging = self._dirs()
+        try:
+            summary = gettidal.execute(conn, result, candidate, library=library, staging=staging, setup=setup or _discography_setup,
+                                       progress=progress, out=out, cancel=cancel)
+        except Cancelled as exc:
+            try:
+                _announce(conn, (exc.result or {}).get("placed_dirs"), out=out)
+            except Exception:
+                pass  # the announcement is a courtesy: Cancelled must reach the caller as Cancelled, not as this failure
+            raise
+        _announce(conn, summary.get("placed_dirs"), out=out)
+        return summary
+
     def pin_candidate(self, conn, result: dict, candidate: int) -> dict:
         """Compare the search's folders against the catalogue release `candidate`, reading its tracklist first when the search did
         not (see albumsearch.pin_candidate). Works on `result` as given: the caller passes a copy. MusicBrainz and YouTube Music

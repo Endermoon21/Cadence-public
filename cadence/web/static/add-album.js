@@ -10,7 +10,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var ask = { artist: root.dataset.artist, album: root.dataset.album, q: root.dataset.q };
   var SRC = { soulseek: 'Soulseek', tidal: 'Tidal', ytm: 'YouTube Music', musicbrainz: 'MusicBrainz' };
-  var searchJob = null, finalKeys = [], cards = new Map(), previewSeq = 0, busyGet = false;
+  var searchJob = null, finalKeys = [], cards = new Map(), previewSeq = 0, busyGet = false, tidalCard = null;
 
   function el(tag, text, cls) { var e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
   function human(b) { var u = ['B', 'KiB', 'MiB', 'GiB']; for (var i = 0; i < u.length; i++) { if (b < 1024 || i === 3) return i ? b.toFixed(1) + ' ' + u[i] : b + ' B'; b /= 1024; } }
@@ -163,6 +163,7 @@
     });
     cards.forEach(function (c, k) { if (!seen.has(k)) { c.el.remove(); cards.delete(k); } });
     if (final) finalKeys = sl.folders.map(function (f) { return f.peer + '|' + f.folder; });
+    tidalOffer(res, final);
     var n = $('copies-n'); n.textContent = sl.folders.length; n.hidden = !sl.folders.length;
 
     if (!final) status('Looking on Soulseek and checking each folder against the album’s real tracklist… ' +
@@ -217,6 +218,93 @@
       if (rj[0] && rj[0].ok && rj[1].result) { previewSeq++; cards.forEach(function (x) { x.box.textContent = ''; }); render(rj[1].result, true); return; }
       btn.disabled = false; say(rj[1].error || 'Could not check the folders against that release.');
     });
+  }
+
+  // ---------------------------------------------------------------- Tidal, when Soulseek has no usable copy
+  // The Tidal releases the search read the tracklist of (the server keeps the data the ledger needs; only the number goes back).
+  function tidalReleases(cat) {
+    return (cat.eligible || []).map(function (i) { return cat.candidates[i]; })
+      .filter(function (c) { return c && c.source === 'tidal' && c.dto && c.tracks.length; })
+      .sort(function (a, b) { return b.score - a.score; });
+  }
+  function tidalOffer(res, final) {
+    var box = $('tidalbox'); if (!box) return;
+    var sl = res.soulseek, usable = sl.folders.some(function (f) { return !reason(f, sl); }), found = final ? tidalReleases(res.catalog) : [];
+    if (!final || usable || !found.length) { box.textContent = ''; tidalCard = null; return; }
+    var best = found[0], sig = found.map(function (c) { return c.idx; }).join(',');
+    if (tidalCard && tidalCard.sig === sig) { tidalCard.btn.disabled = busyGet; return; }
+    box.textContent = '';
+    var c = { sig: sig, el: el('article', null, 'copy notch bevel best') };
+    var head = el('div', null, 'copy-head'), why = sl.state !== 'ok' ? 'Soulseek is off right now' : sl.folders.length
+      ? 'Soulseek has no folder that can be used' : 'Soulseek has no copy of this album';
+    head.appendChild(el('span', 'Tidal', 'badge notch bevel b-owned'));
+    head.appendChild(el('b', best.artist + ' – ' + best.title, 'copy-peer'));
+    head.appendChild(el('span', [best.year, best.type, best.tracks.length + ' tracks'].filter(Boolean).join(' · '), 'copy-path'));
+    c.el.appendChild(head);
+    c.el.appendChild(el('p', why + ', but Tidal has this album. Cadence can get it from Tidal instead: lossless where Tidal serves it lossless.', 'copy-why'));
+    c.box = el('div', null, 'copy-confirm');
+    var acts = el('div', null, 'copy-acts'); c.btn = el('button', 'Get this album from Tidal', 'btn notch bevel press'); c.btn.type = 'button';
+    c.btn.disabled = busyGet; acts.appendChild(c.btn); c.el.appendChild(acts); c.el.appendChild(c.box);
+    c.btn.addEventListener('click', function () { c.btn.disabled = true; tidalPreview(c, best.idx).then(function () { c.btn.disabled = busyGet; }); });
+    box.appendChild(c.el); tidalCard = c;
+  }
+  function tidalPreview(c, cand) {
+    var my = ++previewSeq;
+    c.box.textContent = ''; c.box.appendChild(el('p', 'Checking what would happen…', 'label asking'));
+    return call('/add/find/tidal-preview', { job: searchJob, candidate: cand }).then(function (rj) {
+      if (my !== previewSeq) return;
+      c.box.textContent = '';
+      if (!rj[0] || !rj[0].ok) { c.box.appendChild(el('p', rj[1].error || 'Could not check this album.', 'note gold notch')); return; }
+      tidalPanel(c, rj[1]);
+    });
+  }
+  function tidalPanel(c, pv) {
+    var d = el('div', null, 'confirm notch bevel');
+    d.setAttribute('role', 'group'); d.setAttribute('aria-label', 'Check before downloading');
+    d.appendChild(el('h3', 'Check before downloading from Tidal'));
+    if (pv.identities.length > 1) {
+      var lab = el('label', 'Which Tidal release?', 'label'), sel = el('select'); sel.id = 'tidal-ident'; lab.htmlFor = sel.id;
+      pv.identities.forEach(function (x) {
+        var o = el('option', x.artist + ' – ' + x.title + (x.year ? ' (' + x.year + ')' : '') + ' · ' + x.tracks + ' tracks');
+        o.value = String(x.idx); if (x.idx === pv.identity.idx) o.selected = true; sel.appendChild(o);
+      });
+      sel.addEventListener('change', function () { tidalPreview(c, Number(sel.value)); });
+      d.appendChild(lab); d.appendChild(sel);
+    }
+    var dl = el('dl', null, 'kv');
+    kv(dl, 'Artist', pv.artist.name + (pv.artist.new ? ' (new in your library)' : ' (already in your library)'));
+    kv(dl, 'Goes to', pv.destination + '/');
+    kv(dl, 'To get', pv.files + ' track' + (pv.files === 1 ? '' : 's') + ', about ' + human(pv.size) + (pv.free !== null ? ' (' + human(pv.free) + ' free)' : ''));
+    d.appendChild(dl);
+    var multi = pv.tracks.some(function (x) { return x.disc > 1; }), ol = el('ul', null, 'pvtracks');
+    var WORD = { download: 'Gets', owned: 'Have it', exists: 'Have it' };
+    pv.tracks.forEach(function (t) {
+      var li = el('li', null, 'st-' + (t.status === 'download' ? 'download' : 'exists'));
+      li.appendChild(el('span', (multi ? t.disc + '-' : '') + String(t.number).padStart(2, '0'), 'pvno'));
+      li.appendChild(el('span', t.title, 'pvtitle'));
+      li.appendChild(el('span', WORD[t.status] || t.status, 'pvst'));
+      ol.appendChild(li);
+    });
+    d.appendChild(ol);
+    if (pv.warnings.length) { var w = el('ul', null, 'pvwarn'); pv.warnings.forEach(function (x) { w.appendChild(el('li', x)); }); d.appendChild(w); }
+    if (pv.refusals.length) { var n = el('ul', null, 'pvno-go'); pv.refusals.forEach(function (x) { n.appendChild(el('li', x)); }); d.appendChild(n); }
+    var acts = el('div', null, 'copy-acts'), go = el('button', 'Confirm and download', 'btn notch bevel press'),
+      no = el('button', 'Cancel', 'btn ghost notch bevel press');
+    go.type = no.type = 'button'; go.disabled = !pv.can_execute;
+    no.addEventListener('click', function () { c.box.textContent = ''; c.btn.focus(); });
+    go.addEventListener('click', function () {
+      go.disabled = true;
+      call('/add/find/tidal-get', { job: searchJob, candidate: pv.identity.idx, confirm: true }).then(function (rj) {
+        if (rj[0] && rj[0].status === 202) {
+          c.box.textContent = ''; busyGet = true; c.btn.disabled = true;
+          cards.forEach(function (x) { x.btn.disabled = true; });
+          watch(rj[1].job, 1500); window.scrollTo({ top: 0, behavior: 'smooth' });
+        } else { go.disabled = !pv.can_execute; c.box.insertBefore(el('p', rj[1].error || 'The download could not start.', 'note gold notch'), d); }
+      });
+    });
+    acts.appendChild(go); acts.appendChild(no); d.appendChild(acts);
+    c.box.appendChild(d);
+    go.focus({ preventScroll: true }); d.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
   // ---------------------------------------------------------------- preview and confirm
@@ -330,16 +418,17 @@
     }
     busyGet = false; u.meter.className = 'meter'; u.fill.style.width = ok ? '100%' : u.fill.style.width;
     cards.forEach(function (c) { c.btn.disabled = !!c.why.textContent; });
+    if (tidalCard) tidalCard.btn.disabled = false;
     if (j.state === 'cancelled') { u.big.textContent = 'Cancelled'; u.cur.textContent = j.kept ? j.kept + ' file' + (j.kept === 1 ? '' : 's') + ' already placed stay in your library.' : 'Nothing had been placed yet.'; return; }
     if (j.state === 'failed') { u.big.textContent = 'The download stopped'; u.cur.textContent = j.error || 'unknown error'; return; }
     u.big.textContent = s.stopped ? 'Stopped: ' + s.placed + ' of ' + s.to_download + ' placed' : s.unrecorded > 0 ? s.placed + ' placed, but ' + s.unrecorded + ' not recorded'
       : s.placed === 0 ? 'Nothing was placed' : 'Done: ' + s.placed + ' of ' + s.to_download + ' file' + (s.to_download === 1 ? '' : 's') + ' placed';
     var bits = [];
-    [['missed', 'missed'], ['failed', 'failed'], ['exists', 'already there'], ['conflict', 'in the way'], ['not_in_folder', 'not in the folder']]
+    [['missed', 'missed'], ['failed', 'failed'], ['held_lossy', 'only lossy on Tidal, not placed'], ['exists', 'already there'], ['conflict', 'in the way'], ['not_in_folder', 'not in the folder']]
       .forEach(function (x) { if (s[x[0]]) bits.push(s[x[0]] + ' ' + x[1]); });
     if (s.flagged) bits.push(s.flagged + ' kept with a high-frequency roll-off (old master or lossy source)');
     u.cur.textContent = bits.join(' · ');
-    if (s.not_in_folder || s.missed) u.more.textContent = 'A normal fetch can complete what is missing.';
+    if (s.not_in_folder || s.missed) u.more.textContent = s.stopped_reason === 'paused' ? 'Tidal asked Cadence to slow down. Get the album again later: tracks already placed are kept.' : 'A normal fetch can complete what is missing.';
     var at = failed && Array.isArray(s.attempts) ? s.attempts : [];
     if (at.length) u.more.textContent = 'Tried ' + at.map(function (x) { return x.peer + ': ' + (x.why || 'nothing usable'); }).join('; ');
     if (s.release_id) { u.open.href = '/album/' + s.release_id; u.open.hidden = false; }
