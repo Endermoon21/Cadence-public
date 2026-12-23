@@ -77,12 +77,15 @@ def mb_identify(conn: sqlite3.Connection, mb, name: str, diag: dict | None = Non
             how = f"MusicBrainz lists '{clean_name(alias['name'])}' as an alias of '{mb_name}'"
         else:
             continue
+        # a hint is a name only when no real name says the same ("Yamashita, Tatsuro" hints at the real "Yamashita Tatsuro")
+        real_keys = _keys(mb_name).union(*(_keys(a["name"]) for a in real))
         english = next((clean_name(a["name"]) for a in aliases if a.get("primary")
                         and (a.get("locale") or "").lower().replace("-", "_").split("_")[0] == "en"), None)
         matched[hit["mbid"]] = {"mbid": hit["mbid"], "name": mb_name,
                                 "latin_name": english or (mb_name if _is_latin(mb_name) else None),
                                 "aliases": [clean_name(a["name"]) for a in aliases], "reason": how, "score": hit["score"],
-                                "hints": [clean_name(a["name"]) for a in aliases if a not in real]}
+                                "hints": [clean_name(a["name"]) for a in aliases if a not in real
+                                          and not _keys(a["name"]) & real_keys]}
     if diag is not None:
         diag["matched"] = len(matched)
     if len(matched) != 1:  # none, or two different artists are exactly this name
@@ -194,19 +197,23 @@ def find_existing(conn: sqlite3.Connection, info: dict, album_title: str | None 
     return match_existing(conn, info, album_title, mb)[0]
 
 
-def link_identity(conn: sqlite3.Connection, artist_id: int, info: dict) -> dict:
+def link_identity(conn: sqlite3.Connection, artist_id: int, info: dict, dry: bool = False) -> dict:
     """Record the identity on the artist: its mbid when it has none, and each MusicBrainz name as an artist_alias (through
     catalog/alias.py, which also points files tagged with it at this artist). A name whose norm already belongs to a
     DIFFERENT artist (its name, or its alias) is not taken: it is returned in `collisions`, a sign of a possible duplicate.
-    Idempotent: a second call writes nothing. {mbid_set, aliases (added), collisions}."""
+    MusicBrainz's "Search hint" entries (word-order variants and the like) are never taken: they are not names, and an alias
+    also points every file tagged with it at this artist, so a hint would pull in someone else's files.
+    Idempotent: a second call writes nothing. {mbid_set, aliases (added), collisions, taken (files that carry an added alias
+    and belong to another artist now: they move to this one)}. `dry=True` answers the same without writing anything."""
     row = conn.execute("SELECT * FROM artist WHERE id = ?", (artist_id,)).fetchone()
-    out = {"mbid_set": False, "aliases": [], "collisions": []}
+    out = {"mbid_set": False, "aliases": [], "collisions": [], "taken": 0}
     if info.get("mbid") and not row["mbid"]:
-        conn.execute("UPDATE artist SET mbid = ? WHERE id = ?", (info["mbid"], artist_id))
+        if not dry:
+            conn.execute("UPDATE artist SET mbid = ? WHERE id = ?", (info["mbid"], artist_id))
         out["mbid_set"] = True
-    for name in _names(info):
+    for name in _names(info, hints=False):
         n = norm_artist(name)
-        if n == row["norm_name"] or is_various(name):
+        if n == row["norm_name"] or is_various(name) or len(n) < 2:
             continue
         owner = conn.execute("SELECT artist_id FROM artist_alias WHERE alias_norm = ?", (n,)).fetchone()
         if owner is not None:
@@ -216,7 +223,10 @@ def link_identity(conn: sqlite3.Connection, artist_id: int, info: dict) -> dict:
         if conn.execute("SELECT 1 FROM artist WHERE norm_name = ? AND id != ?", (n, artist_id)).fetchone():
             out["collisions"].append(name)
             continue
-        if "error" not in alias_mod.add_alias(conn, name, row["name"], "MusicBrainz alias"):
+        out["taken"] += sum(1 for f in conn.execute(
+            "SELECT artist_id, tag_albumartist, tag_artist FROM file WHERE artist_id IS NOT ?", (artist_id,))
+            if alias_mod._tag_norm(f["tag_albumartist"], f["tag_artist"]) == n)
+        if dry or "error" not in alias_mod.add_alias(conn, name, row["name"], "MusicBrainz alias"):
             out["aliases"].append(name)
     return out
 
