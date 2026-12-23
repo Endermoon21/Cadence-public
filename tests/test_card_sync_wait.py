@@ -303,7 +303,9 @@ def test_a_network_that_stays_down_for_the_whole_cap_copies_nothing(wrig):
     wrap_ssh(wrig, 'case "$last" in *" card wait "*) exit 255 ;; esac')
     t0 = time.monotonic()
     assert finish(wrig.start(CADENCE_WAIT_MAX_S="3", CADENCE_WAIT_RETRY_S="0.2")) == 0
-    assert time.monotonic() - t0 >= 3  # it kept trying until the cap, not for three tries
+    # it kept trying until the cap, not for three tries (0.2 s apart). The script counts whole seconds (`date +%s`), so a 3 s cap
+    # can end a little over 2 s after it began: that is what the test allows.
+    assert time.monotonic() - t0 >= 2
     assert "waited too long" in wrig.log and "nothing was copied or removed" in wrig.log
     assert "copying the saved ticks" not in wrig.log
     assert not (wrig.vols / "NO NAME" / "Music" / "Artist").exists()
