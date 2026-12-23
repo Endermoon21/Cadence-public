@@ -774,7 +774,7 @@ def cmd_metadata_fill(args, conn) -> int:
         print("metadata fill: set CADENCE_LIBRARY or pass --library DIR", file=sys.stderr)
         return 2
     lib = Path(library)
-    opts = metadata.Options(covers=not args.no_covers, tags=args.tags, embed=args.embed)
+    opts = metadata.Options(covers=not args.no_covers, tags=args.tags, embed=args.embed, ledger=not args.no_ledger)
     if not (opts.covers or opts.tags or opts.embed):
         print("metadata fill: nothing to do (--no-covers without --tags or --embed)", file=sys.stderr)
         return 2
@@ -3671,6 +3671,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--no-covers", action="store_true", help="do not fetch covers")
     s.add_argument("--tags", action="store_true", help="also write a missing year and genre tag into the files")
     s.add_argument("--embed", action="store_true", help="also embed the cover into files that carry no picture")
+    s.add_argument("--no-ledger", action="store_true", help="do not fill release dates or MusicBrainz links in the ledger "
+                   "(files only; --execute still logs one event per album)")
     s.add_argument("--execute", action="store_true", help="write (backs up the ledger first, logs every change)")
     s.set_defaults(fn=cmd_metadata_fill)
 

@@ -237,6 +237,7 @@ class Options:
     covers: bool = True
     tags: bool = False       # year and genre into files
     embed: bool = False      # the cover into files that have none
+    ledger: bool = True      # release.release_date and the MusicBrainz link; False = the ledger is not written at all
     size: int = 500
 
 
@@ -340,7 +341,7 @@ def plan_folder(conn: sqlite3.Connection, library: Path, f: Folder, opts: Option
                 if not v[key]:
                     p.files_missing.setdefault(rel, set()).add(key)
                     p.need.add(key)
-    if f.release_id and not (f.release_date or "").strip():
+    if opts.ledger and f.release_id and not (f.release_date or "").strip():
         p.need.add("release_date")
     if not p.need:
         return p                                   # nothing to fill (a missing MusicBrainz link alone is not worth a lookup)
@@ -372,7 +373,7 @@ def plan_folder(conn: sqlite3.Connection, library: Path, f: Folder, opts: Option
                 else:
                     p.need.discard("cover")
                     p.note += "; the Cover Art Archive has no front cover"
-            p.write_group = bool(f.release_id) and not conn.execute(
+            p.write_group = opts.ledger and bool(f.release_id) and not conn.execute(
                 "SELECT 1 FROM release_source WHERE release_id = ? AND provider = 'mb'", (f.release_id,)).fetchone()
     else:
         p.status = "local"

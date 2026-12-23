@@ -521,3 +521,18 @@ def test_audit_on_a_ledger_with_clustered_recordings_counts_owned_releases_once(
     conn.commit()
     assert metadata.audit(conn)["releases"]["owned"] == 2     # the same song on a second release counts as owned there too
     assert conn.execute("SELECT COUNT(*) FROM sqlite_temp_master WHERE name = 'owned_rel'").fetchone()[0] == 0
+
+
+@needs_ffmpeg
+def test_no_ledger_leaves_release_dates_and_links_alone_and_only_covers_remain(tmp_path):
+    conn = fresh()
+    lib, aid, rid = seed_library(tmp_path, conn)                 # no folder picture, release has no date
+    p = plan(conn, lib, FakeMB([hit()], INFO), FakeArchive(), ledger=False)
+    assert p.need == {"cover"} and not p.write_group and p.release_date is None
+    metadata.apply_folder(conn, lib, p)
+    assert (lib / "Neil Young" / "Harvest" / "cover.jpg").exists()
+    assert conn.execute("SELECT release_date FROM release").fetchone()[0] is None
+    assert conn.execute("SELECT COUNT(*) FROM release_source").fetchone()[0] == 0
+    assert all(not mutagen.flac.FLAC(f).pictures for f in (lib / "Neil Young" / "Harvest").glob("*.flac"))   # no embed, no tags
+    done = plan(conn, lib, FakeMB([hit()], INFO), FakeArchive(), ledger=False)
+    assert done.status == "complete"                              # with the cover there, nothing is left to fetch
