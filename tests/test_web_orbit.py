@@ -71,8 +71,11 @@ def test_links_from_other_pages_open_the_orbit_at_the_album(path):
     c = client(path)
     rid = c.get("/api/orbit/find", params={"q": "gamma"}).json()["results"][0]["id"]
     assert "/add?artist=" in c.get(f"/album/{rid}?view=list").text
-    for js in ("horizon.js", "wall.js", "flaps.js", "fold.js"):
+    for js in ("horizon.js", "wall.js", "flaps.js", "fold.js", "orbit.js"):
         assert "/add/album" not in c.get(f"/static/{js}").text
+    to = lambda url: c.get(url, follow_redirects=False).headers["location"]  # noqa: E731
+    assert to("/add/album?artist=A%26B&album=C%20D") == "/add?artist=A%26B&album=C+D" and to("/add/album?q=x%20y") == "/add?q=x+y"
+    assert to("/add/album") == "/add" and "data-orbit" not in c.get("/add/album?view=list&artist=A&album=B").text
     assert "/static/orbit.js" in c.get("/sw.js").text
 
 

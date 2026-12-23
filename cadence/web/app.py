@@ -2,17 +2,19 @@
 
 The UI reads the ledger (opened read-only); downloads are `serve`'s to start, and are forwarded to it. What it writes itself are
 small choices: which albums and shows go on the player's card (POST /player/pick and /player/picks, same rules as `cadence card pick`),
-whom you follow and which releases to get on their day. Each needs a JSON body from this site and changes no file. Run it with `python -m cadence.web` (see __main__.py)."""
+whom you follow and which releases to get on their day. Deleting, putting back and emptying the Trash are forwarded to `serve` too. Each needs a JSON body from this site. Run it with `python -m cadence.web` (see __main__.py)."""
 from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import ipaddress
 import json
 import os
 import random
 import re
 import shutil
 from pathlib import Path
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
@@ -23,7 +25,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from cadence.web import artwork, cardsync, data, diagnostics, feed, fold, isles, lossy as lossy_page, news, orbit, pods, wall
+from cadence.web import artwork, cardsync, data, diagnostics, feed, fold, isles, lossy as lossy_page, news, orbit, pods, trashed, wall
 from cadence.web.serve_link import ServeError, ServeLink
 from cadence.web.covers import cover
 
@@ -73,6 +75,24 @@ def day(date) -> str:
     except ValueError:
         return date or ""
     return f"{d.day} {d:%b %Y}"
+
+
+_OWN_NAMES = (".local", ".lan", ".home", ".internal", ".localdomain", ".home.arpa", ".ts.net")
+
+
+def at_home(host: str | None, env=os.environ) -> bool:
+    """Whether this Host header is an address of the owner's own network: an IP address, a name without a dot, a name that only
+    exists at home, or one named in CADENCE_WEB_HOSTS. There is no sign-in, so without this a website could point its own
+    name at this server and have a browser here delete files."""
+    try:
+        name = (urlsplit("//" + (host or "")).hostname or "").rstrip(".")
+    except ValueError:
+        return False
+    try:
+        return bool(ipaddress.ip_address(name))
+    except ValueError:
+        return bool(name) and ("." not in name or name.endswith(_OWN_NAMES)
+                               or name in [h.strip().lower() for h in env.get("CADENCE_WEB_HOSTS", "").split(",")])
 
 
 _FROM_ENV = object()
@@ -307,7 +327,48 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         """The albums with lossy songs in them as covers in big squares, or every file with its fallback log (view=list)."""
         if view == "list":
             return with_conn(lambda c: render(request, "lossy_list.html", c, "", held=data.held(c)))
-        return with_conn(lambda c: render(request, "lossy.html", c, "", held=lossy_page.albums(c, lossy_keep)))
+        return with_conn(lambda c: render(request, "lossy.html", c, "", held=lossy_page.albums(c, lossy_keep), serve_ok=link is not None))
+
+    def _no_trash(out: dict) -> dict:
+        if "CADENCE_TRASH" in str(out.get("error")):
+            return {"error": "The Trash is not set up on the server yet (CADENCE_TRASH), so Cadence does not delete anything."}
+        return out
+
+    @app.get("/lossy/songs")
+    async def lossy_songs():
+        """The lossy songs, for choosing which to delete. serve looks on the disk which of them you also have lossless."""
+        code, out = await _ask("/lossy/data", None, 120, method="get")
+        return _answer(lossy_page.songs(out) if code == 200 else _no_trash(out), code)
+
+    @app.get("/trash", response_class=HTMLResponse)
+    def trash(request: Request):
+        """What was deleted and can still be put back: covers coming loose, by the day they were deleted."""
+        return with_conn(lambda c: render(request, "trash.html", c, "", bin=trashed.deletions(c), serve_ok=link is not None))
+
+    @app.get("/api/trash")
+    def api_trash():
+        return with_conn(lambda c: _answer(trashed.deletions(c)))
+
+    # what the pages may ask serve to do with your files: its path, the fields that go along
+    _TRASH = {"delete": ("ids",), "restore": ("batch", "items", "confirm"), "empty": ("confirm",)}
+
+    @app.post("/trash/{action}")
+    async def trash_do(request: Request, action: str):
+        """Delete (into the Trash), put back, or empty the Trash, forwarded to serve with the key. Emptying cannot be undone, so
+        it has to say how many songs the page showed, and is refused when that is not what is in the Trash."""
+        if action not in _TRASH:
+            return _answer({"error": "not found"}, 404)
+        if not at_home(request.headers.get("host")):
+            return _answer({"error": "Files can only be deleted or put back at Cadence's own address. Add this one to CADENCE_WEB_HOSTS to allow it."}, 403)
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+        if action == "empty":
+            files = await run_in_threadpool(with_conn, lambda c: trashed.totals(c)[0] if c is not None else 0)
+            if type(body.get("files")) is not int or body["files"] != files:
+                return _answer({"error": "The Trash changed in the meantime. Nothing was deleted, so look again first."}, 409)
+        code, out = await _ask(f"/trash/{action}", {k: body[k] for k in _TRASH[action] if k in body}, 900)
+        return _answer(_no_trash(out), code)
 
     @app.get("/diagnostics", response_class=HTMLResponse)
     def diag(request: Request):
@@ -419,13 +480,13 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         """The artist's fold opened at this album, or the album as a table (view=list; also for a release the fold does not
         show, such as a hidden one)."""
         def go(c):
-            held = fold.holds(c, release_id) if view != "list" else None
-            if held and held["own"]:
+            held = fold.holds(c, release_id)
+            if held and held["own"] and view != "list":
                 return render(request, "fold.html", c, "library", who=held, album={"id": release_id, "title": held["title"]}, serve_ok=link is not None)
             d = data.album(c, release_id)
             if d is None:
                 return render(request, "missing.html", c, "library", status_code=404)
-            return render(request, "album.html", c, "library", al=d)
+            return render(request, "album.html", c, "library", al=d, drawn=bool(held and held["own"]))
         return with_conn(go)
 
     def _clip(v: str | None, n: int = 200) -> str:
@@ -617,12 +678,14 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         return JSONResponse({"results": rows, "sources": out.get("sources") or {}}, headers={"Cache-Control": "no-store"})
 
     @app.get("/add/album", response_class=HTMLResponse)
-    def add_album(request: Request, q: str = "", artist: str = "", album: str = ""):
-        """One album: copies on Soulseek scored against the catalogues' tracklists, a confirm panel, then the download's
+    def add_album(request: Request, q: str = "", artist: str = "", album: str = "", view: str = ""):
+        """An album of the orbit, or (view=list) as a page: copies on Soulseek scored against the catalogues' tracklists, a confirm panel, then the download's
         progress (static/add-album.js, through the /add/find/* forwards below). What the ledger already has is on top."""
         q, artist, album = _find_args(q, artist, album)
         if not (artist and album) and not q:
             return RedirectResponse("/add", status_code=303)
+        if view != "list":
+            return RedirectResponse("/add?" + urlencode({"artist": artist, "album": album} if artist and album else {"q": q}), status_code=303)
 
         def go(c):
             have = data.find_releases(c, q, artist, album, limit=3) if artist and album else []
@@ -633,7 +696,6 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
 
     async def _json_in(request: Request):
         """(body, None) for a JSON object posted by this site, else (None, the refusal): the same guard as /player/pick."""
-        from urllib.parse import urlsplit
         if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
             return None, JSONResponse({"error": "a JSON body is expected"}, status_code=415)
         origin = request.headers.get("origin")
@@ -655,15 +717,22 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
                 "tidal-preview": ("/find/tidal/preview", ("job", "candidate"), 30),
                 "tidal-get": ("/find/tidal/get", ("job", "candidate", "confirm"), 30)}
 
-    async def _forward(path: str, body: dict, timeout: float, method: str = "post") -> JSONResponse:
-        if link is None:
-            return JSONResponse({"error": "This web UI cannot reach Cadence's search server yet (CADENCE_SERVE_URL and "
-                                          "CADENCE_API_KEY are not set for it)."}, status_code=503)
-        try:
-            code, out = await run_in_threadpool(link.post if method == "post" else link.get, path, body, timeout)
-        except ServeError as exc:
-            code, out = exc.status, {"error": str(exc)}
+    def _answer(out: dict, code: int = 200) -> JSONResponse:
         return JSONResponse(out, status_code=code, headers={"Cache-Control": "no-store"})
+
+    async def _ask(path: str, body: dict | None, timeout: float, method: str = "post") -> tuple[int, dict]:
+        """(status, answer) of a call to serve; a link that is missing or fails is an answer with an error too."""
+        if link is None:
+            return 503, {"error": "This web UI cannot reach Cadence's search server yet (CADENCE_SERVE_URL and "
+                                  "CADENCE_API_KEY are not set for it)."}
+        try:
+            return await run_in_threadpool(link.post if method == "post" else link.get, path, body, timeout)
+        except ServeError as exc:
+            return exc.status, {"error": str(exc)}
+
+    async def _forward(path: str, body: dict | None, timeout: float, method: str = "post") -> JSONResponse:
+        code, out = await _ask(path, body, timeout, method)
+        return _answer(out, code)
 
     @app.post("/add/find/{action}")
     async def add_find(request: Request, action: str):
@@ -693,6 +762,19 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
             return refused
         return await _forward(f"/search/{release_id}/run", {"dsd": True}, 180)
 
+    @app.get("/add/copies/{release_id:int}")
+    async def add_copies(release_id: int):
+        """The copies serve found last time for the songs one release misses, with the songs each has and how old that is."""
+        return await _forward(f"/search/{release_id}/data?kind=flac", None, 15, method="get")
+
+    @app.post("/add/copies/{release_id:int}/look")
+    async def add_copies_look(request: Request, release_id: int):
+        """Ask Tidal and Soulseek again who has them (serve answers when it is done, up to a minute or two)."""
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+        return await _forward(f"/search/{release_id}/run", {}, 180)
+
     @app.post("/add/grab/{result_id:int}")
     async def add_grab(request: Request, result_id: int):
         """Queue one stored result (all its tracks, or the ticked ones) in serve's download line."""
@@ -712,7 +794,7 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
 
     @app.post("/add/jobs/cancel")
     async def add_jobs_cancel(request: Request):
-        """Cancel a download of serve's line (its job row), forwarded with the key: no :8765 sign-in needed."""
+        """Cancel a download of serve's line (its job row)."""
         body, refused = await _json_in(request)
         if refused:
             return refused
@@ -720,6 +802,12 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         if type(job) is not int or not 0 < job <= 10**15:
             return JSONResponse({"error": 'send {"job": <the number of the download>}'}, status_code=400)
         return await _forward("/jobs/cancel", {"job": job}, 15)
+
+    @app.post("/add/jobs/clear-queue")
+    async def add_jobs_clear(request: Request):
+        """Drop every download that still waits in serve's line; the one that runs goes on."""
+        _, refused = await _json_in(request)
+        return refused or await _forward("/jobs/clear-queue", {}, 15)
 
     @app.post("/add/artist/find")
     async def add_artist_find(request: Request):
@@ -916,7 +1004,6 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         return await _forward(f"/podcasts/{action}", {"folder": body.get("folder")} if action == "add" else {}, 900)
 
     async def _podcast_upload(request: Request) -> JSONResponse:
-        from urllib.parse import urlsplit
 
         import anyio.from_thread
         from starlette.requests import ClientDisconnect
@@ -959,7 +1046,6 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         """Press "Sync to card": forwarded to the cadence-serve server's own POST /card/sync, which builds the card copy
         and releases the waiting Mac helper. Same guards as /player/pick (a JSON content-type, and this site's own
         Origin). The API key stays in the environment: never logged, never in an answer."""
-        from urllib.parse import urlsplit
         if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
             return JSONResponse({"error": "a JSON body is expected"}, status_code=415)
         origin = request.headers.get("origin")
@@ -983,7 +1069,6 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
     async def player_pick(request: Request):
         """Tick or untick one artist or album for the card. The only write the UI makes: a JSON body (a plain form
         cannot send one) and, when the browser names an Origin, this site's own; picks change no file on disk."""
-        from urllib.parse import urlsplit
         if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
             return JSONResponse({"error": "a JSON body is expected"}, status_code=415)
         origin = request.headers.get("origin")

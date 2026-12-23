@@ -3,7 +3,6 @@
 {% from "_ui.html" import menu %}
 {% block title %}{{ al.title }} &middot; {{ al.artist.name }} &middot; Cadence{% endblock %}
 {% block body %}
-{% set serve = 'http://' ~ request.url.hostname ~ ':8765' %}
 {% set whole = al.total and al.owned >= al.total %}
 <div class="content">
   <header class="subject">
@@ -17,7 +16,7 @@
       <div class="chips" role="group" aria-label="Actions">
         <a class="btn{{ ' ghost' if whole }}" href="/add?artist={{ al.artist.name|urlencode }}&amp;album={{ al.title|urlencode }}" title="Find copies of this album and get one">{{ 'Find another copy' if whole else 'Get the rest' if al.owned else 'Get this album' }}</a>
         {% call menu() %}
-          <a class="chip" data-grab href="{{ serve }}/search/{{ al.release }}?popup=1" target="_blank" rel="noopener">Pick a source by hand</a>
+          {% if drawn and not whole %}<a class="chip" href="/album/{{ al.release }}?get=all">Pick a copy by hand</a>{% endif %}
           {% if al.file_ids %}<hr><button class="chip" type="button" data-delete='{{ al.file_ids|tojson }}' title="Move every file of this album to the Trash">Delete album{% if al.file_where %} (files are in {{ al.file_where|join(", ") }}){% endif %}</button>{% endif %}
         {% endcall %}
       </div>
@@ -34,7 +33,7 @@
         <td class="num">{% if t.disc and t.disc > 1 %}{{ t.disc }}-{% endif %}{{ t.number }}</td>
         <td>{{ t.title }}{% if t.elsewhere %} <span class="label">Also owned as part of {{ t.elsewhere|map(attribute="album")|select|unique|join(", ") or "another album" }}</span>{% endif %}</td>
         <td>{% if t.state == 'lossless' %}<span class="badge b-owned" title="Lossless">{{ t.q_label or 'Lossless' }}</span>{% elif t.state == 'lossy' %}<span class="badge b-lossy" title="Lossy">{{ t.q_label or 'Lossy' }}</span>{% else %}<span class="badge b-missing">Missing</span>{% endif %}</td>
-        <td class="acts">{% if t.state == 'missing' %}<a class="chip" data-grab href="{{ serve }}/search/{{ al.release }}?track={{ t.cluster }}&amp;popup=1" target="_blank" rel="noopener" aria-label="Get {{ t.title }}">Get</a>{% endif %}{% if t.files %}{% if t.lossy_ids and t.lossy_ids|length < t.files|length %}<button class="chip del" type="button" data-delete='{{ t.lossy_ids|tojson }}'>Delete lossy copy</button>{% endif %}<button class="chip del" type="button" data-delete='{{ t.files|map(attribute="id")|list|tojson }}' aria-label="Delete {{ t.title }}">Delete</button>{% elif t.elsewhere_files %}<span class="label">in {{ t.elsewhere_files|map(attribute="album")|select|unique|join(", ") or "another album" }}</span> <button class="chip del" type="button" data-delete='{{ t.elsewhere_files|map(attribute="id")|list|tojson }}' aria-label="Delete {{ t.title }}">Delete</button>{% endif %}</td>
+        <td class="acts">{% if t.state == 'missing' %}<a class="chip" href="{% if drawn %}/album/{{ al.release }}?get={{ t.cluster }}{% else %}/add?artist={{ al.artist.name|urlencode }}&amp;album={{ al.title|urlencode }}{% endif %}" aria-label="Get {{ t.title }}">Get</a>{% endif %}{% if t.files %}{% if t.lossy_ids and t.lossy_ids|length < t.files|length %}<button class="chip del" type="button" data-delete='{{ t.lossy_ids|tojson }}'>Delete lossy copy</button>{% endif %}<button class="chip del" type="button" data-delete='{{ t.files|map(attribute="id")|list|tojson }}' aria-label="Delete {{ t.title }}">Delete</button>{% elif t.elsewhere_files %}<span class="label">in {{ t.elsewhere_files|map(attribute="album")|select|unique|join(", ") or "another album" }}</span> <button class="chip del" type="button" data-delete='{{ t.elsewhere_files|map(attribute="id")|list|tojson }}' aria-label="Delete {{ t.title }}">Delete</button>{% endif %}</td>
       </tr>
       {% endfor %}
       </tbody>

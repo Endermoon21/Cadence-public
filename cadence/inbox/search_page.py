@@ -7,6 +7,7 @@ notification and in the event log."""
 from __future__ import annotations
 
 import os
+import re
 from html import escape
 from urllib.parse import quote
 
@@ -423,10 +424,28 @@ for(const b of document.querySelectorAll('[data-grab-sel]')){
     return _page(rel["title"], body, script)
 
 
+_BITS = re.compile(r"(\d+)/([\d.]+)")
+
+
+def _facts(r) -> dict:
+    """What a result's texts say, as values the web UI can put in its own words: bit depth and kHz (None when unknown), who has
+    it and in which folder, how many wait for that person and how fast they send (None for Tidal), `lossy`: nothing
+    lossless would come of it, and `refused`: Tidal would not play it."""
+    m = _BITS.search(r.quality)
+    out = {"bits": int(m.group(1)) if m else None, "khz": float(m.group(2)) if m else None, "peer": None, "folder": None,
+           "queue": None, "speed": None, "lossy": any("lossy" in w and "more track" not in w for w in r.rejections),
+           "refused": any("refused the stream" in w for w in r.rejections)}
+    if r.source == "soulseek" and len(r.notes) >= 3:
+        slot, speed, folder = r.notes[:3]
+        out.update(peer=r.label.removeprefix("[DSD] ").split(": ", 1)[0], folder=folder, queue=0 if slot == "free slot" else int(slot.split()[-1]),
+                   speed=int(speed.split()[0]) * 1024)
+    return out
+
+
 def release_data(conn, release_id: int, kind: str = "all") -> dict | None:
     """The stored manual-search results of one release as JSON, for the koi Add page (GET /search/<id>/data): the release,
-    how many tracks it misses (FLAC) and how many have no DSD copy yet (with whether DSD is set up here), and each result
-    with the tracks it covers. `kind` "dsd" or "flac" keeps only those results. Read-only; nothing is searched."""
+    how many tracks it misses (FLAC), how old the results are in seconds (`age`, None without any) and how many have no DSD copy yet (with whether DSD is set up here), and each result
+    with the tracks it covers (`size`: that file, for Soulseek). `kind` "dsd" or "flac" keeps only those results. Read-only; nothing is searched."""
     rel = conn.execute("SELECT rel.id, rel.title, a.name AS artist FROM release rel JOIN artist a ON a.id = rel.artist_id "
                        "WHERE rel.id = ?", (release_id,)).fetchone()
     if rel is None:
@@ -445,9 +464,13 @@ def release_data(conn, release_id: int, kind: str = "all") -> dict | None:
         dsd["error"] = "DSD is not set up on this server (CADENCE_DSD_DIR)"
     results = [r for r in manual.stored(conn, release_id) if kind == "all" or r.kind == kind]
     cluster = lambda i: manual._cluster(conn, i.recording_id)  # noqa: E731
+    sizes = lambda r: {int(k): f.get("size") for k, f in r.picks.get("files", {}).items()} if r.source == "soulseek" else {}  # noqa: E731
+    age = conn.execute("SELECT CAST(strftime('%s', 'now') - strftime('%s', MAX(created_at)) AS INTEGER) FROM manual_search "
+                       f"WHERE id IN ({','.join('?' * len(results))})", [r.id for r in results]).fetchone()[0] if results else None
     out = [{"id": r.id, "kind": r.kind, "source": r.source, "label": r.label, "quality": _quality(r.quality),
             "covers": r.covers, "missing": r.missing, "size": r.size, "notes": r.notes[:4], "rejections": r.rejections,
             "grabbable": r.grabbable,
-            "tracks": manual.result_tracks(r, dsd_items if r.kind == "dsd" else missing, cluster)} for r in results]
+            **_facts(r), "tracks": [{**t, "size": sizes(r).get(t["id"])} for t in manual.result_tracks(
+                r, dsd_items if r.kind == "dsd" else missing, cluster)]} for r in results]
     return {"release": {"id": rel["id"], "title": rel["title"], "artist": rel["artist"]}, "missing": len(missing),
-            "dsd": dsd, "results": out}
+            "age": age, "dsd": dsd, "results": out}

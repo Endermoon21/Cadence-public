@@ -370,7 +370,7 @@ def test_catalogue_results_drop_albums_the_ledger_has_and_say_which_source_was_s
     c = TestClient(create_app(seeded, serve_link=fake))
     html = c.get("/add/catalog", params={"q": "gamma"}).text
     assert "Harvest" in html and "Gamma" not in html.split("From the catalogues")[1].split("Harvest")[0]
-    assert "YouTube Music was slow" in html and "/add/album?artist=Neil%20Young&amp;album=Harvest" in html
+    assert "YouTube Music was slow" in html and "/add/album?view=list&amp;artist=Neil%20Young&amp;album=Harvest" in html
     assert fake.calls[-1] == ("/suggest", {"kind": "album", "limit": 24, "q": "gamma", "artist": None})
     c.get("/add/catalog", params={"artist": "Neil Young", "album": "Harvest"})
     assert fake.calls[-1][1] == {"kind": "album", "limit": 24, "q": "Harvest", "artist": "Neil Young"}
@@ -460,11 +460,11 @@ class _FakeServePost(_FakeServe):
 
 def test_album_page_shows_what_the_ledger_has_and_loads_the_finder(seeded):
     c = TestClient(create_app(seeded, serve_link=_FakeServePost()))
-    html = c.get("/add/album", params={"artist": "Artist 2", "album": "Gamma"}).text
+    html = c.get("/add/album", params={"view": "list", "artist": "Artist 2", "album": "Gamma"}).text
     assert "GET AN ALBUM" in html and "/static/add-album.js" in html and 'data-artist="Artist 2"' in html
     assert 'href="/album/' in html and "All results for Artist 2" in html
     assert c.get("/add/album", follow_redirects=False).status_code == 303
-    html = TestClient(create_app(seeded, serve_link=None)).get("/add/album?artist=A&album=B").text
+    html = TestClient(create_app(seeded, serve_link=None)).get("/add/album?view=list&artist=A&album=B").text
     assert "CADENCE_SERVE_URL" in html and "add-album.js" not in html
 
 
@@ -503,9 +503,9 @@ class _FakeServeDsd(_FakeServePost):
 def test_dsd_panel_on_the_album_page_and_its_forwards(seeded):
     fake = _FakeServeDsd()
     c = TestClient(create_app(seeded, serve_link=fake))
-    html = c.get("/add/album", params={"artist": "Artist 2", "album": "Gamma"}).text
+    html = c.get("/add/album", params={"view": "list", "artist": "Artist 2", "album": "Gamma"}).text
     assert "DSD copy for the HiBy" in html and 'data-release="' in html and "/static/add-dsd.js" in html
-    html = c.get("/add/album", params={"artist": "Nobody", "album": "Nothing"}).text
+    html = c.get("/add/album", params={"view": "list", "artist": "Nobody", "album": "Nothing"}).text
     assert "Needs the album in your library" in html and "add-dsd.js" not in html
     assert c.get("/add/dsd/3").json()["dsd"]["wanted"] == 2 and fake.calls[-1] == ("/search/3/data?kind=dsd", None)
     assert c.post("/add/dsd/3/run", json={"x": 1}).json() == {"results": 1, "errors": []}

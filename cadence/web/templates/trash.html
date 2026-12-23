@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Trash &middot; Cadence{% endblock %}
+{% block bodyclass %}drawn plainpage{% endblock %}
+{% block scripts %}<script src="/static/look.js?v={{ asset_v }}" defer></script>
+<script src="/static/plain.js?v={{ asset_v }}" defer></script>
+<script src="/static/trash.js?v={{ asset_v }}" defer></script>{% endblock %}
+{% block body %}
+<canvas class="sky" aria-hidden="true"></canvas>
+<div class="pl" data-trash data-serve="{{ 1 if serve_ok else 0 }}">
+  <header class="nr-head">
+    <div class="nr-words"><h1>Trash</h1><p data-t-sum></p></div>
+    {% if serve_ok %}<div class="nr-tools pl-tools"><button class="btn ghost" type="button" data-t-empty hidden>Empty the Trash</button></div>{% endif %}
+  </header>
+  <noscript><section class="plate pl-say"><h2>This page needs JavaScript</h2><p>{{ '{:,}'.format(bin.files) }} deleted song{{ '' if bin.files == 1 else 's' }} can still be put back.</p></section></noscript>
+  <section class="plate pl-say" data-t-none hidden><h2>The Trash is empty</h2><p>What you delete waits here until you put it back or empty the Trash.</p></section>
+  <div class="tr-days" data-t-days></div>
+  <p class="pl-foot" data-t-foot hidden></p>
+</div>
+<dialog id="tr-songs" class="sheet" aria-labelledby="tr-songs-h">
+  <form method="dialog" class="sheet-in">
+    <div><h2 id="tr-songs-h"></h2><p class="fine" data-t-when></p></div>
+    <ul class="tr-list"></ul>
+    <div class="chips">{% if serve_ok %}<button class="btn" type="button" data-t-back></button>{% endif %}<button class="btn ghost" value="close">Close</button></div>
+  </form>
+</dialog>
+<dialog id="tr-empty" class="sheet" aria-labelledby="tr-empty-h">
+  <form method="dialog" class="sheet-in">
+    <h2 id="tr-empty-h"></h2>
+    <p data-t-warn></p>
+    <div class="chips"><button class="btn ghost" value="close" autofocus>Keep them</button><button class="btn danger" type="button" data-t-gone>Delete for good</button></div>
+  </form>
+</dialog>
+<script type="application/json" id="tr-data">{{ bin|tojson }}</script>
+{% endblock %}

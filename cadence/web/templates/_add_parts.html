@@ -31,7 +31,7 @@
 {% endmacro %}
 
 {% macro serve_find(artist, title, label) -%}
-<a class="chip notch act" href="/add/album?artist={{ artist|urlencode }}&amp;album={{ title|urlencode }}" title="Find copies of {{ title }} on Soulseek and get one">{{ label }}</a>
+<a class="chip notch act" href="/add/album?view=list&amp;artist={{ artist|urlencode }}&amp;album={{ title|urlencode }}" title="Find copies of {{ title }} on Soulseek and get one">{{ label }}</a>
 {%- endmacro %}
 
 {# An album the ledger knows: real art when there is some, ownership dots and badge, a way to get what is missing. #}

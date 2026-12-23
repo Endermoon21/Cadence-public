@@ -531,7 +531,7 @@ def test_pages_render_with_releases_only_musicbrainz_or_youtube_music_know(tmp_p
     conn.close()
     c = TestClient(create_app(str(path)))
     for url in ["/", "/library", "/add", f"/artist/{row['id']}", *(f"/album/{i}" for i in ids),
-                f"/add/album?artist={row['name']}&album=Only%20On%20MusicBrainz"]:
+                f"/add/album?view=list&artist={row['name']}&album=Only%20On%20MusicBrainz"]:
         assert c.get(url).status_code == 200, url
 
 
