@@ -1,0 +1,70 @@
+# Quartz 5 configuration for the Cadence docs site. Built by .github/workflows/site.yml with quartz-community/action;
+# see site/README.md. Only what differs from Quartz's defaults is written here.
+extends: default
+configuration:
+  pageTitle: Cadence
+  pageTitleSuffix: " · Cadence"
+  baseUrl: endermoon21.github.io/cadence
+  analytics: null
+  enablePopovers: true
+  theme:
+    # fonts ship in site/quartz/static/fonts (SIL OFL), declared in custom.scss: no request to a font CDN
+    fontOrigin: local
+    cdnCaching: false
+    typography:
+      header: Pixelify Sans
+      body: Atkinson Hyperlegible
+      code: ui-monospace
+    colors:
+      lightMode:
+        light: "#F2F8F5"
+        lightgray: "#CFE3DD"
+        gray: "#5E8982"
+        darkgray: "#27505B"
+        dark: "#0B1F26"
+        secondary: "#177564"
+        tertiary: "#B86F14"
+        highlight: rgba(79, 224, 193, 0.18)
+        textHighlight: "#F4A64066"
+      darkMode:
+        light: "#0F2B33"
+        lightgray: "#1F5560"
+        gray: "#8FB8B0"
+        darkgray: "#B9D8D1"
+        dark: "#DDF3EC"
+        secondary: "#4FE0C1"
+        tertiary: "#F4A640"
+        highlight: rgba(79, 224, 193, 0.12)
+        textHighlight: "#F4A64055"
+plugins:
+  # dates: the generated pages are not in git, so read them from front matter or the file system
+  - source: "@quartz-community/created-modified-date"
+    enabled: true
+    options:
+      defaultDateType: modified
+      priority: [frontmatter, filesystem]
+    order: 10
+  # show tags, not the description, in the properties box (the description is already the lead paragraph)
+  - source: "@quartz-community/note-properties"
+    enabled: true
+    options:
+      includeAll: false
+      includedProperties: [tags]
+      hidePropertiesView: false
+    order: 5
+    layout:
+      position: beforeBody
+      priority: 15
+      display: all
+  - source: "@quartz-community/footer"
+    enabled: true
+    options:
+      links:
+        Source on GitHub: https://github.com/Endermoon21/cadence
+        Install: docs/INSTALL
+        The pond map: map
+    layout:
+      position: footer
+      priority: 50
+  - source: "@quartz-community/comments"
+    enabled: false

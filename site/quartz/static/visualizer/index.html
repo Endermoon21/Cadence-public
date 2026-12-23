@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cadence pond map</title>
+<link rel="stylesheet" href="map.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="../../index.html" target="_top" aria-label="Cadence docs home"><img src="../brand/logo.svg" alt="" width="28" height="28"><span>Cadence</span></a>
+  <div class="tabs" role="tablist" aria-label="Views">
+    <button role="tab" id="tab-journey" aria-controls="view-journey" aria-selected="true">Journey</button>
+    <button role="tab" id="tab-modules" aria-controls="view-modules" aria-selected="false">Modules</button>
+  </div>
+  <p class="numbers" id="numbers" aria-label="Counted from the code"></p>
+</header>
+
+<main>
+  <section id="view-journey" role="tabpanel" aria-labelledby="tab-journey">
+    <div class="pond" id="pond"></div>
+    <div class="journey-ctl">
+      <button id="play" class="btn" aria-pressed="true">Pause</button>
+      <span class="hint">One album, from search to the player card. Click a lily pad to stop on it.</span>
+    </div>
+    <div class="journey-detail">
+      <div class="stage" id="stage"></div>
+      <aside class="card" id="card-journey" aria-live="polite"></aside>
+    </div>
+  </section>
+
+  <section id="view-modules" role="tabpanel" aria-labelledby="tab-modules" hidden>
+    <div class="mod-tools">
+      <input id="find" type="search" placeholder="Find a module" aria-label="Find a module" autocomplete="off">
+      <label class="toggle"><input type="checkbox" id="cli"> Show the CLI's links</label>
+      <div class="chips" id="chips" role="group" aria-label="Filter by package"></div>
+    </div>
+    <div class="mod-body">
+      <div class="graph-wrap"><svg id="graph" role="img" aria-label="Module dependency graph"></svg>
+        <p class="legend">Square size = lines of code. A line is an import. Drag a square; click one to read about it.</p></div>
+      <aside class="card" id="card-modules" aria-live="polite"></aside>
+    </div>
+  </section>
+</main>
+<script src="graph.js"></script>
+<script src="map.js"></script>
+</body>
+</html>

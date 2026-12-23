@@ -1,63 +1,77 @@
-# Cadence
+<p align="center">
+  <img src="brand/logo.svg" alt="Cadence" width="140">
+</p>
 
-**A self-hosted music library manager: a SQLite ledger of what you own, a catalogue to compare it against, and a planner that works out what is missing and fetches it, lossless only.**
+<h1 align="center">Cadence</h1>
 
-Cadence is a personal project that grew out of running a large FLAC library on a home server (Unraid). It replaces a Lidarr-style stack with one auditable ledger and a "dry run by default" workflow. It also drives a small web UI (a pixel-art koi pond), a Soulseek/slskd fallback behind a VPN kill switch, and one-way sync to a portable player's microSD card.
+<p align="center">
+  <b>A self-hosted music library manager.</b><br>
+  A ledger of the music you own, a catalogue to compare it against,<br>and a planner that fetches what is missing, lossless only.
+</p>
 
-<!-- screenshots: add images under docs/img/ and uncomment
-![Library page](docs/img/library.png)
-![Player / card page](docs/img/player.png)
--->
-> Screenshots: _placeholder, add `docs/img/library.png` and `docs/img/player.png`._
+<p align="center">
+  <a href="https://github.com/Endermoon21/cadence/actions/workflows/tests.yml"><img src="https://github.com/Endermoon21/cadence/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
+  <img src="https://img.shields.io/badge/python-3.11%2B-2E9C88" alt="Python 3.11+">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-F4A640" alt="MIT license"></a>
+</p>
 
-## Features
+<p align="center">
+  <a href="https://endermoon21.github.io/cadence/">Docs site</a> ·
+  <a href="https://endermoon21.github.io/cadence/map">Pond map</a> ·
+  <a href="docs/INSTALL.md">Install</a> ·
+  <a href="docs/PROJECT.md">Full reference</a>
+</p>
 
-- **Ledger.** SQLite database (versioned migrations in `cadence/ledger/migrations/`) recording every file, recording, release group and artist, with no-clobber placement and a full event log.
-- **Identity matching.** Normalisation, release grouping, alias handling and a fuzzy matcher link files on disk to catalogue recordings; ambiguous matches go to a review queue instead of being guessed.
-- **Catalogue sync.** Pulls an artist's catalogue from Tidal (and gap reports from MusicBrainz) so "owned vs missing" is a query, not a guess.
-- **Planner and fetcher.** `cadence fetch` prints a plan and touches nothing; `--execute` downloads, verifies (ffmpeg, FLAC signature, spectral fake-FLAC check) and places files.
-- **Lossless gate with fallbacks.** If a source serves lossy audio, Cadence tries other editions, then OrpheusDL and Soulseek (slskd behind gluetun with a VPN gate), and only then holds the file in staging.
-- **Request flow.** Plain-words requests ("get the new ... album") become plans you approve from the web UI or an ntfy push; Home Assistant can post requests to the API.
-- **Release watcher.** Follow artists and get new releases offered for approval; nothing downloads without a go-ahead.
-- **Web UI.** FastAPI + Jinja + htmx PWA: Library, Artist, Add, Activity, Inbox, Lossy, Diagnostics and a Player page for the card meter and card picks.
-- **Portable-player card sync.** Choose albums by checkbox against a size budget, build a card-ready copy (16-bit FLAC, clean tags, baseline covers) and rsync it to the card with a macOS launchd agent that only writes to a marked card and never deletes.
-- **Media-server hooks.** After files land: Music Assistant, Jellyfin, Navidrome and Home Assistant are told.
-- **Operations.** Library rescan, integrity-checked ledger backups, health alerts, scheduled-job container wrapper, optional local-LLM suggestions (suggest-only; you accept).
+![The home page of the koi web UI: the newest albums on a turning record](docs/img/home.png)
 
-## Architecture
+Cadence grew out of running a large FLAC library on a home server. It replaces a Lidarr-style stack with one auditable SQLite ledger and a **dry run by default** workflow. It drives a pixel-art web UI, a Soulseek (slskd) source behind a VPN kill switch, and one-way sync to a portable player's microSD card.
 
-```
-            Tidal / MusicBrainz            slskd (+ gluetun VPN)     OrpheusDL
-                   |                              |                      |
-                   v                              v                      v
-  cadence/sources  ---->  cadence/fetch (plan -> gate -> stream/fallback -> place)
-        |                         |
-        v                         v
-  cadence/catalog          cadence/ledger  <----  cadence/identity (match files <-> recordings)
-        |                    (SQLite, migrations, naming, quality)
-        +---------------------------+
-                                    |
-        cadence/cli.py  <-----------+-----------> cadence/web (FastAPI UI)  /  cadence/inbox (requests API, ntfy)
-                                    |
-                           cadence/card -> deploy/mac (rsync to the player's card)
-```
+## What it does
 
-| Path | What it holds |
+| | |
 |---|---|
-| `cadence/` | the package: `cli`, `sources/` (the only Tidal/MusicBrainz imports), `gate/`, `identity/`, `catalog/`, `fetch/`, `ledger/`, `card/`, `assist/`, `inbox/`, `web/` |
-| `tests/` | ~1,000 tests with fakes; no live network |
-| `deploy/` | `install.sh` + `docker/` (new-server install, with `compose.yaml` and `Dockerfile` at the top), scripts for the Unraid server (`cadence/`, `slskd/`) and the Mac card-sync agent (`mac/`) |
-| `docs/` | [PROJECT.md](docs/PROJECT.md) (full reference), [FALLBACK_SPEC.md](docs/FALLBACK_SPEC.md), [PRODUCTION.md](docs/PRODUCTION.md), [FIIO.md](docs/FIIO.md), [HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md), [LOCAL_MODEL.md](docs/LOCAL_MODEL.md), `archive/` (older snapshots) |
-| `m1/`, `spikes/` | the library-scan script and early experiments |
-| `DESIGN.md` | the original design document (partly historical) |
+| **Knows what you own** | Every file, recording, release and artist in one SQLite ledger with versioned migrations and an event log |
+| **Knows what exists** | Catalogues from Tidal, MusicBrainz and YouTube Music, so "owned vs missing" is a query, not a guess |
+| **Gets what is missing** | Soulseek or Tidal; verified with ffmpeg, a FLAC signature check and a spectral fake-FLAC check; placed without overwriting |
+| **Keeps matching honest** | Fuzzy matching with a review queue: ambiguous matches wait for you instead of being guessed |
+| **Lets you ask** | Plain-words requests become plans you approve in the web UI or from an ntfy push |
+| **Goes with you** | Pick albums against a size budget; a clean 16-bit copy is synced to the player's card |
+| **Tells your servers** | Music Assistant, Jellyfin, Navidrome and Home Assistant hear about new files |
+| **Looks after itself** | Rescans, integrity-checked ledger backups, health alerts, scheduled jobs |
 
-## Install on a server
+![The library as a mosaic: every square is a song, the gaps are the ones you do not have](docs/img/library.png)
 
-With Docker on any Linux host: `git clone` this repo and run `deploy/install.sh --library /path/to/music`. It builds the image, creates the ledger and starts the API, the web UI and the scheduled jobs. See [docs/INSTALL.md](docs/INSTALL.md). (The Unraid-specific release scripts are in [docs/DEPLOY.md](docs/DEPLOY.md).)
+<sub>Screenshots use made-up demo data.</sub>
 
-## Setup (development)
+## How it fits together
 
-Needs Python 3.11+ and ffmpeg.
+```mermaid
+flowchart LR
+  A[Tidal · MusicBrainz<br/>YouTube Music] --> S[sources/] --> C[catalog/] --> L[(ledger<br/>SQLite)]
+  K[slskd behind a VPN] --> F[fetch/<br/>plan · lossless gate · place]
+  S --> F --> L
+  L <--> I[identity/]
+  L --> W[web/ koi UI]
+  L <--> R[inbox/ requests · ntfy]
+  L --> D[card/] --> M[Mac helper<br/>rsync to the card]
+```
+
+The **pond map** is an interactive version of this, built from the code itself: follow one album from search to the card, or explore how every module depends on the others.
+
+![The pond map: search, download, library and card as lily pads](docs/img/pond-map.png)
+
+## Quick start
+
+**On a server** (any Linux host with Docker):
+
+```bash
+git clone https://github.com/Endermoon21/cadence && cd cadence
+deploy/install.sh --library /path/to/music
+```
+
+It builds the image, creates the ledger and starts the request API, the web UI and the scheduled jobs. Details in [docs/INSTALL.md](docs/INSTALL.md).
+
+**For development** (Python 3.11+ and ffmpeg):
 
 ```bash
 python3 -m venv .venv
@@ -66,19 +80,15 @@ python3 -m venv .venv
 .venv/bin/python -m cadence --help
 ```
 
-Configuration is by flags or environment variables only. Copy [`.env.example`](.env.example) to `cadence.env`, fill in your own values and keep it out of git (`*.env` is ignored). The full variable reference is in [docs/PROJECT.md](docs/PROJECT.md#10-cli-and-configuration).
+Configuration is flags and environment variables only. Copy [`.env.example`](.env.example) to `cadence.env`, fill in your own values and keep it out of git (`*.env` is ignored).
 
-Typical flow (every step has `--help`):
+## A typical session
 
 ```bash
 cadence init                              # create / migrate the ledger
 python m1/scan_library.py ...             # scan an existing library to JSONL (see docs)
 cadence import-legacy library_scan.jsonl  # import the scan
 cadence sync-catalog --artist "Name"      # pull catalogues (network, rate-gated)
-cadence sync-catalog --providers tidal,mb,ytm --sample 10 --report r.md
-                                          # DRY RUN: the three-provider discography, writes nothing
-cadence sync-catalog --providers tidal,mb,ytm --artist "Name" --execute
-                                          # write it (Tidal joint albums count, MusicBrainz / YouTube Music fill gaps)
 cadence link --rematch                    # match files to recordings
 cadence report --artist "Name"            # what is owned / missing
 cadence fetch --artist "Name"             # DRY RUN: prints the plan, touches nothing
@@ -89,16 +99,29 @@ python -m cadence.web                     # the web UI
 
 ## Safety rules the code is built around
 
-1. Never delete or overwrite a user file (placement is no-clobber; replacements would go through a trash directory).
+1. Never delete or overwrite a user file (placement is no-clobber; removal goes through a trash).
 2. Dry run is the default for every stage that changes anything.
 3. No download without an explicit `--execute` or approval.
 4. Secrets are never stored in the repo and never printed.
-5. Soulseek traffic only ever leaves through the VPN container; if the VPN is down, the stage stops.
+5. Soulseek traffic only leaves through the VPN container; if the VPN is down, the stage stops.
+
+## Repository map
+
+| Path | What it holds |
+|---|---|
+| [`cadence/`](cadence/) | the package: `cli`, `sources/`, `gate/`, `identity/`, `catalog/`, `fetch/`, `ledger/`, `card/`, `assist/`, `inbox/`, `web/` |
+| [`tests/`](tests/) | the test suite, all with fakes: no live network |
+| [`deploy/`](deploy/) | `install.sh` and `docker/` (new-server install, with `compose.yaml` and `Dockerfile` at the top), Unraid scripts (`cadence/`, `slskd/`), the Mac card-sync agent (`mac/`) |
+| [`docs/`](docs/) | [PROJECT](docs/PROJECT.md), [INSTALL](docs/INSTALL.md), [DEPLOY](docs/DEPLOY.md), [PRODUCTION](docs/PRODUCTION.md), [FALLBACK_SPEC](docs/FALLBACK_SPEC.md), [HOME_ASSISTANT](docs/HOME_ASSISTANT.md), [FIIO](docs/FIIO.md), [HIBY](docs/HIBY.md), [LOCAL_MODEL](docs/LOCAL_MODEL.md) |
+| [`site/`](site/) | the docs site (Quartz) and the pond map |
+| [`brand/`](brand/) | logo and icons |
+| `m1/`, `spikes/` | the library-scan script and early experiments |
+| [`DESIGN.md`](DESIGN.md) | the original design document (partly historical) |
 
 ## Status
 
-Personal project in active use by its author; APIs and schema change without notice. The Tidal, OrpheusDL and Soulseek integrations talk to third-party services under their own terms: use them only with accounts and content you are entitled to use. This repository is provided as-is, without any commitment to support.
+A personal project in active use by its author; APIs and schema change without notice. The Tidal, OrpheusDL and Soulseek integrations talk to third-party services under their own terms: use them only with accounts and content you are entitled to use. Provided as-is, without any commitment to support.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The bundled web fonts are under the SIL Open Font License.

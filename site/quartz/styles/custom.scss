@@ -1,0 +1,82 @@
+@use "./variables.scss" as *;
+
+// The koi look (tokens from the web UI), applied to Quartz. Fonts are bundled under static/fonts (SIL OFL).
+@font-face { font-family: "Pixelify Sans"; font-weight: 400 700; font-display: swap; src: url("static/fonts/pixelify-sans-latin-wght.woff2") format("woff2"); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Pixelify Sans"; font-weight: 400 700; font-display: swap; src: url("static/fonts/pixelify-sans-latin-ext-wght.woff2") format("woff2"); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0; }
+@font-face { font-family: "Silkscreen"; font-weight: 400; font-display: swap; src: url("static/fonts/silkscreen-latin-400.woff2") format("woff2"); }
+@font-face { font-family: "Atkinson Hyperlegible"; font-weight: 400; font-display: swap; src: url("static/fonts/atkinson-hyperlegible-latin-400.woff2") format("woff2"); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Atkinson Hyperlegible"; font-weight: 700; font-display: swap; src: url("static/fonts/atkinson-hyperlegible-latin-700.woff2") format("woff2"); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Atkinson Hyperlegible"; font-weight: 400; font-display: swap; src: url("static/fonts/atkinson-hyperlegible-latin-ext-400.woff2") format("woff2"); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0; }
+@font-face { font-family: "Atkinson Hyperlegible"; font-weight: 700; font-display: swap; src: url("static/fonts/atkinson-hyperlegible-latin-ext-700.woff2") format("woff2"); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0; }
+
+// Logo slot: replace brand/logo.svg (copied to static/brand/ by site/build_site.py). Shown beside the site title.
+.page-title {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-family: var(--headerFont);
+  &::before {
+    content: "";
+    width: 2.1rem;
+    height: 2.1rem;
+    flex: none;
+    background: url("static/brand/logo.svg") center / contain no-repeat;
+    image-rendering: pixelated;
+  }
+}
+
+// Pixel type for headings, but keep it readable: slightly tracked, never bold-synthesised.
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--headerFont);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+h1 { font-size: 2.1rem; }
+.article-title { font-family: var(--headerFont); }
+
+// A 2-step pixel corner on boxes, as in the web UI.
+$notch: polygon(0 4px, 2px 4px, 2px 2px, 4px 2px, 4px 0, calc(100% - 4px) 0, calc(100% - 4px) 2px, calc(100% - 2px) 2px,
+  calc(100% - 2px) 4px, 100% 4px, 100% calc(100% - 4px), calc(100% - 2px) calc(100% - 4px), calc(100% - 2px) calc(100% - 2px),
+  calc(100% - 4px) calc(100% - 2px), calc(100% - 4px) 100%, 4px 100%, 4px calc(100% - 2px), 2px calc(100% - 2px),
+  2px calc(100% - 4px), 0 calc(100% - 4px));
+
+.callout {
+  clip-path: $notch;
+  border-radius: 0;
+}
+
+// Water dither on the page ground, very faint.
+body {
+  background-image: repeating-conic-gradient(rgba(79, 224, 193, 0.035) 0 25%, transparent 0 50%);
+  background-size: 4px 4px;
+}
+:root[saved-theme="light"] body {
+  background-image: repeating-conic-gradient(rgba(23, 117, 100, 0.04) 0 25%, transparent 0 50%);
+}
+
+// Buttons and chips: flat teal, no soft shadows.
+a.internal.tag-link, .tag-link {
+  font-family: "Silkscreen", monospace;
+  font-size: 0.7rem;
+  border-radius: 0;
+  text-transform: lowercase;
+}
+
+table { font-size: 0.95rem; }
+th { font-family: var(--headerFont); font-weight: 600; }
+
+:root { --codeFont: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+code { border-radius: 0; }
+
+// The embedded map
+iframe.pond-map {
+  width: 100%;
+  height: min(78vh, 760px);
+  border: 2px solid var(--lightgray);
+  background: #0b1f26;
+  clip-path: $notch;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { scroll-behavior: auto !important; }
+}

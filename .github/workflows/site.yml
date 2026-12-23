@@ -1,0 +1,45 @@
+# The docs site: Quartz + the pond map, built from the repository (site/README.md).
+# It always builds, so a note that points at a renamed module fails the pull request. It publishes only when the
+# repository variable PAGES_ENABLED is "true" (and Pages is set to "GitHub Actions" in Settings).
+name: site
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: site-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python site/build_site.py --out "$RUNNER_TEMP/vault"
+      - uses: quartz-community/action@3bece8acc3f94316e0f0962d70d22f98125c52bc # v1.0.2
+        with:
+          quartz-version: 5.6.0
+          directory: ${{ runner.temp }}/vault
+          config: site/quartz.config.yaml
+          upload-pages-artifact: ${{ github.ref == 'refs/heads/main' && vars.PAGES_ENABLED == 'true' }}
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main' && vars.PAGES_ENABLED == 'true' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
