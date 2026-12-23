@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_pond.html" import pond, empty, relcard with context %}
+{% from "_sprites.html" import koi with context %}
 {% block title %}Home · Cadence{% endblock %}
 {% block body %}
 <div class="content">
@@ -25,6 +26,7 @@
       <ul class="todo">
         {% for c in inbox.cards %}
         <li{% if c.tone == 'gold' %} class="gold"{% endif %} data-key="{{ c.tag }}|{{ c.title }}">
+          {% if c.tone == 'gold' %}<span data-flip aria-hidden="true">{{ koi(2, c.koi or 'showa') }}</span>{% endif %}
           <div><h3>{{ c.title }}</h3><p>{{ c.body }}</p></div>
           <div class="chips"><a class="chip" href="{{ c.href }}">{{ c.cta }}</a><button class="chip quiet" type="button" data-dismiss aria-label="Later: {{ c.title }}">Later</button></div>
         </li>
@@ -35,7 +37,7 @@
 
     {% if fresh.count %}
     <section class="stack" aria-labelledby="freshh">
-      <div class="row-between"><h2 id="freshh">New releases</h2><a class="chip quiet" href="/new">See all</a></div>
+      <div class="row-between"><h2 id="freshh">New in the pond</h2><a class="chip quiet" href="/new">See all</a></div>
       <div class="shelfgrid">{% for g in fresh.groups %}{% for r in g['items'] %}{{ relcard(r) }}{% endfor %}{% endfor %}</div>
     </section>
     {% endif %}
@@ -48,7 +50,7 @@
     {% endif %}
 
     <section class="stack" aria-labelledby="numh">
-      <h2 id="numh">Your library</h2>
+      <div class="row-between"><h2 id="numh">Your library</h2>{% if t.artists %}<a class="chip" href="/surprise" data-net title="Open a random artist with something missing">Cast a net</a>{% endif %}</div>
       <div class="tiles">
         <a class="tile" href="/library"><span class="n">{{ '{:,}'.format(t.artists) }}</span><span class="label">Artists</span></a>
         <a class="tile" href="/library"><span class="n">{{ '{:,}'.format(t.files) }}</span><span class="label">Tracks on disk</span></a>

@@ -120,7 +120,7 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0); u.setTransform(dpr, 0, 0, dpr, 0, 0);
       paintFloor(); if (ditherPat) paintVeils();
       koi.forEach(function (k) { k.x = clamp(k.x, 20, W - 20); k.y = clamp(k.y, 14, H - 14); });
-      var lp = [[W - 70, tall ? 72 : 52], [Math.round(W * (W < 520 ? 0.6 : 0.42)), Math.round(H * 0.8)]];
+      var lp = [[W - 70, tall ? 72 : 52], [Math.round(W * (W < 520 ? 0.6 : el.closest('.subject') ? 0.72 : 0.42)), Math.round(H * 0.8)]];
       if (!lilies.length) lilies = [{ k: 0, ang: 0, vang: 0, bob: 0, vbob: 0, r: 34 }, { k: 1, ang: 0.3, vang: 0, bob: 0, vbob: 0, r: 22 }];
       lilies.forEach(function (l, i) { l.hx = lp[i][0]; l.hy = lp[i][1]; l.x = l.hx; l.y = l.hy; l.px = l.px || 0; l.py = l.py || 0; l.pvx = l.pvx || 0; l.pvy = l.pvy || 0; l.ph = i * 2.1; });
       if (!reduced || !running) drawFrame(0);

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_pond.html" import empty with context %}
+{% from "_pond.html" import pond, swim, empty with context %}
 {% from "_ui.html" import menu %}
 {% block title %}{{ al.title }} &middot; {{ al.artist.name }} &middot; Cadence{% endblock %}
 {% block body %}
@@ -7,11 +7,13 @@
 {% set whole = al.total and al.owned >= al.total %}
 <div class="content">
   <header class="subject">
-    <div class="cover{% if not al.owned %} unowned{% endif %}" aria-hidden="true">{{ al.title|cover(al.owned, al.total) }}<img class="art" src="/cover/{{ al.release }}.jpg" alt="" decoding="async" onerror="this.remove()"></div>
-    <div class="subject-text">
+    {% call pond(tall=True) %}
+      <div data-state="{{ 'owned' if whole else 'partial' if al.owned else 'missing' }}"><div class="cover{% if not al.owned %} unowned{% endif %}" aria-hidden="true">{{ al.title|cover(al.owned, al.total) }}<img class="art" src="/cover/{{ al.release }}.jpg" alt="" decoding="async" onerror="this.remove()"></div></div>
       <div class="subject-head"><h1>{{ al.title }}</h1>
       <p><a href="/artist/{{ al.artist.id }}">{{ al.artist.name }}</a>{% if al.date %} &middot; <span title="{{ al.date }}">{{ al.date[:4] }}</span>{% endif %}</p></div>
-      {% if al.total %}<div class="ownline"><div class="meter" role="meter" aria-label="Owned" aria-valuemin="0" aria-valuemax="{{ al.total }}" aria-valuenow="{{ al.owned }}"><i style="width:{{ (100 * al.owned / al.total)|round|int }}%"></i></div><span>{{ al.owned }}/{{ al.total }} owned</span></div>{% endif %}
+    {% endcall %}
+    <div class="subject-bar">
+      {% if al.total %}<div class="ownline">{{ swim(al.owned, al.total) }}<span>{{ al.owned }}/{{ al.total }} owned</span></div>{% endif %}
       <div class="chips" role="group" aria-label="Actions">
         <a class="btn{{ ' ghost' if whole }}" href="/add/album?artist={{ al.artist.name|urlencode }}&amp;album={{ al.title|urlencode }}" title="Find copies of this album and get one">{{ 'Find another copy' if whole else 'Get the rest' if al.owned else 'Get this album' }}</a>
         {% call menu() %}

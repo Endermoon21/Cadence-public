@@ -1,11 +1,12 @@
 {% extends "base.html" %}
 {% from "_pond.html" import empty with context %}
+{% from "_sprites.html" import vinyl with context %}
 {% from "_ui.html" import menu %}
 {% block title %}Library · Cadence{% endblock %}
 {% block body %}
 <div class="content">
   <header class="pagehead">
-    <div><h1>Library</h1>{% if ledger %}<p class="sub" id="count" aria-live="polite">{{ rows|length }} artist{{ '' if rows|length == 1 else 's' }}</p>{% endif %}</div>
+    <div><h1><span aria-hidden="true">{{ vinyl(1, playing=False) }}</span>Library</h1>{% if ledger %}<p class="sub" id="count" aria-live="polite">{{ rows|length }} artist{{ '' if rows|length == 1 else 's' }}</p>{% endif %}</div>
     <form class="searchbar" role="search" action="/library" method="get">
       <label class="sr-only" for="q">Search your artists</label>
       <input id="q" name="q" type="search" value="{{ q }}" placeholder="Search your artists" autocomplete="off"
@@ -36,7 +37,7 @@
       </span>
       {% call menu() %}
         <button class="chip js-only" type="button" data-saveview hidden>Save this view</button>
-        <a class="chip" href="/surprise" data-net>Random artist with gaps</a>
+        <a class="chip" href="/surprise" data-net>Cast a net (random artist)</a>
         <hr>
         <a class="chip" href="/library.csv?filter={{ filter }}&sort={{ sort }}&q={{ q|urlencode }}" download>Export this list (CSV)</a>
         <a class="chip" href="/missing.csv" download>Export everything missing (CSV)</a>

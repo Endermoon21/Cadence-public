@@ -170,7 +170,7 @@ def test_library_sorts_aligns_and_adds_chips(seeded):
     assert 'aria-sort="descending"' in html and 'class="pct"' in html and 'data-label="Lossy"' in html
     assert c.get("/library/rows?sort=unmatched").status_code == 200
     assert 'href="/library?filter=lossy"' in c.get("/").text and 'class="tile' in c.get("/").text    # inbox tiles are links
-    assert "Find something to add" in c.get("/add").text and "Find something to add" not in c.get("/add?q=a").text
+    assert "Cast a line" in c.get("/add").text and "Cast a line" not in c.get("/add?q=a").text
 
 
 def test_activity_stages_held_page_and_helpers(tmp_path):
@@ -401,7 +401,7 @@ def test_add_downloads_strip_shows_the_download_line(tmp_path):
 def test_add_an_artist_tab(seeded):
     c = TestClient(create_app(seeded, serve_link=None))
     html = c.get("/add/artist").text
-    assert 'data-suggest="artist"' in html and "Who do you want to add?" in html
+    assert 'data-suggest="artist"' in html and "Who should swim here?" in html
     html = c.get("/add/artist", params={"q": "artist"}).text
     assert "Already in your library" in html and 'href="/artist/' in html
     assert "CADENCE_SERVE_URL" in html and "add-artist.js" not in html                  # not connected to serve: says so

@@ -1,9 +1,10 @@
 {% extends "base.html" %}
 {% from "_pond.html" import empty, relcard with context %}
+{% from "_sprites.html" import lily with context %}
 {% block title %}New releases &middot; Cadence{% endblock %}
 {% block body %}
 <div class="content">
-  <header class="pagehead"><div><h1>New releases</h1>{% if feed.ledger %}<p class="sub" aria-live="polite">{{ feed.count }} release{{ '' if feed.count == 1 else 's' }}</p>{% endif %}</div></header>
+  <header class="pagehead"><div><h1><span aria-hidden="true">{{ lily(1) }}</span>New releases</h1>{% if feed.ledger %}<p class="sub" aria-live="polite">{{ feed.count }} release{{ '' if feed.count == 1 else 's' }}</p>{% endif %}</div></header>
   {% if not feed.ledger %}
     {% call empty("The pond is empty", "pond") %}<p>No ledger yet. Run <code>cadence init</code> first.</p>{% endcall %}
   {% else %}

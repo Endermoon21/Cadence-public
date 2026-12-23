@@ -1,18 +1,24 @@
 {% from "_sprites.html" import koi, ripple, lily, vinyl, tape with context %}
 
+{# How far along something is, as a swim: the koi goes from the left bank to the lily pad, which blooms on arrival. #}
+{% macro swim(have, total, label='Owned') %}
+{% set whole = total and have >= total %}{% set pct = (100 * have / total)|round|int if total else 0 %}
+<div class="swim" style="--at:{{ pct / 100 }}"><div class="meter{{ ' whole' if whole }}" role="meter" aria-label="{{ label }}" aria-valuemin="0" aria-valuemax="{{ total }}" aria-valuenow="{{ have }}"><i style="width:{{ pct }}%"></i></div><span class="swim-koi" aria-hidden="true">{{ koi(1, 'yamabuki' if whole else 'kohaku', wag=not whole) }}</span><span class="swim-pad" aria-hidden="true">{{ lily(1, bloom=whole, animate=whole) }}</span></div>
+{% endmacro %}
+
 {# The pond banner. static/pond-engine.js paints a living pond onto the canvas (koi with jointed spines, water layers,
    depth, wakes, light). Until it is ready, or if it cannot run, the plain koi and lily below stay visible.
    Tap the water to feed the koi. Pass the heading as the caller block. #}
 {% macro pond(tall=False) %}
 {% set ps = pondstate %}
-<div class="pond notch{{ ' tall' if tall }}" data-pond data-tall="{{ 1 if tall else 0 }}" data-koi="{% for k in ps.koi %}{{ k.v }}:{{ 3 if tall and loop.first else 2 }}:{{ k.z }}:{{ k.size }}:{{ k.alert|default(0) }}{{ ',' if not loop.last }}{% endfor %}" data-fry="{{ ps.fry|join(',') }}" role="img" aria-label="{{ ps.label }} Tap the water to feed the koi.">
+<div class="pond notch{{ ' tall' if tall }}" data-pond data-tall="{{ 1 if tall else 0 }}" data-koi="{% for k in ps.koi %}{{ k.v }}:{{ 3 if tall and loop.first else 2 }}:{{ k.z }}:{{ k.size }}:{{ k.alert|default(0) }}{{ ',' if not loop.last }}{% endfor %}" data-fry="{{ ps.fry|join(',') }}">
   <div class="pond-fallback" aria-hidden="true">
     <svg class="px bg" viewBox="0 0 300 30" preserveAspectRatio="xMidYMid slice"><rect width="300" height="30" fill="#0A2128"/><rect x="20" y="6" width="14" height="1" fill="#12343D"/><rect x="90" y="20" width="20" height="1" fill="#12343D"/><rect x="160" y="8" width="10" height="1" fill="#12343D"/><rect x="230" y="22" width="16" height="1" fill="#12343D"/></svg>
     <div class="at" style="right:36px;top:{{ '34px' if tall else '14px' }}">{{ lily(3) }}</div>
     <div class="at" style="left:6%;top:{{ '22px' if tall else '10px' }}">{{ koi(3 if tall else 2, 'kohaku', swim=True) }}</div>
     <div class="at" style="left:48%;top:{{ '96px' if tall else '78px' }}">{{ koi(2, 'yamabuki', swim=True) }}</div>
   </div>
-  <canvas class="pond-cv" aria-hidden="true"></canvas>
+  <canvas class="pond-cv" role="img" aria-label="{{ ps.label }} Tap the water to feed the koi."></canvas>
   <div class="pond-title">{{ caller() }}</div>
   <span class="pond-hint" aria-hidden="true">Tap the water</span>
 </div>

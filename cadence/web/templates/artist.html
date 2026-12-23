@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_pond.html" import empty, badge with context %}
+{% from "_pond.html" import pond, swim, empty, badge with context %}
 {% from "_ui.html" import menu %}
 {% block title %}{{ a.artist }} &middot; Cadence{% endblock %}
 {% block body %}
@@ -8,11 +8,13 @@
 {% set total = a.recordings_owned + a.missing_main %}
 <div class="content">
   <header class="subject">
-    <div class="cover" aria-hidden="true">{{ a.artist|cover(a.recordings_owned, total) }}{% if art %}<img class="art" src="/cover/{{ art }}.jpg" alt="" decoding="async" onerror="this.remove()">{% endif %}</div>
-    <div class="subject-text">
+    {% call pond(tall=True) %}
+      <div class="cover" aria-hidden="true">{{ a.artist|cover(a.recordings_owned, total) }}{% if art %}<img class="art" src="/cover/{{ art }}.jpg" alt="" decoding="async" onerror="this.remove()">{% endif %}</div>
       <div class="subject-head"><h1>{{ a.artist }}</h1>
       <p>{{ 'Following: new releases show up on Home' if a.followed else 'Not following' }}{% if a.default_dest != 'server' %} &middot; goes to {{ {'fiio': 'the player card', 'both': 'the library and the player card'}[a.default_dest] }}{% endif %}</p></div>
-      {% if total %}<div class="ownline"><div class="meter" role="meter" aria-label="Owned" aria-valuemin="0" aria-valuemax="{{ total }}" aria-valuenow="{{ a.recordings_owned }}"><i style="width:{{ (100 * a.recordings_owned / total)|round|int }}%"></i></div><span>{{ a.recordings_owned }} of {{ total }} tracks{% if a.lossy_count %}, {{ a.lossy_count }} lossy{% endif %}</span></div>{% endif %}
+    {% endcall %}
+    <div class="subject-bar">
+      {% if total %}<div class="ownline">{{ swim(a.recordings_owned, total) }}<span>{{ a.recordings_owned }} of {{ total }} tracks{% if a.lossy_count %}, {{ a.lossy_count }} lossy{% endif %}</span></div>{% endif %}
       <div class="chips" role="group" aria-label="Actions">
         <div class="js-only" hidden>
           {% call menu('Get missing music', 'btn' if a.missing_main else 'btn ghost', 'left') %}

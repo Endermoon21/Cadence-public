@@ -439,7 +439,9 @@ Settled direction: a quiet koi pond at night, heavy teal/green highlights, laid-
 - **Not designed yet:** Add/search, Settings, conflict review, error states (no Tidal auth, gate cooling, VPN down, card read-only, unknown card), light theme.
 
 **Web UI look (Dec 2026 rework, `cadence/web/`).** The pages exist and follow these rules (also at the top of `static/app.css`), which win over the design files above where they differ:
-- The pixel font and sprites belong to the pond only: logo, Home banner, empty states. Everything you read or press is Atkinson Hyperlegible in sentence case, on flat surfaces with hairlines.
+- It is a pixel-art koi pond, laid out plainly. The pixel font is for names, headings, tabs and buttons; sentences, lists, tables and small print are Atkinson Hyperlegible. Pixelify draws 2, 5, 7, B, C and G so they read as other characters, so `app.css` defines a "Pond" face that takes those from Silkscreen.
+- Boxes have pixel corners and a bevel (the "pixel frame" rule), made with shadows and not clipped.
+- A playful thing says something true: the koi on a progress line swims to how much you own, a record sticks out of the sleeve of an album you own, the VU meter moves while something downloads.
 - One teal button per page is the main action; quieter actions are chips; rare, command-line and destructive ones sit in a "More" menu (`_ui.html`). Gold only means "needs you".
 - State is written in words ("Owned · Hi-res", "5 of 11", "Missing"), not colour codes that need a legend.
 - Navigation: Home (`/`), Library, Add, Activity, Player card, with search (Ctrl K) and Settings (text size, quiet pond, sounds, command shelf, diagnostics) on every page.

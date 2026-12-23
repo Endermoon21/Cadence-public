@@ -61,7 +61,7 @@
   // ---- command palette ------------------------------------------------------------------------------------------
   var pal = $('#palette'), help = $('#help'), q = $('#pal-q'), list = $('#pal-list');
   var pages = [['Home', '/', 'page'], ['Library', '/library', 'page'], ['Add', '/add', 'page'], ['Activity', '/activity', 'page'],
-               ['Player card', '/player', 'page'], ['Held as lossy', '/lossy', 'page'], ['New releases', '/new', 'page'], ['Diagnostics', '/diagnostics', 'page'], ['Command shelf', '#shelf', 'action'], ['A random artist with something missing', '/surprise', 'action']];
+               ['Player card', '/player', 'page'], ['Held as lossy', '/lossy', 'page'], ['New releases', '/new', 'page'], ['Diagnostics', '/diagnostics', 'page'], ['Command shelf', '#shelf', 'action'], ['Cast a net: a random artist with something missing', '/surprise', 'action']];
   var artists = null, items = [], sel = 0;
   function loadArtists(cb) {
     if (artists) return cb();

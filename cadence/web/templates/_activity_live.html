@@ -7,7 +7,7 @@
 {% macro retry(j) %}{% if j.artist %}{% set cmd = 'cadence fetch --artist ' ~ (j.artist|shq) %}
 <div class="chips"><button class="chip notch" type="button" data-copy="{{ cmd }}">Copy dry-run command</button><button class="chip notch" type="button" data-shelf="{{ cmd }}">Add to shelf</button></div>{% endif %}{% endmacro %}
 <div id="live" hx-get="/activity/live" hx-trigger="every 4s" hx-swap="outerHTML" class="stack">
-  <div class="row-between"><h2>Downloading now</h2>{% if running %}<span aria-hidden="true">{{ vu(1, active=True) }}</span>{% endif %}</div>
+  <div class="row-between"><h2>Downloading now</h2><span aria-hidden="true">{{ vu(1, active=running > 0) }}</span></div>
   {% if act.jobs %}
   <section class="stack" aria-live="polite">
     {% for j in act.jobs %}
@@ -27,7 +27,7 @@
     {% endfor %}
   </section>
   {% else %}
-    {% call empty("Nothing is downloading", "record") %}<p>Start one from <a href="/add">Add</a> or an artist page and it shows up here.</p>{% endcall %}
+    {% call empty("Quiet water", "record") %}<p>Nothing is downloading, so the record is parked. Start one from <a href="/add">Add</a> or an artist page and it shows up here.</p>{% endcall %}
   {% endif %}
   {% if act.recent %}
   <div class="row-between"><h2>Recently finished</h2>
