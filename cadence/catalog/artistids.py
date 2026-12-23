@@ -4,18 +4,20 @@ An artist created from an album one platform listed (a YouTube Music album, a Ti
 platform's id, so Tidal-only commands skipped it for good (Led Zeppelin) and the other catalogues were never joined.
 `match_platforms` asks the platforms the artist still lacks, after the add is committed, and never writes a guess:
 
-  * Tidal: sync.resolve_artist (one exact name match is trusted, several are 'ambiguous', none stays 'none'), only for an
-    artist this add CREATED and that has no trusted Tidal id (an existing 'none' can be the owner's choice);
-  * YouTube Music: discography.ytm_pin (exact name, told apart by the albums the ledger already has);
+  * Tidal: an exact-name artist that has an album the ledger holds (a namesake with none is not this artist: 'ambiguous'),
+    only for an artist this add CREATED and that has no trusted Tidal id (an existing 'none' can be the owner's choice);
+  * YouTube Music: discography.ytm_pin (exact name), accepted only with a shared album (otherwise 'ambiguous');
   * MusicBrainz: artistid.identify (the name or an alias IS exactly the name; two exact artists is ambiguous).
 
 Every step fails soft: a paused gate or a provider down is a warning, the artist is kept as it is and a later run
 (`cadence artist match`) can finish it. Each step commits by itself. Providers' text is untrusted: it is only stored."""
 from __future__ import annotations
 
+import json
 import sqlite3
 
-from cadence.catalog import artistid, discography, sync
+from cadence.catalog import artistid, discography
+from cadence.identity.normalize import norm_artist
 from cadence.ledger.db import log_event
 
 
@@ -23,23 +25,61 @@ def _own_bases(conn: sqlite3.Connection, artist_id: int) -> set[str]:
     return {h.base for h in discography.ledger_haves(conn, artist_id) if h.role == "own" and not h.hidden and h.base}
 
 
+MAX_TIDAL_CANDIDATES = 4  # exact-name Tidal artists whose catalogue is read to tell them apart (one gated call each)
+
+
+def tidal_evidence(conn: sqlite3.Connection, tidal, row) -> tuple[str, int | None, list[dict]]:
+    """(state, Tidal id, candidates) for a ledger artist with no trusted Tidal id: exact-name Tidal artists, told apart by
+    how many of the ledger's own album titles each has (`discography.base_title`). 'auto' only when exactly one exact-name
+    artist has an album the ledger holds (a bare name is not proof: a namesake with none of our albums is another act);
+    'ambiguous' when several do, or when exact-name artists exist but none can be shown to be this one; 'none' when no
+    artist has exactly this name. Reads only (gated Tidal calls)."""
+    exact = [r for r in tidal.search_artists(row["name"]) if norm_artist(r.name) == row["norm_name"]][:MAX_TIDAL_CANDIDATES]
+    if not exact:
+        return "none", None, []
+    bases = _own_bases(conn, row["id"])
+    cands = []
+    for ref in exact:
+        shared = len({discography.base_title(r.title) for r in tidal.artist_releases(ref.id)} & bases) if bases else 0
+        cands.append({"id": ref.id, "name": ref.name, "overlap": shared})
+    proven = [c for c in cands if c["overlap"] > 0]
+    if len(proven) == 1:
+        taken = conn.execute("SELECT 1 FROM artist WHERE tidal_id = ? AND id != ?", (proven[0]["id"], row["id"])).fetchone()
+        return ("ambiguous", None, cands) if taken else ("auto", proven[0]["id"], cands)
+    return "ambiguous", None, cands
+
+
 def match_tidal(conn: sqlite3.Connection, tidal, artist_id: int) -> str | None:
-    """Look the artist up on Tidal by name; the warning says what came of it (None when it is matched or needs no
-    saying). Only an artist with no trusted Tidal id is asked about."""
+    """Look the artist up on Tidal (tidal_evidence) and record the outcome; the warning says what came of it (None when it
+    is matched). Only an artist with no trusted Tidal id is asked about."""
     row = conn.execute("SELECT * FROM artist WHERE id = ?", (artist_id,)).fetchone()
     if row is None or (row["tidal_id"] is not None and row["tidal_match"] in ("auto", "manual")):
         return None
     try:
-        sync.resolve_artist(conn, tidal, row)
+        state, tid, cands = tidal_evidence(conn, tidal, row)
     except Exception as exc:
         conn.rollback()
         return (f"Tidal could not be asked who {row['name']} is ({type(exc).__name__}): the artist is filed without a "
                 "Tidal id; `cadence artist match` can try again")
-    state = conn.execute("SELECT tidal_match FROM artist WHERE id = ?", (artist_id,)).fetchone()[0]
+    conn.execute("UPDATE artist SET tidal_id = ?, tidal_match = ?, tidal_candidates = ? WHERE id = ?",
+                 (tid, state, json.dumps([{"id": c["id"], "name": c["name"]} for c in cands]) if cands else None, artist_id))
+    log_event(conn, "artist.resolve", row["name"],
+              f"Tidal artist search for '{row['name']}': {len(cands)} exact name match(es) -> {state}"
+              + (f" (tidal id {tid})" if tid is not None else ""), {"state": state, "tidal_id": tid, "candidates": cands})
+    conn.commit()
     if state == "auto":
         return None
-    return (f"{row['name']} has several artists of that name on Tidal: choose one with `cadence artist set-tidal`"
-            if state == "ambiguous" else f"Tidal has no artist named {row['name']}")
+    return (f"Tidal has {len(cands)} artist(s) named {row['name']} but none can be shown to be this one (no shared album): "
+            "choose with `cadence artist set-tidal`" if state == "ambiguous" else f"Tidal has no artist named {row['name']}")
+
+
+def ytm_evidence(conn: sqlite3.Connection, ytm, row) -> "discography.Pin":
+    """discography.ytm_pin for the artist, but a bare exact name is not accepted: with no album shared with the ledger the
+    pin is 'ambiguous' (ytm_pin itself allows a lone namesake when the ledger holds fewer than MIN_OVERLAP albums)."""
+    pin = discography.ytm_pin(ytm, row, _own_bases(conn, row["id"]))
+    if pin.state == "ok" and pin.how == "search" and not pin.overlap:
+        return discography.Pin("ytm", "ambiguous", candidates=[{"id": pin.id, "name": pin.name, "detail": "", "overlap": 0}])
+    return pin
 
 
 def match_ytm(conn: sqlite3.Connection, ytm, artist_id: int) -> str | None:
@@ -47,7 +87,7 @@ def match_ytm(conn: sqlite3.Connection, ytm, artist_id: int) -> str | None:
     row = conn.execute("SELECT * FROM artist WHERE id = ?", (artist_id,)).fetchone()
     if row is None or row["ytm_channel_id"]:
         return None
-    pin = discography.ytm_pin(ytm, row, _own_bases(conn, artist_id))
+    pin = ytm_evidence(conn, ytm, row)
     if pin.state == "error":
         return f"YouTube Music could not be asked who {row['name']} is ({pin.error}): `cadence artist match` can try again"
     if pin.state == "ok" and pin.id:
