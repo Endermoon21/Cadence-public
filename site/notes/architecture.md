@@ -4,7 +4,7 @@ description: The pieces of Cadence and how they connect
 tags: [overview]
 ---
 
-Cadence is one Python package, `cadence/`, around one SQLite file. Everything else (the web UI, the request API, the card sync) reads or writes that ledger.
+The short version: Cadence is one Python package (`cadence/`) built around one SQLite file. The web UI, the request API and the card sync all read or write that same ledger.
 
 ```mermaid
 flowchart LR
@@ -37,28 +37,28 @@ flowchart LR
 
 ## The packages
 
-| Package | Role | Biggest module |
+| Package | What it does | Biggest module |
 |---|---|---|
-| `sources/` | Tidal, MusicBrainz and YouTube Music behind one interface. The only place those libraries are imported, so tests use fakes | {{mod:sources.tidal}} |
-| `catalog/` | Pulls catalogues into the ledger, links files to recordings, builds discographies | {{mod:catalog.discography}} |
-| `identity/` | Normalisation, release grouping and the fuzzy matcher. Unsure matches go to a review queue instead of being guessed | {{mod:identity.matcher}} |
-| `fetch/` | The planner, the lossless gate, the download and fallback sources, placement | {{mod:fetch.run}} |
-| `ledger/` | The database, its migrations, file naming, quality checks, the trash | {{mod:ledger.db}} |
-| `web/` | The FastAPI + Jinja + htmx interface | {{mod:web.app}} |
-| `inbox/` | `cadence serve`: the request API, ntfy approvals, the pages that write | {{mod:inbox.server}} |
-| `card/` | Which albums go on the player's card and how they are built | {{mod:card.fiio}} |
-| `assist/` | Suggest-only helpers, optionally using a local model. You accept or ignore | {{mod:assist.llm}} |
+| `sources/` | Talks to Tidal, MusicBrainz and YouTube Music. It's the only place those libraries get imported, so tests can use fakes | {{mod:sources.tidal}} |
+| `catalog/` | Pulls catalogues into the ledger, links your files to recordings, builds discographies | {{mod:catalog.discography}} |
+| `identity/` | Cleans up names, groups releases and matches. If it isn't sure, you get asked | {{mod:identity.matcher}} |
+| `fetch/` | Plans, checks files are lossless, downloads and places them | {{mod:fetch.run}} |
+| `ledger/` | The database, its migrations, file naming, quality checks and the trash | {{mod:ledger.db}} |
+| `web/` | The web UI (FastAPI, Jinja, htmx) | {{mod:web.app}} |
+| `inbox/` | `cadence serve`: the request API, ntfy approvals and the pages that write | {{mod:inbox.server}} |
+| `card/` | Which albums go on the player's card and how they're built | {{mod:card.fiio}} |
+| `assist/` | Suggestions only, optionally from a local model. You accept or ignore them | {{mod:assist.llm}} |
 
-The CLI ({{mod:cli}}) is the front door to all of it. See the [[reference/cli|command reference]].
+You can get at all of it from the command line ({{mod:cli}}). The [[reference/cli|command reference]] lists everything.
 
 ## Two processes, one ledger
 
-- **`cadence serve`** ({{mod:inbox.server}}) is the writer: it takes requests from the web UI, Home Assistant or an ntfy button, shows the plan, and runs it once approved.
-- **`python -m cadence.web`** ({{mod:web.app}}) mostly reads the ledger. What it writes itself are small choices (card picks, follows, wanted releases) that change no file; downloads are forwarded to `serve` ({{mod:web.serve_link}}).
+- **`cadence serve`** ({{mod:inbox.server}}) does the writing. It takes requests from the web UI, Home Assistant or an ntfy button, shows you the plan, and runs it once you approve.
+- **`python -m cadence.web`** ({{mod:web.app}}) mostly just reads. The only things it writes are small choices (card picks, follows, wanted releases), and none of those touch a file. Downloads get passed to `serve` ({{mod:web.serve_link}}).
 
-Both run in containers on the server; the Mac only runs the card-sync helper. See [[docs/INSTALL|Install]] and [[docs/DEPLOY|Deploy]].
+Both run in containers on the server. The Mac only runs the little card-sync helper. [[docs/INSTALL|Install]] and [[docs/DEPLOY|Deploy]] cover the setup.
 
-## Where the truth lives
+## Where the truth is
 
-- Behaviour: the code. The generated [[modules/index|module pages]] and [[reference/numbers|numbers]] are rebuilt from it on every site build.
-- Decisions and history: [[docs/PROJECT|the project reference]] (a snapshot, so check it against the code) and `DESIGN.md` in the repository.
+- **How it behaves:** the code. The [[modules/index|module pages]] and [[reference/numbers|numbers]] are rebuilt from it every time the site builds.
+- **Why it's like that:** [[docs/PROJECT|the project reference]] and `DESIGN.md` in the repository. The catch is that they're snapshots, so check them against the code.
