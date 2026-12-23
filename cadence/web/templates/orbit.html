@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Add &middot; Cadence{% endblock %}
+{% block bodyclass %}drawn orbpage{% endblock %}
+{% block scripts %}<script src="/static/look.js?v={{ asset_v }}" defer></script>
+<script src="/static/orbit.js?v={{ asset_v }}" defer></script>{% endblock %}
+{% block search %}<span class="orb-gap"></span>{% endblock %}
+{% set asked = ('artist=' ~ (artist|urlencode) ~ ('&album=' ~ (album|urlencode) if album else '')) if artist else ('q=' ~ (q|urlencode) if q else '') %}
+{% block body %}
+<canvas class="sky" aria-hidden="true"></canvas>
+<h1 class="sr-only">Add music</h1>
+<div class="orb" data-orbit data-q="{{ q }}" data-artist="{{ artist or '' }}" data-album="{{ album or '' }}" data-serve="{{ 1 if serve_ok else 0 }}">
+  <canvas class="orb-fg" aria-hidden="true"></canvas>
+  <div class="orb-stage" data-stage role="application" tabindex="0" aria-label="Rings around the search. The inner ring is yours, the outer ring is new to you. Move with the arrow keys, press Enter to go there and Escape to come back. Show as a list, at the bottom, has the same search as a page of cards."></div>
+  <form class="orb-ask searchbar" role="search" action="/add" data-ask>
+    <label class="sr-only" for="q">Find an album or artist</label>
+    <input id="q" name="q" type="search" placeholder="Album or artist" value="{{ q }}" autocomplete="off" spellcheck="false" enterkeyhint="search">
+  </form>
+  <p class="orb-say" data-say aria-live="polite"><b></b><span></span></p>
+  <div class="tri orb-tabs" role="group" aria-label="What to show" data-tabs><button type="button" data-tab="you" aria-pressed="true">For you</button><button type="button" data-tab="gaps" aria-pressed="false">Missing albums</button></div>
+  <button class="btn ghost orb-back" type="button" data-back hidden></button>
+  <section class="plate orb-plate" data-plate aria-live="polite" hidden>
+    <h2 data-t></h2><p data-k></p><p data-a></p><p class="orb-why" data-why hidden></p>
+    <p class="orb-warn" data-warn hidden></p>
+    <label class="orb-which" data-which hidden>Which one is it?<select></select></label>
+    <label class="orb-tick" data-tick hidden><input type="checkbox" checked><span></span></label>
+    <div class="orb-copies" role="group" aria-label="Copies" data-copies hidden></div>
+    <button class="btn" type="button" data-go></button>
+    <div class="orb-more" data-more><button type="button" data-dsd hidden></button><button type="button" data-no hidden>Not for me</button><button type="button" data-stop hidden>Cancel download</button><a data-open href="#" hidden></a><a data-list href="#" hidden>More details</a></div>
+  </section>
+  <a class="orb-jobs" href="/activity" data-jobs hidden><small>Coming in</small><b></b><span></span><i><i></i></i></a>
+  <div class="orb-note" data-note role="status" hidden><b></b> <span></span><button class="btn ghost" type="button" hidden></button></div>
+  <p class="orb-foot" data-foot><span></span> <a href="/add?view=list{{ '&amp;'|safe ~ asked if asked }}" data-aslist>Show as a list</a></p>
+</div>
+<noscript><div class="content"><p class="lede">The rings need JavaScript. <a href="/add?view=list{{ '&amp;'|safe ~ asked if asked }}">Search with a list</a>.</p></div></noscript>
+{% endblock %}

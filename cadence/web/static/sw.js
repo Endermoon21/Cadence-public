@@ -1,9 +1,10 @@
 // Minimal service worker: caches the static shell (CSS, JS, fonts, icons) so the PWA installs and the chrome paints
 // instantly. Pages themselves always come from the network; ledger data is never cached. It also shows the
 // "fetches finished" notifications, which Android only accepts from a service worker.
-const CACHE = 'cadence-shell-v9';
-const SHELL = ['/static/tokens.css', '/static/app.css', '/static/pond-engine.js', '/static/pond.js', '/static/ux.js', '/static/qol.js', '/offline',
-  '/static/htmx.min.js', '/static/icon.svg', '/static/fonts/pixelify-sans-latin-wght.woff2', '/static/fonts/silkscreen-latin-400.woff2',
+const CACHE = 'cadence-shell-v18';
+const SHELL = ['/static/tokens.css', '/static/app.css', '/static/pond-engine.js', '/static/pond.js', '/static/ux.js', '/static/qol.js',
+  '/static/look.js', '/static/horizon.js', '/static/fold.js', '/static/focus.js', '/static/wall.js', '/static/flaps.js', '/static/land.js', '/static/isles.js', '/static/wave.js', '/static/orbit.js', '/static/plain.js', '/offline',
+  '/static/htmx.min.js', '/static/icon.svg', '/static/fonts/pixelify-sans-latin-wght.woff2',
   '/static/fonts/atkinson-hyperlegible-latin-400.woff2', '/static/fonts/atkinson-hyperlegible-latin-700.woff2'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => {
@@ -22,7 +23,8 @@ self.addEventListener('fetch', (e) => {
       return r;
     });
     if (hit) { net.catch(() => {}); return hit; }
-    return net;
+    // the shell is kept without its ?v=: good enough for the "out of reach" page when there is no network
+    return net.catch(() => caches.match(e.request, { ignoreSearch: true }).then((old) => old || Response.error()));
   }));
 });
 // tapping a notification brings Cadence forward, or opens the Activity page when no window is left

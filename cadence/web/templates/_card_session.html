@@ -11,7 +11,7 @@
     <h3 id="cs-h">{{ cs.title }}</h3>
     <p>{{ cs.status }}</p>
     {% if cs.can_sync %}
-      {% if cs.note %}<p class="label err" style="text-transform:none;letter-spacing:.3px;font-size:14px">{{ cs.note }}</p>{% endif %}
+      {% if cs.note %}<p class="label err">{{ cs.note }}</p>{% endif %}
       <div class="chips"><button class="btn notch bevel press" type="button" data-card-sync hidden>Sync to card</button><noscript><span class="label">Turn on JavaScript to press the button here.</span></noscript></div>
       <p class="label err" data-card-msg role="alert" hidden></p>
       <p class="cardnote">{% if cs.wait_min %}If nobody presses it, the picks already saved are copied in about {{ cs.wait_min }} min.{% else %}The wait is over: the picks already saved are copied now.{% endif %}</p>
@@ -20,11 +20,11 @@
       {% if pr and pr.total %}
       <div class="meter notch{{ '' if pr.stale else ' run' }}" role="meter" aria-label="Copy progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ pr.pct }}" aria-valuetext="{{ pr.pct }} percent"><i style="width:{{ pr.pct }}%"></i></div>
       <div class="row-between"><span class="label">{{ pr.done }} of {{ pr.total }} file{{ '' if pr.total == 1 else 's' }} &middot; {{ pr.bytes }}{% if pr.bytes_total %} of {{ pr.bytes_total }}{% endif %}</span><span class="label">{{ pr.pct }}%</span></div>
-      {% if pr.stale %}<p class="label err" style="text-transform:none;letter-spacing:.3px;font-size:14px">No update for a while. The Mac may be asleep or the card out; check the card.</p>
-      {% elif pr.file %}<p class="label cs-file" style="text-transform:none;letter-spacing:.3px">{{ pr.file }}</p>{% endif %}
+      {% if pr.stale %}<p class="label err">No update for a while. The Mac may be asleep or the card out; check the card.</p>
+      {% elif pr.file %}<p class="label cs-file">{{ pr.file }}</p>{% endif %}
       {% else %}
       <div class="meter notch indet" role="progressbar" aria-label="Copy progress"><i></i></div>
-      <p class="label" style="text-transform:none;letter-spacing:.3px">Starting the copy&hellip;</p>
+      <p class="label">Starting the copy&hellip;</p>
       {% endif %}
     {% elif cs.state in ('requested', 'ready') %}
       <div class="meter notch indet" role="progressbar" aria-label="Getting the card ready"><i></i></div>

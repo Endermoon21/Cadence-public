@@ -1,61 +1,113 @@
 {% extends "base.html" %}
 {% from "_pond.html" import empty with context %}
+{% from "_sprites.html" import vinyl with context %}
+{% from "_ui.html" import menu %}
+{% set wall = view == 'wall' and ledger %}
+{% set TIDY = [('unmatched', 'Unlinked files'), ('review', 'Needs a decision'), ('ambiguous', 'Which Tidal artist?')] %}
+{% macro url(to, f=none, s=none) %}{% set f = filter if f is none else f %}{% set s = sort if s is none else s %}/library?view={{ to }}{% if f %}&amp;filter={{ f }}{% endif %}{% if s != 'name' %}&amp;sort={{ s }}{% endif %}{% if q %}&amp;q={{ q|urlencode }}{% endif %}{% endmacro %}
 {% block title %}Library · Cadence{% endblock %}
+{% block bodyclass %}{% if wall %}drawn wallpage{% endif %}{% endblock %}
+{% block scripts %}{% if wall %}<link rel="preload" href="/api/wall" as="fetch" crossorigin>
+<script src="/static/look.js?v={{ asset_v }}" defer></script>
+<script src="/static/fold.js?v={{ asset_v }}" defer></script>
+<script src="/static/wall.js?v={{ asset_v }}" defer></script>{% endif %}{% endblock %}
+{% block search %}
+<form class="topsearch searchbar" role="search" action="/library" method="get">
+  <label class="sr-only" for="q">Search your {{ 'library' if wall else 'artists' }}</label>
+  <input id="q" name="q" type="search" value="{{ q }}" placeholder="Search your {{ 'library' if wall else 'artists' }}" autocomplete="off"{% if not wall %}
+         hx-get="/library/rows" hx-trigger="input changed delay:200ms, search" hx-target="#rows" hx-include="[name=filter],[name=sort]" hx-indicator="#rows"{% endif %}>
+  <input type="hidden" name="filter" value="{{ filter }}"><input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="view" value="{{ view }}">
+</form>
+{% endblock %}
+{% macro more() %}{% call menu() %}
+  {% if wall %}<a class="chip" href="{{ url('table') }}" data-wall-list>Show as a list</a>{% else %}<a class="chip" href="{{ url('wall') }}">Show as covers</a>{% endif %}
+  <button class="chip js-only" type="button" data-saveview hidden>Save this view</button>
+  <a class="chip" href="/surprise" data-net>Cast a net (random artist)</a>
+  <hr>
+  {% if wall %}<p class="label">Sort out</p>
+  {% for key, label in TIDY %}<a class="chip" href="/library?filter={{ key }}">{{ label }}</a>{% endfor %}
+  <hr>{% endif %}
+  <a class="chip" href="/library.csv?filter={{ filter }}&amp;sort={{ sort }}&amp;q={{ q|urlencode }}" download data-wall-csv>Export this list (CSV)</a>
+  <a class="chip" href="/missing.csv" download>Export everything missing (CSV)</a>
+{% endcall %}{% endmacro %}
 {% block body %}
+{% if wall %}
+<h1 class="sr-only">Library</h1>
+<canvas class="sky" aria-hidden="true"></canvas>
+<canvas class="wall-cv" aria-hidden="true"></canvas>
+<div class="wall" data-wall>
+  <div class="wall-main">
+    <div class="wall-stage" tabindex="0" role="application" aria-label="A wall of covers, one for each artist, cut into one square per song. Move with the arrow keys and press Enter to open an artist. More, then Show as a list, has the same artists as a table."></div>
+    <div class="wall-letters" aria-hidden="true" hidden></div>
+  </div>
+  <aside class="wall-side" aria-label="What is chosen">
+    <div class="wall-tools">
+      <div class="tri" role="group" aria-label="Show">
+        {% for key, label in [('', 'All'), ('missing', 'Missing'), ('lossy', 'Lossy')] %}<button type="button" data-wf="{{ key }}" aria-pressed="{{ 'true' if filter == key else 'false' }}">{{ label }}</button>{% endfor %}
+      </div>
+      <div class="wall-row">
+        <select aria-label="Order" data-ws>
+          {% for key, label in [('name', 'A to Z'), ('missing', 'Most missing'), ('owned', 'Most songs'), ('added', 'Recently added')] + ([('played', 'Most played')] if plays else []) + [('colour', 'By colour')] %}<option value="{{ key }}"{% if sort == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+        {{ more() }}
+      </div>
+      <div id="views" class="chips" role="group" aria-label="Saved views" hidden></div>
+    </div>
+    <div class="wall-sheet">
+      <div class="plate" data-plate aria-live="polite" hidden>
+        <h2 data-t></h2><p data-k></p><p data-a></p><p class="plate-lossy" data-fl></p>
+        <a class="btn" data-go href="#"></a>
+      </div>
+      <ul class="plate plate-rows" data-rows hidden></ul>
+      <div class="plate" data-none hidden><h2></h2><p></p><a class="btn" href="/add"></a></div>
+    </div>
+  </aside>
+  <p class="wall-foot" id="count" aria-live="polite">Fetching your artists</p>
+</div>
+{% include "_fold.html" %}
+<noscript><div class="content"><p class="lede">The wall of covers needs JavaScript. <a href="{{ url('table') }}">Show your artists as a list</a>.</p></div></noscript>
+{% else %}
 <div class="content">
+  <header class="pagehead">
+    <div><h1><span aria-hidden="true">{{ vinyl(1, playing=False) }}</span>Library</h1>{% if ledger %}<p class="sub" id="count" aria-live="polite">{{ rows|length }} artist{{ '' if rows|length == 1 else 's' }}</p>{% endif %}</div>
+    {% if ledger %}<span class="seg"><a class="chip" href="/library">Covers</a><a class="chip" href="{{ url('table') }}" aria-current="true">List</a></span>{% endif %}
+  </header>
   <div class="row-between">
-    <h1 style="font-size:36px;text-shadow:4px 4px 0 var(--pond-deep)">Library</h1>
-    <div class="chips"><a class="chip notch" href="/surprise" data-net>Cast a net</a></div>
-    <form class="searchbar" role="search" action="/library" method="get">
-      <label class="sr-only" for="q">Search artists</label>
-      <input id="q" name="q" type="search" value="{{ q }}" placeholder="Search artists" autocomplete="off"
-             hx-get="/library/rows" hx-trigger="input changed delay:200ms, search" hx-target="#rows" hx-include="[name=filter],[name=sort],[name=view]" hx-indicator="#rows">
-      <input type="hidden" name="filter" value="{{ filter }}"><input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="view" value="{{ view }}">
-      <button class="btn ghost notch bevel press" type="submit">Find</button>
-    </form>
+    <div class="filters" role="group" aria-label="Filter">
+      {% for key, label in [('', 'All'), ('missing', 'Missing music'), ('lossy', 'Lossy')] + TIDY %}
+      <a class="chip" href="{{ url('table', key) }}"{% if filter == key %} aria-current="true"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </div>
+    {% if ledger %}
+    <div class="chips viewbar" role="group" aria-label="View">
+      <form class="sortpick phone-only" action="/library" method="get">
+        <input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="filter" value="{{ filter }}"><input type="hidden" name="view" value="table">
+        <label class="sr-only" for="sort-pick">Sort</label>
+        <select id="sort-pick" name="sort" data-autosubmit>
+          {% for key, label in [('name', 'A to Z'), ('missing', 'Most missing'), ('owned', 'Most owned'), ('lossy', 'Most lossy'), ('unmatched', 'Most unlinked'), ('added', 'Recently added')] + ([('played', 'Most played')] if plays else []) %}<option value="{{ key }}"{% if sort == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+        <button class="chip nojs" type="submit">Sort</button>
+      </form>
+      {{ more() }}
+    </div>
+    {% endif %}
   </div>
-  <div class="chips" role="group" aria-label="Filter">
-    {% for key, label in [('', 'All'), ('missing', 'Has missing'), ('lossy', 'Has lossy'), ('unmatched', 'Unlinked files'), ('review', 'Needs a decision'), ('ambiguous', 'Which Tidal artist?')] %}
-    <a class="chip notch" href="/library?filter={{ key }}&sort={{ sort }}&view={{ view }}&q={{ q|urlencode }}"{% if filter == key %} aria-current="true"{% endif %}>{{ label }}</a>
-    {% endfor %}
-  </div>
-  {% if ledger %}
-  <div class="chips toolbar" role="group" aria-label="View">
-    <a class="chip notch" href="/library?filter={{ filter }}&sort={{ sort }}&q={{ q|urlencode }}"{% if view == 'table' %} aria-current="true"{% endif %}>Table</a>
-    <a class="chip notch" href="/library?filter={{ filter }}&sort={{ sort }}&view=grid&q={{ q|urlencode }}"{% if view == 'grid' %} aria-current="true"{% endif %}>Covers</a>
-    <a class="chip notch" href="/library.csv?filter={{ filter }}&sort={{ sort }}&q={{ q|urlencode }}" download>Export CSV</a>
-    <a class="chip notch" href="/missing.csv" download>Missing report (CSV)</a>
-    <button class="chip notch js-only" type="button" data-saveview hidden>Save this view</button>
-    <form class="sortpick{{ '' if view == 'grid' else ' phone-only' }}" action="/library" method="get">
-      <input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="filter" value="{{ filter }}"><input type="hidden" name="view" value="{{ view }}">
-      <label class="label" for="sort-pick">Sort</label>
-      <select id="sort-pick" name="sort" data-autosubmit>
-        {% for key, label in [('name', 'A to Z'), ('missing', 'Most missing'), ('owned', 'Most owned'), ('lossy', 'Most lossy'), ('unmatched', 'Most unlinked')] %}<option value="{{ key }}"{% if sort == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
-      </select>
-      <button class="chip notch nojs" type="submit">Sort</button>
-    </form>
-    <span id="views" class="chips" aria-label="Saved views"></span>
-    <span class="label" id="count" aria-live="polite">{{ rows|length }} artist{{ '' if rows|length == 1 else 's' }}</span>
-  </div>
-  {% endif %}
+  {% if ledger %}<div id="views" class="chips" role="group" aria-label="Saved views" hidden></div>{% endif %}
   {% if not ledger %}
     {% call empty("The pond is empty", "pond") %}<p>No ledger yet. Run <code>cadence init</code> first.</p>{% endcall %}
-  {% elif view == 'grid' %}
-  <section class="grid covers" id="rows" aria-label="Artists" style="grid-template-columns:repeat(auto-fill,minmax(150px,1fr))">
-    {% include "_library_cards.html" %}
-  </section>
   {% else %}
   <div class="tblwrap notch">
     <table class="tbl">
       <thead><tr>
         <th scope="col" class="sel"><span class="sr-only">Select</span></th>
-        {% macro th(key, label, num=False) %}<th scope="col"{% if num %} class="num"{% endif %}{% if sort == key %} aria-sort="{{ 'ascending' if key == 'name' else 'descending' }}" data-sorted{% endif %}><a href="/library?filter={{ filter }}&sort={{ key }}&view={{ view }}&q={{ q|urlencode }}">{{ label }}{% if sort == key and key != 'name' %} <span aria-hidden="true">&#9662;</span>{% endif %}</a></th>{% endmacro %}
-        {{ th('name', 'Artist') }}{{ th('owned', 'Owned', True) }}{{ th('missing', 'Missing', True) }}
-        <th scope="col">Progress</th>{{ th('lossy', 'Lossy', True) }}{{ th('unmatched', 'Unlinked', True) }}
+        {% macro th(key, label, num=False) %}<th scope="col"{% if num %} class="num"{% endif %}{% if sort == key %} aria-sort="{{ 'ascending' if key == 'name' else 'descending' }}" data-sorted{% endif %}><a href="{{ url('table', s=key) }}">{{ label }}{% if sort == key and key != 'name' %} <span aria-hidden="true">&#9662;</span>{% endif %}</a></th>{% endmacro %}
+        {{ th('name', 'Artist') }}<th scope="col">You own</th>{{ th('owned', 'Tracks', True) }}{{ th('missing', 'Missing', True) }}
+        {{ th('lossy', 'Lossy', True) }}{{ th('unmatched', 'Unlinked', True) }}
       </tr></thead>
       <tbody id="rows">{% include "_library_rows.html" %}</tbody>
     </table>
   </div>
   {% endif %}
 </div>
+{% endif %}
 {% endblock %}

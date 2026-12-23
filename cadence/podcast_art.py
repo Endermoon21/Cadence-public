@@ -403,3 +403,57 @@ def show_poster(art_root: str, folder: str) -> str | None:
         return None
     path = os.path.join(art_root, folder, name)
     return path if os.path.isfile(path) else None
+
+
+def show_picture(conn, art_root: str, root_dir: str | None, folder: str, *, px: int = 480, ffmpeg: str | None = None, run=None) -> bytes | None:
+    """A show's picture as a small JPEG: the imported poster, else a cover.jpg (or folder.jpg, poster.jpg ...) in the show's
+    own folder, else the art inside one of its first episodes. None when there is none ffmpeg can read, or the folder is not
+    a show. Links are never followed out of the podcasts folder."""
+    import subprocess
+    from pathlib import Path
+
+    import mutagen
+
+    from cadence.card.fiio import _embedded_art, card_cover
+    if not conn.execute("SELECT 1 FROM podcast_show WHERE folder = ?", (folder,)).fetchone():
+        return None
+    ffmpeg = ffmpeg or shutil.which("ffmpeg")
+    if not ffmpeg:
+        return None
+
+    def read(path) -> bytes | None:
+        try:
+            return Path(path).read_bytes() if os.path.getsize(path) <= IMAGE_MAX else None
+        except OSError:
+            return None
+
+    def found():
+        if poster := show_poster(art_root, folder):
+            yield read(poster)
+        if not root_dir:
+            return
+        top = os.path.realpath(root_dir)
+        try:
+            base = os.path.join(top, podcasts._folder_ok(top, folder))
+            names = {n.lower(): n for n in os.listdir(base)}
+        except (OSError, podcasts.PodcastError):
+            return
+        for stem in ("cover", "folder", "poster", "show", "front", "artwork"):
+            for ext in ("jpg", "jpeg", "png", "webp"):
+                path = os.path.join(base, names.get(f"{stem}.{ext}", ""))
+                if os.path.isfile(path) and not os.path.islink(path):
+                    yield read(path)
+        for (rel,) in conn.execute("SELECT e.path FROM podcast_episode e JOIN podcast_show s ON s.id = e.show_id WHERE s.folder = ? ORDER BY e.path LIMIT 3", (folder,)):
+            path = os.path.join(top, rel)
+            if podcasts._within(top, path) and os.path.isfile(path):
+                try:
+                    yield _embedded_art(mutagen.File(path))
+                except Exception:             # an odd file is a file without art
+                    continue
+    for data in found():
+        if data and len(data) <= IMAGE_MAX:
+            try:
+                return card_cover(data, px, ffmpeg, run or subprocess.run)
+            except (subprocess.SubprocessError, OSError):
+                continue                      # not a picture ffmpeg can read: try the next one
+    return None

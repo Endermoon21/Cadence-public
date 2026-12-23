@@ -5,6 +5,7 @@ paste into a bug report. Read-only: it opens nothing for writing and never reads
 and anything shaped like a token, a long secret, an email address or a URL query string is removed."""
 from __future__ import annotations
 
+import datetime as dt
 import os
 import platform
 import re
@@ -105,7 +106,7 @@ def collect(conn: sqlite3.Connection | None, db_path: str | None) -> dict:
         ver = "unknown"
     d: dict = {"env": [("Cadence", ver), ("Python", sys.version.split()[0]), ("SQLite", sqlite3.sqlite_version),
                        ("Platform", f"{platform.system()} {platform.release()} {platform.machine()}")],
-               "ledger": [], "folders": [], "problems": [], "ledger_ok": conn is not None}
+               "ledger": [], "folders": [], "problems": [], "days": problem_days(conn), "ledger_ok": conn is not None}
     for label, ph, path in folders():
         st = check_folder(path)
         d["folders"].append({"label": label, "state": st["state"], "free_gb": st.get("free_gb"), "writable": st.get("writable"),
@@ -133,6 +134,41 @@ def collect(conn: sqlite3.Connection | None, db_path: str | None) -> dict:
         d["ledger"].append(("Ledger", f"could not be read ({type(exc).__name__})"))
     d["problems"].sort(key=lambda p: p["at"], reverse=True)
     return d
+
+
+def problem_days(conn: sqlite3.Connection | None, days: int = 14) -> list[dict]:
+    """[{day, n}]: how many problems were logged on each of the last days (UTC), today last."""
+    n: dict[str, int] = {}
+    today = dt.datetime.now(dt.timezone.utc).date()
+    first = (today - dt.timedelta(days - 1)).isoformat()
+    if conn is not None:
+        likes = " OR ".join("kind LIKE ?" for _ in PROBLEM_KINDS)
+        try:
+            for sql, args in ((f"SELECT date(at), COUNT(*) FROM event_log WHERE at >= ? AND ({likes}) GROUP BY 1", (first, *PROBLEM_KINDS)),
+                              ("SELECT date(updated_at), COUNT(*) FROM job WHERE state = 'failed' AND updated_at >= ? GROUP BY 1", (first,))):
+                for day, k in conn.execute(sql, args):
+                    n[day] = n.get(day, 0) + k
+        except sqlite3.Error:
+            pass
+    return [{"day": (d := (today - dt.timedelta(i)).isoformat()), "n": n.get(d, 0)} for i in range(days - 1, -1, -1)]
+
+
+def health(d: dict, status: dict, linked: bool) -> list[dict]:
+    """[{key, name, state, words}] for the page's lamps: ok, warn, or off for what is not set up or not known. The page asks
+    about Soulseek itself (key slskd), because the answer can take a while."""
+    size = dict(d["ledger"]).get("Ledger size")
+    broken = any(k == "Ledger" for k, _ in d["ledger"])
+    out = [{"key": "", "name": "Library database", "state": "warn" if broken or not d["ledger_ok"] else "ok",
+            "words": "Cannot be read" if broken or not d["ledger_ok"] else f"Working, {size}" if size else "Working"}]
+    for f in d["folders"]:
+        words = {"ok": "Reachable", "unset": "Not set for this page", "slow": "Not answering"}.get(f["state"], "Cannot be reached")
+        free = f", {f['free_gb']:,.0f} GB free" if f.get("free_gb") is not None else ""
+        out.append({"key": "", "name": f"{f['label']} folder", "state": {"ok": "ok", "unset": "off"}.get(f["state"], "warn"), "words": words + free})
+    out.append({"key": "slskd" if linked else "", "name": "Soulseek", "state": "off", "words": "Asking" if linked else "Not set up for this page"})
+    t = status.get("tidal")
+    out.append({"key": "", "name": "Tidal", "state": "ok" if t == "ok" else "warn" if t == "cooling" else "off",
+                "words": "Working" if t == "ok" else "Asked for a pause, Cadence is waiting" if t == "cooling" else "Not used yet"})
+    return out
 
 
 def report_text(d: dict) -> str:

@@ -373,6 +373,21 @@ def inbox(conn: sqlite3.Connection | None) -> dict:
     return {"ledger": True, "cards": cards, "totals": t}
 
 
+def artist_art(conn: sqlite3.Connection | None, artist_id: int | None = None) -> dict[int, int]:
+    """{artist_id: release_id}: the release whose cover stands for an artist, the one you own most of that has art.
+    Artists without one are left out and keep their sprite."""
+    if conn is None:
+        return {}
+    only, args = ("AND r.artist_id = ? ", (artist_id,)) if artist_id is not None else ("", ())
+    try:
+        rows = conn.execute("SELECT r.artist_id AS aid, r.id AS rid FROM file f JOIN track t ON t.recording_id = f.recording_id "
+                            "JOIN release r ON r.id = t.release_id WHERE r.cover IS NOT NULL AND r.role = 'own' "
+                            f"AND r.hidden_reason IS NULL {only}GROUP BY r.id ORDER BY COUNT(*), r.id", args).fetchall()
+    except sqlite3.Error:
+        return {}
+    return {r["aid"]: r["rid"] for r in rows}        # sorted by how much you own: the last one of an artist wins
+
+
 def library(conn: sqlite3.Connection | None, q: str = "", filter: str = "", sort: str = "name") -> list[dict]:
     if conn is None:
         return []
@@ -400,7 +415,23 @@ def library(conn: sqlite3.Connection | None, q: str = "", filter: str = "", sort
         rows.sort(key=lambda r: (-r["lossy"], r["artist"].lower()))
     elif sort == "unmatched":
         rows.sort(key=lambda r: (-r["unmatched_files"], r["artist"].lower()))
+    elif sort in ("added", "played"):
+        by = artist_added(conn) if sort == "added" else artist_plays(conn)
+        rows.sort(key=lambda r: (-by.get(r["artist_id"], 0), r["artist"].lower()))
     return rows
+
+
+def artist_added(conn: sqlite3.Connection) -> dict[int, int]:
+    """{artist_id: when their newest file arrived, in seconds since 1970}."""
+    return dict(conn.execute("SELECT artist_id, CAST(MAX(mtime) AS INTEGER) FROM file WHERE artist_id IS NOT NULL AND mtime > 0 GROUP BY 1").fetchall())
+
+
+def artist_plays(conn: sqlite3.Connection) -> dict[int, int]:
+    """{artist_id: plays in the last year}, for the artists ListenBrainz has counted; empty without it."""
+    try:
+        return dict(conn.execute("SELECT a.id, p.plays FROM artist_play p JOIN artist a ON a.norm_name = p.norm_name WHERE p.plays > 0").fetchall())
+    except sqlite3.Error:
+        return {}
 
 
 def artist(conn: sqlite3.Connection | None, artist_id: int) -> dict | None:
@@ -426,7 +457,7 @@ _AGE = "CAST((julianday('now') - julianday({c})) * 86400 AS INTEGER)"
 
 
 _QUEUE_PLACE = re.compile(r"#(\d+)")  # a queued download's stage: "waiting in line (#3)"
-_STAGE_COUNT = re.compile(r"(\d+)\s*(?:/|of)\s*(\d+)")  # "downloading 3/12 - file": a manual download says how far it is
+_STAGE_COUNT = re.compile(r"(?<!peer )\b(\d+)\s*(?:/|of)\s*(\d+)")  # "downloading 3/12 - file": a manual download says how far it is ("peer 2 of 3" is not that)
 
 
 def _job_extras(j: dict) -> dict:
@@ -725,11 +756,15 @@ def card_session(conn: sqlite3.Connection | None) -> dict | None:
 
 
 def artist_index(conn: sqlite3.Connection | None) -> list[dict]:
-    """Small list for the command palette: id, name, and how much is missing."""
+    """Small list for the search (Ctrl K): id, name, how much is missing, and a release whose cover stands for them."""
     if conn is None:
         return []
+    try:
+        art = dict(conn.execute("SELECT artist_id, MAX(id) FROM release WHERE cover IS NOT NULL GROUP BY artist_id").fetchall())
+    except sqlite3.Error:
+        art = {}
     return [{"id": r["artist_id"], "name": r["artist"], "owned": r["recordings_owned"],
-             "total": r["recordings_total"], "missing": r["missing"]} for r in report.library_summary(conn)]
+             "total": r["recordings_total"], "missing": r["missing"], "cover": art.get(r["artist_id"], 0)} for r in report.library_summary(conn)]
 
 
 def random_artist(conn: sqlite3.Connection | None) -> int | None:

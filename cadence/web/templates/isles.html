@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "_ui.html" import menu %}
+{% block title %}Player card &middot; Cadence{% endblock %}
+{% block bodyclass %}drawn islpage{% endblock %}
+{% block scripts %}<script src="/static/look.js?v={{ asset_v }}" defer></script>
+<script src="/static/land.js?v={{ asset_v }}" defer></script>
+<script src="/static/isles.js?v={{ asset_v }}" defer></script>{% endblock %}
+{% block search %}
+<form class="topsearch searchbar isl-find" role="search" action="/library" method="get">
+  <label class="sr-only" for="q">Find an album or artist you own</label>
+  <input id="q" name="q" type="search" placeholder="Find an album or artist" autocomplete="off">
+  <div class="isl-res" data-res hidden></div>
+</form>
+{% endblock %}
+{% block body %}
+<h1 class="sr-only">Player card</h1>
+<div class="isl" data-isles>
+  <canvas class="isl-map" aria-hidden="true"></canvas>
+  <canvas class="isl-fg" aria-hidden="true"></canvas>
+  <div class="isl-stage" data-stage tabindex="0" role="application" aria-label="A map of the player's card. Every artist is an island, every album a piece of it as big as the space it takes, and the open sea is the space left. Move with the arrow keys, press Enter to put an album on or take it off. More, then Show as a list, has the same albums as boxes to tick."></div>
+  <div class="isl-sum" data-sum aria-live="polite"><b>Player card</b><span>Fetching your albums</span></div>
+  <div class="isl-tools">
+    <button class="btn ghost" type="button" data-undo hidden>Undo</button>
+    {% call menu() %}
+      <p class="label">Fill the free space with</p>
+      <button class="chip" type="button" data-fill="new">The newest albums</button>
+      <button class="chip" type="button" data-fill="plays" hidden>The artists you play most</button>
+      <button class="chip" type="button" data-fill="luck">A lucky dip</button>
+      <hr>
+      <button class="chip" type="button" data-none>Take everything off</button>
+      <a class="chip" href="/player?view=list">Show as a list</a>
+    {% endcall %}
+    <button class="btn" type="button" data-sync hidden>Sync to card</button>
+  </div>
+  <button class="isl-state" type="button" data-state aria-expanded="false"></button>
+  <button class="btn ghost isl-home" type="button" data-home hidden>The whole map</button>
+  <p class="isl-isle" data-isle hidden><b></b><span></span></p>
+  <div class="isl-bay" data-bay><b></b><span></span></div>
+  <div class="tri isl-ord" role="group" aria-label="Order" data-ords>
+    <button type="button" data-ord="new" aria-pressed="true">Newest</button><button type="button" data-ord="plays" aria-pressed="false" hidden>Most played</button><button type="button" data-ord="az" aria-pressed="false">A to Z</button>
+  </div>
+  <section class="plate isl-plate" data-plate aria-live="polite" hidden>
+    <h2 data-t></h2><p data-k></p><p data-a></p><p data-q></p>
+    <ul class="isl-log" data-log hidden></ul>
+    <div class="isl-acts"><button class="btn ghost" type="button" data-go></button><button class="btn ghost" type="button" data-more hidden></button><a data-open href="#" hidden>Open album</a></div>
+  </section>
+  <p class="isl-tip" data-tip hidden><b></b><span></span></p>
+  <p class="isl-note" data-note role="status" hidden></p>
+</div>
+<noscript><div class="content"><p class="lede">The map needs JavaScript. <a href="/player?view=list">Show your albums as a list</a>.</p></div></noscript>
+{% endblock %}

@@ -1,9 +1,15 @@
 {% extends "base.html" %}
-{% from "_pond.html" import empty with context %}
-{% block title %}Something rippled &middot; Cadence{% endblock %}
+{% block title %}Something went wrong &middot; Cadence{% endblock %}
+{% block bodyclass %}drawn plainpage hushpage{% endblock %}
+{% block scripts %}<script src="/static/look.js?v={{ asset_v }}" defer></script>
+<script src="/static/plain.js?v={{ asset_v }}" defer></script>{% endblock %}
 {% block body %}
-<div class="content">
-  <h1 style="font-size:36px;text-shadow:4px 4px 0 var(--pond-deep)">Something rippled</h1>
-  {% call empty("That did not go to plan", "sleepy") %}<p>The page hit an unexpected error ({{ kind }}). Nothing was changed: this app only reads your ledger. Try again, or share the reference <code>{{ ref }}</code> with the report from <a href="/diagnostics">Diagnostics</a>.</p>{% endcall %}
+<canvas class="sky" aria-hidden="true"></canvas>
+<div class="pl hush">
+  <canvas data-hush="skip" aria-hidden="true"></canvas>
+  <section class="plate"><h1>The record skipped</h1>
+    <p>Cadence could not draw this page ({{ kind }}). Your music was not touched.</p>
+    <p>If it keeps happening, the server log has the details under <code>{{ ref }}</code>.</p>
+    <div class="nr-acts"><button class="btn js-only" type="button" onclick="location.reload()" hidden>Try again</button><button class="btn ghost js-only" type="button" data-copy="{{ ref }}" hidden>Copy {{ ref }}</button><a class="btn ghost" href="/diagnostics">Diagnostics</a></div></section>
 </div>
 {% endblock %}

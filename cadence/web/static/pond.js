@@ -24,7 +24,7 @@
   }
   document.addEventListener('click', function (e) {
     var b = e.target.closest && e.target.closest('.btn, .chip');
-    if (b) { ripple(e.clientX, e.clientY); if (b.classList.contains('btn')) { b.classList.remove('bump'); void b.offsetWidth; b.classList.add('bump'); } }
+    if (b) { ripple(e.clientX, e.clientY); if (window.CadenceUX) window.CadenceUX.plip('drop'); if (b.classList.contains('btn')) { b.classList.remove('bump'); void b.offsetWidth; b.classList.add('bump'); } }
   });
 
   // The pond itself lives in pond-engine.js; it tells us when the koi are fed so we can say something nice.

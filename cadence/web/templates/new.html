@@ -1,24 +1,23 @@
 {% extends "base.html" %}
 {% from "_pond.html" import empty, relcard with context %}
+{% from "_sprites.html" import lily with context %}
 {% block title %}New releases &middot; Cadence{% endblock %}
 {% block body %}
 <div class="content">
-  <h1 style="font-size:36px;text-shadow:4px 4px 0 var(--pond-deep)">New releases</h1>
+  <header class="pagehead"><div><h1><span aria-hidden="true">{{ lily(1) }}</span>New releases</h1>{% if feed.ledger %}<p class="sub" aria-live="polite">{{ feed.count }} release{{ '' if feed.count == 1 else 's' }}</p>{% endif %}</div></header>
   {% if not feed.ledger %}
     {% call empty("The pond is empty", "pond") %}<p>No ledger yet. Run <code>cadence init</code> first.</p>{% endcall %}
   {% else %}
-  <div class="chips toolbar" role="group" aria-label="Filter">
+  <div class="row-between"><div class="filters" role="group" aria-label="Filter">
     {% for key, label in [('all', 'Everything'), ('missing', 'Not fully owned'), ('upcoming', 'Upcoming')] %}
-    <a class="chip notch" href="/new?show={{ key }}&scope={{ feed.scope }}"{% if show == key %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
-    <a class="chip notch" href="/new?show={{ show }}&scope={{ 'all' if feed.scope == 'followed' else 'followed' }}">{{ 'Show everyone, not just followed' if feed.scope == 'followed' else 'Followed artists only' }}</a>
-    <span class="label" aria-live="polite">{{ feed.count }} release{{ '' if feed.count == 1 else 's' }}</span>
+    <a class="chip notch" href="/new?view=list&show={{ key }}&scope={{ feed.scope }}"{% if show == key %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</div>
+    <a class="chip notch" href="/new?view=list&show={{ show }}&scope={{ 'all' if feed.scope == 'followed' else 'followed' }}">{{ 'Show every artist' if feed.scope == 'followed' else 'Only artists you follow' }}</a>
   </div>
   {% if feed.fell_back %}<p class="lede">Nobody is followed in the ledger yet, so this shows every artist. Followed artists will narrow it down.</p>{% endif %}
-  <p class="label legend" style="text-transform:none;letter-spacing:.3px;font-size:13px">Corner dots: the left one is the best quality you own (<i class="qd q-hires"></i> hi-res, <i class="qd q-lossless"></i> lossless, <i class="qd q-lossy"></i> lossy, <i class="qd q-none"></i> nothing), the right one is how much of it you own (<i class="od o-all"></i> all, <i class="od o-some"></i> some, <i class="od o-none"></i> none).</p>
   {% for g in feed.groups %}
   <section class="stack" aria-labelledby="g{{ loop.index }}">
-    <h2 id="g{{ loop.index }}" class="yearhead">{{ g.label }}</h2>
-    <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr))">{% for r in g['items'] %}{{ relcard(r) }}{% endfor %}</div>
+    <h2 id="g{{ loop.index }}" class="group">{{ g.label }}</h2>
+    <div class="shelfgrid">{% for r in g['items'] %}{{ relcard(r) }}{% endfor %}</div>
   </section>
   {% else %}
     {% call empty("Nothing new", "reeds") %}<p>No releases in the last 90 days{{ ' from followed artists' if feed.scope == 'followed' }}{% if show != 'all' %} match that filter{% endif %}. New catalogue syncs appear here.</p>{% endcall %}

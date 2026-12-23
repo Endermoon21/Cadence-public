@@ -6,6 +6,7 @@ in an answer), redirects are refused so it cannot follow one elsewhere, and the 
 CADENCE_SERVE_URL and CADENCE_API_KEY are set; without them the Add page still searches the library."""
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import urllib.error
@@ -56,6 +57,48 @@ class ServeLink:
         req = urllib.request.Request(self.url + path, data=json.dumps(body).encode(), method="POST",
                                      headers={"Content-Type": "application/json", "Authorization": f"Bearer {self._key}"})
         return self._open(req, timeout)
+
+    def raw(self, path: str, params: dict, timeout: float = 30, limit: int = 8 * 1024 ** 2) -> tuple[int, bytes]:
+        """(status, the bytes) of a GET that answers with a picture; b"" for anything but a 200 of at most `limit` bytes."""
+        req = urllib.request.Request(f"{self.url}{path}?{urlencode(params)}", headers={"Authorization": f"Bearer {self._key}"})
+        try:
+            with self._opener.open(req, timeout=timeout) as resp:
+                data = resp.read(limit + 1)
+                return resp.status, data if len(data) <= limit else b""
+        except urllib.error.HTTPError as exc:
+            return exc.code, b""
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
+            raise ServeError("Could not reach Cadence's search server. Is `cadence serve` running?", 502) from None
+
+    def send(self, path: str, headers: dict, length: int, chunks, timeout: float = 120) -> tuple[int, dict]:
+        """(status, JSON answer) of a POST whose body is `length` bytes from the iterable `chunks`, passed on as they come.
+        When serve answers before it has read them all, that answer counts. An error in `chunks` closes the connection, so
+        serve sees a body that ended early, and is raised."""
+        parts = urlsplit(self.url)
+        conn = (http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection)(parts.netloc, timeout=timeout)
+        try:
+            try:
+                conn.putrequest("POST", parts.path + path)
+                for k, v in {**headers, "Content-Length": str(length), "Authorization": f"Bearer {self._key}"}.items():
+                    conn.putheader(k, v)
+                conn.endheaders()
+            except (OSError, http.client.HTTPException):
+                raise ServeError("Could not reach Cadence's search server. Is `cadence serve` running?", 502) from None
+            for data in chunks:
+                try:
+                    conn.send(data)
+                except (BrokenPipeError, ConnectionResetError):
+                    break
+            try:
+                resp = conn.getresponse()
+                code, data = resp.status, _json(resp.read())
+            except (OSError, http.client.HTTPException):
+                raise ServeError("Cadence's search server stopped answering. Nothing was added.", 502) from None
+        finally:
+            conn.close()
+        if code == 401:
+            raise ServeError("Cadence's search server refused the request. Check CADENCE_API_KEY.", 502)
+        return code, data
 
     def _open(self, req, timeout: float) -> tuple[int, dict]:
         try:

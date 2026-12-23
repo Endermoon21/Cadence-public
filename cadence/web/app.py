@@ -1,11 +1,13 @@
 """FastAPI app for the koi-pond UI. Server-rendered Jinja; HTMX swaps fragments; no build step.
 
-The UI reads the ledger (opened read-only) and never starts a download: `fetch --execute` stays a CLI
-decision. The one thing it writes is which albums go on the player's card (POST /player/pick, same rules as
-`cadence card pick`); that needs a JSON body from this site and changes no file. Run it with `python -m cadence.web` (see __main__.py)."""
+The UI reads the ledger (opened read-only); downloads are `serve`'s to start, and are forwarded to it. What it writes itself are
+small choices: which albums and shows go on the player's card (POST /player/pick and /player/picks, same rules as `cadence card pick`),
+whom you follow and which releases to get on their day. Each needs a JSON body from this site and changes no file. Run it with `python -m cadence.web` (see __main__.py)."""
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
+import json
 import os
 import random
 import re
@@ -21,7 +23,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from cadence.web import artwork, cardsync, data, diagnostics
+from cadence.web import artwork, cardsync, data, diagnostics, feed, fold, isles, lossy as lossy_page, news, orbit, pods, wall
 from cadence.web.serve_link import ServeError, ServeLink
 from cadence.web.covers import cover
 
@@ -35,8 +37,21 @@ WISDOM = ["A tidy library is a pond with the lily pads in the right places.",
           "Lossless is a state of mind. Also a codec.",
           "If the water is still, the music is probably playing."]
 
-NAV = [("inbox", "/", "Inbox"), ("library", "/library", "Library"), ("add", "/add", "Add"),
-       ("activity", "/activity", "Activity"), ("player", "/player", "Player")]
+NAV = [("inbox", "/", "Home"), ("library", "/library", "Library"), ("add", "/add", "Add"),
+       ("activity", "/activity", "Activity"), ("player", "/player", "Player card"), ("podcasts", "/podcasts", "Podcasts")]
+
+
+LIBRARY_FILTERS = ("", "missing", "lossy", "unmatched", "review", "ambiguous")
+
+
+def asset_version() -> str:
+    """A short hash of the stylesheets and scripts. Pages ask for them with ?v=<this>, so a browser never lays out new
+    pages with the old files it kept."""
+    h = hashlib.sha1()
+    for f in sorted((HERE / "static").glob("*.*s*")):
+        if f.suffix in (".css", ".js"):
+            h.update(f.read_bytes())
+    return h.hexdigest()[:10]
 
 
 def ago(seconds) -> str:
@@ -49,6 +64,15 @@ def ago(seconds) -> str:
     if s < 86400:
         return f"{round(s / 3600)} h"
     return f"{round(s / 86400)} d"
+
+
+def day(date) -> str:
+    """'2026-12-17' as '17 Dec 2026'; anything that is not a full date is left as it is."""
+    try:
+        d = dt.date.fromisoformat(date or "")
+    except ValueError:
+        return date or ""
+    return f"{d.day} {d:%b %Y}"
 
 
 def short_ago(seconds) -> str:
@@ -88,12 +112,15 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
     templates.env.filters["ago"] = ago
     templates.env.filters["shq"] = data.shq
     templates.env.filters["short_ago"] = short_ago
+    templates.env.filters["day"] = day
     templates.env.filters["source_words"] = lambda s: data.SOURCE_WORDS.get(s, s or "an unknown source")
+    templates.env.globals["asset_v"] = asset_version()
     templates.env.globals["wisdom"] = lambda: random.choice(WISDOM)
 
     def render(request: Request, name: str, conn, active: str, status_code: int = 200, **ctx) -> HTMLResponse:
-        return templates.TemplateResponse(request, name, {"nav": NAV, "active": active, "status": data.status(conn),
-                                                          "ledger": conn is not None, "pondstate": data.pond_state(conn), "alerts": diagnostics.alerts(), **ctx},
+        needs = ctx.pop("needs", None)                  # what the bell in the top bar holds, on every page
+        return templates.TemplateResponse(request, name, {"nav": NAV, "active": active, "status": data.status(conn), "ledger": conn is not None,
+                                                          "needs": data.inbox(conn)["cards"] if needs is None else needs, "pondstate": data.pond_state(conn), "alerts": diagnostics.alerts(), **ctx},
                                           status_code=status_code)
 
     def with_conn(fn):
@@ -107,32 +134,125 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
 
     @app.get("/", response_class=HTMLResponse)
     def inbox(request: Request):
-        return with_conn(lambda c: render(request, "inbox.html", c, "inbox", inbox=data.inbox(c),
-                                          fresh=data.new_releases(c, days=30, limit=6)))
+        """The record: what is new, out, coming in and waiting for the card, drawn by horizon.js (see wall.home)."""
+        def go(c):
+            box = data.inbox(c)
+            return render(request, "inbox.html", c, "inbox", needs=box["cards"], totals=box["totals"], home=wall.home(c))
+        return with_conn(go)
 
     @app.get("/new", response_class=HTMLResponse)
-    def new(request: Request, show: str = "all", scope: str = "followed"):
+    def new(request: Request, show: str = "all", scope: str = "followed", view: str = ""):
+        """What came out and what is coming, drawn by focus.js from /api/new, or the same releases as a list (view=list)."""
         show = show if show in ("all", "missing", "upcoming") else "all"
+        scope = "all" if scope == "all" else "followed"
+        if view != "list":
+            return with_conn(lambda c: render(request, "focus.html" if c else "new.html", c, "inbox", show=show, scope=scope,
+                                              feed={"ledger": False}))
         return with_conn(lambda c: render(request, "new.html", c, "inbox", show=show,
                                           feed=data.new_releases(c, scope=scope, show=show)))
 
+    @app.get("/api/new")
+    def api_new(scope: str = "followed"):
+        """The releases of the last 90 days and the next 60 with what is yours of each (see news.feed)."""
+        return JSONResponse(with_conn(lambda c: news.feed(c, "all" if scope == "all" else "followed")), headers={"Cache-Control": "no-cache"})
+
+    @app.post("/new/{release_id:int}/wait")
+    async def new_wait(request: Request, release_id: int):
+        """Get this release on the day it comes out, or not after all: {"on": true}. `serve` does the getting (inbox/wish.py)."""
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+        if not isinstance(body.get("on"), bool):
+            return JSONResponse({"error": 'send {"on": true} or {"on": false}'}, status_code=400)
+
+        def go():
+            from cadence.inbox import wish
+            from cadence.ledger import db as ledger_db
+            if not Path(db_path).expanduser().is_file():
+                return JSONResponse({"error": "no ledger yet"}, status_code=409)
+            conn = ledger_db.connect(db_path)
+            try:
+                if not wish.ask(conn, release_id, body["on"]):
+                    return JSONResponse({"error": "no such album"}, status_code=404)
+                return JSONResponse({"wait": body["on"]})
+            finally:
+                conn.close()
+        return await run_in_threadpool(go)
+
+    @app.post("/new/{release_id:int}/get")
+    async def new_get(request: Request, release_id: int):
+        """Queue the missing songs of a release that is out (serve's /release/get)."""
+        _, refused = await _json_in(request)
+        return refused or await _forward("/release/get", {"release_id": release_id}, 20)
+
     @app.get("/library", response_class=HTMLResponse)
-    def library(request: Request, q: str = "", filter: str = "", sort: str = "name", view: str = "table"):
+    def library(request: Request, q: str = "", filter: str = "", sort: str = "name", view: str = ""):
+        """The wall of covers (drawn by wall.js from /api/wall), or the same artists as a table (view=table). The filters
+        that are jobs to do, not ways to browse, always open the table."""
+        filter = filter if filter in LIBRARY_FILTERS else ""
+        table = view == "table" or filter in ("unmatched", "review", "ambiguous") or sort in ("lossy", "unmatched")
+
         def go(c):
-            rows = data.library(c, q, filter, sort)
-            return render(request, "library.html", c, "library", rows=rows, q=q, filter=filter, sort=sort,
-                          view="grid" if view == "grid" else "table")
+            return render(request, "library.html", c, "library", rows=data.library(c, q, filter, sort) if table else [], q=q,
+                          filter=filter, sort=sort, view="table" if table or c is None else "wall", who=None, album=None, serve_ok=link is not None,
+                          plays=bool(c and data.artist_plays(c)))
         return with_conn(go)
 
     @app.get("/library/rows", response_class=HTMLResponse)
-    def library_rows(request: Request, q: str = "", filter: str = "", sort: str = "name", view: str = "table"):
-        """HTMX fragment: just the table body (or the covers, view=grid), so typing in the search box never reloads
-        the page."""
-        def go(c):
-            rows = data.library(c, q, filter, sort)
-            name = "_library_cards.html" if view == "grid" else "_library_rows.html"
-            return templates.TemplateResponse(request, name, {"rows": rows, "q": q})
-        return with_conn(go)
+    def library_rows(request: Request, q: str = "", filter: str = "", sort: str = "name"):
+        """HTMX fragment: just the table body, so typing in the search box never reloads the page."""
+        return with_conn(lambda c: templates.TemplateResponse(request, "_library_rows.html", {
+            "rows": data.library(c, q, filter, sort), "q": q, "filter": filter}))
+
+    walls: dict = {}                               # the last wall, kept until the ledger file changes
+
+    @app.get("/api/wall")
+    def api_wall(request: Request):
+        """Every artist with their songs, for the Library wall (see wall.artists). Kept in memory between ledger writes."""
+        def stamp():
+            out = []
+            for p in (Path(db_path), Path(f"{db_path}-wal")):
+                try:
+                    st = p.stat()
+                    out.append((st.st_mtime_ns, st.st_size))
+                except OSError:
+                    out.append(None)
+            return tuple(out)
+        now = stamp()
+        kept = walls.get("last")
+        if kept is None or kept[0] != now:
+            body = json.dumps(with_conn(wall.artists), ensure_ascii=False, separators=(",", ":")).encode()
+            kept = walls["last"] = (now, body, '"' + hashlib.sha1(body).hexdigest()[:16] + '"')
+        _, body, etag = kept
+        headers = {"Cache-Control": "no-cache", "ETag": etag}
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        return Response(body, media_type="application/json", headers=headers)
+
+    @app.get("/api/wall/find")
+    def api_wall_find(q: str = ""):
+        """Albums of yours whose name matches, for the Library's search (see wall.find)."""
+        return JSONResponse(with_conn(lambda c: wall.find(c, _clip(q))), headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/home")
+    def api_home():
+        """What rides the Home record, asked again while the page is open so a download moves along."""
+        return JSONResponse(with_conn(wall.home) or {}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/slskd")
+    def api_slskd():
+        """Whether Soulseek works right now, as `cadence serve` sees it: {"state": ready | not_ready | not_set_up | unknown}."""
+        state = "unknown"
+        if link is not None:
+            try:
+                code, out = link.get("/add/sources", timeout=25)
+                rows = out.get("sources") if code == 200 else None
+                row = next((r for r in rows or [] if isinstance(r, dict) and r.get("source") == "soulseek"), None)
+                if row and row.get("state") in ("ready", "not_ready", "not_set_up"):
+                    state = row["state"]
+            except ServeError:
+                pass
+        return JSONResponse({"state": state}, headers={"Cache-Control": "no-store"})
 
     @app.get("/library.csv")
     def library_csv(q: str = "", filter: str = "", sort: str = "name"):
@@ -191,15 +311,21 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
     def api_status():
         return with_conn(lambda c: JSONResponse(data.live_status(c), headers={"Cache-Control": "no-store"}))
 
+    lossy_keep: dict = {}                          # which release an album folder is, kept until files change
+
     @app.get("/lossy", response_class=HTMLResponse)
-    def lossy(request: Request):
-        return with_conn(lambda c: render(request, "lossy.html", c, "inbox", held=data.held(c)))
+    def lossy(request: Request, view: str = ""):
+        """The albums with lossy songs in them as covers in big squares, or every file with its fallback log (view=list)."""
+        if view == "list":
+            return with_conn(lambda c: render(request, "lossy_list.html", c, "", held=data.held(c)))
+        return with_conn(lambda c: render(request, "lossy.html", c, "", held=lossy_page.albums(c, lossy_keep)))
 
     @app.get("/diagnostics", response_class=HTMLResponse)
     def diag(request: Request):
         def go(c):
             d = diagnostics.collect(c, str(db_path))
-            return render(request, "diagnostics.html", c, "inbox", d=d, report=diagnostics.report_text(d))
+            d["health"] = diagnostics.health(d, data.status(c), link is not None)
+            return render(request, "diagnostics.html", c, "", d=d, report=diagnostics.report_text(d))
         return with_conn(go)
 
     @app.get("/diagnostics.txt")
@@ -215,7 +341,7 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         import uuid
         ref = uuid.uuid4().hex[:8]
         logging.getLogger("cadence.web").error("unhandled error %s on %s", ref, request.url.path, exc_info=exc)
-        return render(request, "error.html", None, "inbox", status_code=500, ref=ref, kind=type(exc).__name__)
+        return render(request, "error.html", None, "", status_code=500, ref=ref, kind=type(exc).__name__)
 
     def wants_page(request: Request) -> bool:
         """A browser asking for a page (not a static file, the JSON API or a script)."""
@@ -246,20 +372,67 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
 
     @app.get("/offline", response_class=HTMLResponse)
     def offline(request: Request):
-        return render(request, "offline.html", None, "inbox")
+        return render(request, "offline.html", None, "")
+
+    @app.get("/api/fold/{artist_id:int}")
+    def api_fold(artist_id: int, release: int = 0):
+        """An artist's releases with every song, for the fold (see fold.artist)."""
+        out = with_conn(lambda c: fold.artist(c, artist_id, release))
+        return JSONResponse(out or {"error": "no such artist"}, status_code=200 if out else 404, headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/fold/album/{release_id:int}")
+    def api_fold_album(release_id: int):
+        """What each song of one release is on disk: quality, size, where, and the files a Delete would move."""
+        out = with_conn(lambda c: fold.album(c, release_id))
+        return JSONResponse(out or {"error": "no such album"}, status_code=200 if out else 404, headers={"Cache-Control": "no-cache"})
+
+    @app.post("/artist/{artist_id:int}/follow")
+    async def follow(request: Request, artist_id: int):
+        """Follow an artist, or stop: {"on": true}. Following only decides whose new releases Home shows."""
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+        if not isinstance(body.get("on"), bool):
+            return JSONResponse({"error": 'send {"on": true} or {"on": false}'}, status_code=400)
+
+        def go():
+            from cadence.inbox import watch
+            from cadence.ledger import db as ledger_db
+            if not Path(db_path).expanduser().is_file():
+                return JSONResponse({"error": "no ledger yet"}, status_code=409)
+            conn = ledger_db.connect(db_path)
+            try:
+                if conn.execute("SELECT 1 FROM artist WHERE id = ?", (artist_id,)).fetchone() is None:
+                    return JSONResponse({"error": "no such artist"}, status_code=404)
+                watch.follow(conn, artist_id, body["on"])
+                return JSONResponse({"followed": body["on"]})
+            finally:
+                conn.close()
+        return await run_in_threadpool(go)
 
     @app.get("/artist/{artist_id}", response_class=HTMLResponse)
-    def artist(request: Request, artist_id: int):
+    def artist(request: Request, artist_id: int, view: str = ""):
+        """The fold (drawn by fold.js from /api/fold), or the same artist as lists (view=list)."""
         def go(c):
+            if view != "list":
+                row = c and c.execute("SELECT name FROM artist WHERE id = ?", (artist_id,)).fetchone()
+                if row:
+                    return render(request, "fold.html", c, "library", who={"artist": artist_id, "name": row["name"]}, album=None, serve_ok=link is not None)
             d = data.artist(c, artist_id)
             if d is None:
                 return render(request, "missing.html", c, "library", status_code=404)
-            return render(request, "artist.html", c, "library", a=d)
+            return render(request, "artist.html", c, "library", a=d,
+                          art=data.artist_art(c, artist_id).get(artist_id))
         return with_conn(go)
 
     @app.get("/album/{release_id:int}", response_class=HTMLResponse)
-    def album(request: Request, release_id: int):
+    def album(request: Request, release_id: int, view: str = ""):
+        """The artist's fold opened at this album, or the album as a table (view=list; also for a release the fold does not
+        show, such as a hidden one)."""
         def go(c):
+            held = fold.holds(c, release_id) if view != "list" else None
+            if held and held["own"]:
+                return render(request, "fold.html", c, "library", who=held, album={"id": release_id, "title": held["title"]}, serve_ok=link is not None)
             d = data.album(c, release_id)
             if d is None:
                 return render(request, "missing.html", c, "library", status_code=404)
@@ -277,10 +450,14 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         return q, artist, album
 
     @app.get("/add", response_class=HTMLResponse)
-    def add(request: Request, q: str = "", artist: str = "", album: str = ""):
-        """Add, first tab: find an album. Library matches render here; the catalogue ones come from /add/catalog."""
+    def add(request: Request, q: str = "", artist: str = "", album: str = "", view: str = ""):
+        """The orbit (drawn by orbit.js from /api/orbit/*), opened at a search, an artist or an album when the address names
+        one. view=list: the same search as a page of cards; library matches render here, the catalogue ones come from
+        /add/catalog."""
         q, artist, album = _find_args(q, artist, album)
         asked = bool(q or artist)
+        if view != "list":
+            return with_conn(lambda c: render(request, "orbit.html", c, "add", q=q, artist=artist, album=album, serve_ok=link is not None))
 
         def go(c):
             releases = data.find_releases(c, q, artist, album) if asked else []
@@ -329,6 +506,73 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         resp = templates.TemplateResponse(request, "_add_catalog.html", ctx)
         resp.headers["Cache-Control"] = "no-store"
         return resp
+
+    @app.get("/api/orbit/start")
+    def orbit_start():
+        """Before anything is typed: the picks (cadence/catalog/foryou.py) and albums you miss."""
+        return JSONResponse(with_conn(lambda c: {**orbit.picks(c), "gaps": orbit.gaps(c)}), headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/orbit/find")
+    def orbit_find(q: str = ""):
+        """The instant half of a search: what is in the ledger."""
+        q = _clip(q, 120)
+        return JSONResponse({"results": with_conn(lambda c: orbit.find(c, q))}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/orbit/artist")
+    def orbit_artist(name: str = ""):
+        """One of your artists with all their albums; {} for someone who is not yours."""
+        return JSONResponse(with_conn(lambda c: orbit.artist(c, _clip(name))) or {}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/orbit/album")
+    def orbit_album(artist: str = "", album: str = ""):
+        """One album as the ledger knows it; {} when it does not."""
+        return JSONResponse(with_conn(lambda c: orbit.album(c, _clip(artist), _clip(album))) or {}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/orbit/ask")
+    def orbit_ask(q: str = "", kind: str = "all", ref: str = "", quick: int = 0):
+        """The slower half, from the catalogues through `cadence serve`: artists and albums for a search (kind=all), or
+        everything by one artist (kind=releases, `ref` their Tidal id). `sources` says who answered: ask again while one is
+        late, busy or skipped. What turns out to be in the ledger comes back as the ledger's."""
+        q, kind = _clip(q, 120), kind if kind in ("all", "releases") else "all"
+        headers = {"Cache-Control": "no-store"}
+        if link is None or not q:
+            return JSONResponse({"results": [], "sources": {}, "off": link is None}, headers=headers)
+        try:
+            code, out = link.get("/suggest", {"kind": kind, "q": q, "artist": ref if ref.isdigit() else None, "limit": 40 if kind == "releases" else 24,
+                                              "quick": 1 if quick else None}, timeout=15)
+        except ServeError as exc:
+            code, out = 502, {"error": str(exc)}
+        if code != 200:
+            return JSONResponse({"results": [], "sources": {}, "error": _clip(str(out.get("error") or f"HTTP {code}"), 200)}, headers=headers)
+        rows = orbit.things(out.get("results"))
+        mine = with_conn(lambda c: orbit.known(c, rows))
+        return JSONResponse({"results": [mine.get(r["key"], r) for r in rows],
+                             "sources": {k: v for k, v in (out.get("sources") or {}).items() if isinstance(k, str) and isinstance(v, str)}}, headers=headers)
+
+    @app.post("/for-you/{action}")
+    async def for_you(request: Request, action: str):
+        """ "Not for me": dismiss {"pick": n} answers with the label that restore {"label": ...} takes back."""
+        if action not in ("dismiss", "restore"):
+            return JSONResponse({"error": "not found"}, status_code=404)
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+
+        def go():
+            from cadence.catalog import foryou
+            from cadence.ledger import db as ledger_db
+            if not Path(db_path).expanduser().is_file():
+                return JSONResponse({"error": "no ledger yet"}, status_code=409)
+            conn = ledger_db.connect(db_path)
+            try:
+                if action == "dismiss":
+                    label = foryou.dismiss(conn, body["pick"]) if type(body.get("pick")) is int else None
+                    return JSONResponse({"label": label}) if label else JSONResponse({"error": "That pick is gone."}, status_code=404)
+                ok = isinstance(body.get("label"), str) and foryou.restore(conn, body["label"])
+                return JSONResponse({"ok": True}) if ok else JSONResponse({"error": "There was nothing to take back."}, status_code=404)
+            finally:
+                conn.close()
+        return await run_in_threadpool(go)
 
     @app.get("/add/downloads", response_class=HTMLResponse)
     def add_downloads(request: Request):
@@ -504,7 +748,34 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         body, refused = await _json_in(request)
         if refused:
             return refused
-        return await _forward("/add/artist", {k: body[k] for k in ("tidal_id", "discography", "types") if k in body}, 30)
+        return await _forward("/add/artist", {k: body[k] for k in ("tidal_id", "discography", "types", "artist_id") if k in body}, 30)
+
+    @app.post("/add/artist/candidates")
+    async def add_artist_candidates(request: Request):
+        """Which Tidal artist one of yours could be, with what each released (serve asks Tidal about every one of them)."""
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+        return await _forward("/artist/candidates", {"artist_id": body.get("artist_id")}, 90)
+
+    @app.post("/add/artist/{action}")
+    async def add_artist_queue(request: Request, action: str):
+        """An artist of yours: what getting their missing albums would queue (preview), then queue it (queue, which serve
+        only does with confirm)."""
+        if action not in ("preview", "queue"):
+            return JSONResponse({"error": "not found"}, status_code=404)
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+        return await _forward(f"/artist/{action}", {k: body[k] for k in ("artist_id", "types", "confirm") if k in body}, 60)
+
+    @app.post("/add/tracks/{release_id:int}")
+    async def add_tracks(request: Request, release_id: int):
+        """Look a release's track list up on Tidal again, for one that came without (serve asks: one call)."""
+        _, refused = await _json_in(request)
+        if refused:
+            return refused
+        return await _forward("/release/tracks", {"release_id": release_id}, 60)
 
     @app.get("/add/artist/job/{jid:int}")
     async def add_artist_job(jid: int):
@@ -524,9 +795,30 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         return with_conn(go)
 
     @app.get("/activity", response_class=HTMLResponse)
-    def activity(request: Request):
-        return with_conn(lambda c: render(request, "activity.html", c, "activity", act=data.activity(c),
-                                          cs=data.card_session(c), ctx="activity"))
+    def activity(request: Request, view: str = ""):
+        """The wall of flaps (drawn by flaps.js from /api/activity), or the same downloads and the whole log as lists (view=list)."""
+        def go(c):
+            if c is None or view == "list":
+                return render(request, "activity.html", c, "activity", act=data.activity(c), cs=data.card_session(c), ctx="activity")
+            return render(request, "flaps.html", c, "activity", feed=feed.activity(c, feeds))
+        return with_conn(go)
+
+    feeds: dict = {}                               # which release each name and folder is, kept between answers
+
+    @app.get("/api/activity")
+    def api_activity(request: Request):
+        """What the Activity wall shows, asked again while the page is open (see feed.activity)."""
+        body = json.dumps(with_conn(lambda c: feed.activity(c, feeds)), ensure_ascii=False, separators=(",", ":")).encode()
+        etag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
+        headers = {"Cache-Control": "no-cache", "ETag": etag}
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        return Response(body, media_type="application/json", headers=headers)
+
+    @app.get("/api/activity/log")
+    def api_activity_log(job: int = 0, folder: str = ""):
+        """The log lines about one download or one album folder: "What happened"."""
+        return JSONResponse(with_conn(lambda c: feed.log(c, job, folder)), headers={"Cache-Control": "no-store"})
 
     @app.get("/activity/live", response_class=HTMLResponse)
     def activity_live(request: Request):
@@ -545,9 +837,125 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         return RedirectResponse(f"/artist/{aid}" if aid else "/library", status_code=303)
 
     @app.get("/player", response_class=HTMLResponse)
-    def player(request: Request):
-        return with_conn(lambda c: render(request, "player.html", c, "player", cards=data.card(c), pl=data.player(c),
-                                          cs=data.card_session(c), ctx="player"))
+    def player(request: Request, view: str = ""):
+        """The islands (drawn by isles.js from /api/player), or the same picks as a list of boxes to tick (view=list)."""
+        def go(c):
+            if c is None or view == "list":
+                return render(request, "player.html", c, "player", cards=data.card(c), pl=data.player(c), cs=data.card_session(c), ctx="player")
+            return render(request, "isles.html", c, "player")
+        return with_conn(go)
+
+    card_kept: dict = {}                           # which release each album folder is, kept until the files change
+
+    @app.get("/api/player")
+    def api_player(request: Request, have: str = ""):
+        """What the Player card page draws, asked again while it is open (see isles.card)."""
+        out = with_conn(lambda c: isles.card(c, card_kept, have))
+        if out is None:
+            return JSONResponse({"error": "no ledger yet"}, status_code=409)
+        body = json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode()
+        etag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
+        headers = {"Cache-Control": "no-cache", "ETag": etag}
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        return Response(body, media_type="application/json", headers=headers)
+
+    @app.post("/player/picks")
+    async def player_picks(request: Request):
+        """Several picks at once, or the last ones taken back: {"changes": [[scope, key, mode], ...]} or {"undo": [...]}, plus
+        "have" as in /api/player. Same guards and the same rules as /player/pick; the answer is the page's new data and,
+        after a change, `undo`: what to send to take it back."""
+        body, refused = await _json_in(request)
+        if refused is not None:
+            return refused
+
+        def go():
+            from cadence.card import picks
+            from cadence.ledger import db as ledger_db
+            if not Path(db_path).expanduser().is_file():
+                return JSONResponse({"error": "no ledger yet"}, status_code=409)
+            conn = ledger_db.connect(db_path)
+            try:
+                undo = None
+                if "undo" in body:
+                    picks.restore(conn, body["undo"])
+                else:
+                    rows = body.get("changes")
+                    if not isinstance(rows, list) or not all(isinstance(r, list) and len(r) == 3 and all(isinstance(v, str) for v in r) for r in rows):
+                        raise picks.PickError("changes must be a list of [scope, key, mode]")
+                    undo = picks.pick_many(conn, [tuple(r) for r in rows])
+                return JSONResponse({**(isles.card(conn, card_kept, str(body.get("have") or "")) or {}), "undo": undo})
+            except picks.PickError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=400)
+            finally:
+                conn.close()
+        return await run_in_threadpool(go)
+
+    @app.get("/podcasts", response_class=HTMLResponse)
+    def podcasts_page(request: Request, view: str = ""):
+        """The wave (drawn by wave.js from /api/podcasts), or the same shows and episodes as lists (view=list)."""
+        if view == "list":
+            return with_conn(lambda c: render(request, "podcasts.html", c, "podcasts", feed=pods.feed(c)))
+        return with_conn(lambda c: render(request, "wave.html", c, "podcasts"))
+
+    @app.get("/api/podcasts")
+    def api_podcasts(request: Request):
+        """Every show with its episodes and where it stands on the card (see pods.feed)."""
+        body = json.dumps(with_conn(pods.feed), ensure_ascii=False, separators=(",", ":")).encode()
+        etag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
+        headers = {"Cache-Control": "no-cache", "ETag": etag}
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        return Response(body, media_type="application/json", headers=headers)
+
+    @app.get("/api/podcasts/folders")
+    async def api_podcasts_folders():
+        """The folders in the podcasts folder that are not shows yet; serve looks, when the owner opens "Add a show"."""
+        return await _forward("/podcasts/data", None, 60, method="get")
+
+    @app.post("/podcasts/{action}")
+    async def podcasts_do(request: Request, action: str):
+        """add {"folder"}: make a folder a show; scan {}: register new files of the shows there are; upload: one audio file as
+        the raw body, passed on to serve as it comes in. The files are serve's to read, so it can take a few minutes."""
+        if action == "upload":
+            return await _podcast_upload(request)
+        if action not in ("add", "scan"):
+            return JSONResponse({"error": "not found"}, status_code=404)
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+        return await _forward(f"/podcasts/{action}", {"folder": body.get("folder")} if action == "add" else {}, 900)
+
+    async def _podcast_upload(request: Request) -> JSONResponse:
+        from urllib.parse import urlsplit
+
+        import anyio.from_thread
+        from starlette.requests import ClientDisconnect
+        origin, size = request.headers.get("origin"), (request.headers.get("content-length") or "").strip()
+        if request.headers.get("x-cadence-upload") != "1" or (origin is not None and urlsplit(origin).netloc != (request.headers.get("host") or "")):
+            return JSONResponse({"error": "cross-site request refused"}, status_code=403)
+        if link is None:
+            return await _forward("", {}, 0)               # says what is missing
+        if not (size.isascii() and size.isdigit()) or len(size) > 15:
+            return JSONResponse({"error": "Content-Length is required"}, status_code=411)
+        stream = request.stream()
+
+        async def piece() -> bytes | None:
+            return await anext(stream, None)
+
+        def chunks():
+            while (data := anyio.from_thread.run(piece)) is not None:
+                if data:
+                    yield data
+        try:
+            code, out = await run_in_threadpool(link.send, "/podcasts/upload", {
+                "Content-Type": "application/octet-stream", "X-Cadence-Upload": "1", "X-Filename": request.headers.get("x-filename") or "",
+                "X-Show": request.headers.get("x-show") or ""}, int(size), chunks())
+        except ServeError as exc:
+            code, out = exc.status, {"error": str(exc)}
+        except ClientDisconnect:                           # serve saw the body end early and threw the part away
+            return JSONResponse({"error": "cancelled"}, status_code=499)
+        return JSONResponse(out, status_code=code, headers={"Cache-Control": "no-store"})
 
     @app.get("/card/session/live", response_class=HTMLResponse)
     def card_session_live(request: Request, ctx: str = "activity"):
@@ -616,29 +1024,44 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
                 conn.close()
         return await run_in_threadpool(go)
 
+    no_art = Response("no art", status_code=404, media_type="text/plain",
+                      headers={"Cache-Control": "max-age=300", "X-Content-Type-Options": "nosniff"})
+
+    def _picture(request: Request, art, age: int = 604800) -> Response:
+        if art is artwork.BUSY:                   # not "no art": the browser should ask again soon, not remember a 404
+            return Response("busy, try again", status_code=503, media_type="text/plain",
+                            headers={"Cache-Control": "no-store", "Retry-After": "5", "X-Content-Type-Options": "nosniff"})
+        if art is None:
+            return no_art
+        etag = '"' + hashlib.sha1(art).hexdigest()[:16] + '"'
+        headers = {"Cache-Control": f"public, max-age={age}", "ETag": etag, "X-Content-Type-Options": "nosniff"}
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        kind = "image/jpeg" if art[:2] == b"\xff\xd8" else "image/png" if art[:4] == b"\x89PNG" else "image/webp"
+        return Response(art, media_type=kind, headers=headers)
+
     @app.get("/cover/{release_id}.jpg")
     def release_cover(request: Request, release_id: str):
         """Real album art for one release (Tidal's CDN, else the files you own); 404 keeps the page's sprite, 503 means busy."""
-        gone = Response("no art", status_code=404, media_type="text/plain",
-                        headers={"Cache-Control": "max-age=300", "X-Content-Type-Options": "nosniff"})
         if not re.fullmatch(r"[0-9]{1,12}", release_id):
-            return gone
+            return no_art
 
         def go(c):
             import requests
             return artwork.release_art(c, int(release_id), library=Path(lib_root) if lib_root else None,
                                        covers_dir=covers_dir, ffmpeg=shutil.which("ffmpeg"), http=art_http or requests)
-        art = with_conn(go)
-        if art is artwork.BUSY:                   # not "no art": the browser should ask again soon, not remember a 404
-            return Response("busy, try again", status_code=503, media_type="text/plain",
-                            headers={"Cache-Control": "no-store", "Retry-After": "5", "X-Content-Type-Options": "nosniff"})
-        if art is None:
-            return gone
-        etag = '"' + hashlib.sha1(art).hexdigest()[:16] + '"'
-        headers = {"Cache-Control": "public, max-age=604800", "ETag": etag, "X-Content-Type-Options": "nosniff"}
-        if request.headers.get("if-none-match") == etag:
-            return Response(status_code=304, headers=headers)
-        return Response(art, media_type="image/jpeg", headers=headers)
+        return _picture(request, with_conn(go))
+
+    @app.get("/cover/podcast/{show_id:int}.jpg")
+    def podcast_cover(request: Request, show_id: int):
+        """A podcast show's picture (see pods.art); 404 keeps the page's own drawing."""
+        return _picture(request, with_conn(lambda c: pods.art(c, show_id, db_path=db_path, covers_dir=covers_dir, link=link)), age=86400)
+
+    @app.get("/cover/{kind}/{ref}.jpg")
+    def remote_cover(request: Request, kind: str, ref: str):
+        """The picture of an album or artist you do not have, as the catalogues name it (see artwork.REMOTE)."""
+        import requests
+        return _picture(request, artwork.remote_art(kind, ref, covers_dir=covers_dir, http=art_http or requests))
 
     @app.get("/healthz")
     def healthz():

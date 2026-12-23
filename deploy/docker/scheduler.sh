@@ -4,8 +4,9 @@
 # on the next start), health every 15 minutes. A failed job is recorded and alerted like cadence-job.sh does; exit 3
 # (Tidal gate paused) and 4 (another fetch running) are normal and not alerted.
 #
-#   backup 03:15   scan --execute 03:45   watch 06:00   digest --send 08:00   health --send every 15 min
+#   backup 03:15   scan --execute 03:45   for-you --refresh 05:00   watch 06:00   digest --send 08:00   health --send every 15 min
 #
+# for-you only runs when CADENCE_LISTENBRAINZ_TOKEN is set (it picks new music from what you play; downloads nothing).
 # digest and health only run when CADENCE_NTFY_URL and CADENCE_NTFY_TOPIC are set (they have nowhere to send to).
 # Times follow the container's TZ (CADENCE_TZ in .env). Override a time with e.g. CADENCE_JOB_BACKUP_AT=0230;
 # set CADENCE_JOBS=off to make this container idle (jobs are then yours to schedule).
@@ -50,6 +51,7 @@ echo "scheduler: started ($(date '+%F %T %Z'))"
 while :; do
   daily backup  "${CADENCE_JOB_BACKUP_AT:-0315}"  backup
   daily scan    "${CADENCE_JOB_SCAN_AT:-0345}"    scan --execute
+  [ -n "${CADENCE_LISTENBRAINZ_TOKEN:-}" ] && daily for-you "${CADENCE_JOB_FOR_YOU_AT:-0500}" for-you --refresh
   daily watch   "${CADENCE_JOB_WATCH_AT:-0600}"   watch
   ntfy_on && daily digest "${CADENCE_JOB_DIGEST_AT:-0800}" digest --send
   ntfy_on && every_15_min

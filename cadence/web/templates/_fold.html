@@ -1,0 +1,42 @@
+{# An artist and their albums as one folded strip of covers. fold.js fills it in; the Library opens it over the wall of covers,
+   and /artist and /album have it as their page. #}
+{% from "_ui.html" import menu %}
+<div class="fold" data-fold data-serve="{{ 1 if serve_ok else 0 }}" tabindex="-1" {% if who %}data-artist="{{ who.artist }}"{% if album %} data-album="{{ album.id }}"{% endif %}{% else %}hidden{% endif %}>
+  <div class="fold-in">
+    <canvas class="fold-cv" aria-hidden="true"></canvas>
+    <div class="fold-hit" aria-hidden="true"></div>
+    <header class="fold-head">
+      <div class="fold-words"><h1 data-f="t">{{ (album.title if album else who.name) if who }}</h1><p data-f="k"></p>
+        <p class="fold-say"><span data-f="a" role="status"></span><button type="button" data-f="undo" hidden></button></p></div>
+      <div class="fold-side">
+        <div class="fold-btns">
+          <button class="btn ghost" type="button" data-f="back">&lt; Library</button>
+          <a class="btn" data-f="go" href="#" hidden></a>
+          <button class="btn gold" type="button" data-f="which" aria-expanded="false" hidden>Which artist?</button>
+          <button class="btn ghost" type="button" data-f="follow" aria-pressed="false" hidden>Follow</button>
+          {% call menu('<span class="fold-more">More</span><span class="fold-dots" aria-hidden="true">...</span>'|safe, 'btn ghost') %}
+            <a class="chip" data-m="another" href="#">Find another copy</a>
+            <a class="chip" data-m="hand" data-grab href="#" target="_blank" rel="noopener">Pick a copy by hand</a>
+            <button class="chip" type="button" data-m="copy">Copy the missing list</button>
+            <a class="chip" data-m="csv" href="#" download>Save the missing list (CSV)</a>
+            <a class="chip" data-m="list" href="#">Show as a plain list</a>
+            <hr data-m="line"><button class="chip" type="button" data-m="delete">Delete this album</button>
+          {% endcall %}
+        </div>
+        <div class="tri fold-show" role="group" aria-label="Which releases" data-f="show">
+          {% for key, label in [('all', 'All'), ('album', 'Albums'), ('ep', 'EPs<span class="fold-wide"> and singles</span>'|safe), ('miss', 'Missing')] %}<button type="button" data-show="{{ key }}" aria-pressed="{{ 'true' if key == 'all' else 'false' }}">{{ label }}<b></b></button>{% endfor %}
+        </div>
+      </div>
+    </header>
+    <ol class="fold-list" data-f="list"></ol>
+    <section class="plate fold-card" data-f="ask" aria-label="What to get" hidden>
+      <h2>What should come in?</h2>
+      <label class="tick"><input type="checkbox" data-kind="album" checked><span>Albums</span><b></b></label>
+      <label class="tick"><input type="checkbox" data-kind="ep"><span>EPs and singles</span><b></b></label>
+      <p data-f="size"></p>
+      <div class="fold-row"><button class="btn" type="button" data-f="yes"></button><button class="btn ghost" type="button" data-f="no">Cancel</button></div>
+    </section>
+    <section class="plate fold-card fold-which" data-f="who" aria-label="Which artist" hidden><h2>More than one artist has this name</h2><p></p><ul></ul></section>
+    <section class="plate fold-blank" data-f="blank" hidden><h2></h2><p></p><button class="btn ghost" type="button"></button></section>
+  </div>
+</div>

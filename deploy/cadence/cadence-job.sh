@@ -8,6 +8,7 @@
 #
 #   cadence-job.sh backup                    daily   (keeps the newest 14 in /app/data/backups)
 #   cadence-job.sh scan --execute            nightly (records files added by hand; the library is mounted read-only)
+#   cadence-job.sh for-you --refresh         daily   (picks new music from what you play; needs CADENCE_LISTENBRAINZ_TOKEN)
 #   cadence-job.sh watch                     daily   (offers new releases of followed artists; downloads nothing)
 #   cadence-job.sh digest --send             daily
 #   cadence-job.sh health --send             every 15 min (set CADENCE_HEALTH_URL in cadence.env to check serve)
