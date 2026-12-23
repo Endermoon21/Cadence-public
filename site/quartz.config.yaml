@@ -4,8 +4,8 @@ extends: default
 configuration:
   pageTitle: Cadence
   pageTitleSuffix: " · Cadence"
-  # only absolute links (link previews, sitemap) use this; set it to the site's Cloudflare host once it has one
-  baseUrl: cadence.invalid
+  # only absolute links (link previews, sitemap) use this
+  baseUrl: cadence.endershare.org
   analytics: null
   enablePopovers: true
   theme:
