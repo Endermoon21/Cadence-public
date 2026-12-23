@@ -53,8 +53,17 @@ def fold(s: str) -> str:
     return " ".join(s.split())
 
 
+def _symbols(s: str) -> str:
+    """What is left of a name made only of punctuation and symbols ("@", "!!!", "???"): NFKC, case-folded, with every
+    space, control and invisible character dropped. A name of nothing but invisible characters stays empty."""
+    s = unicodedata.normalize("NFKC", s.translate(_PRE)).casefold()
+    return "".join(c for c in s if unicodedata.category(c)[0] in "PSNL" or unicodedata.category(c) == "Mn")
+
+
 def norm_artist(name: str) -> str:
     n = fold(name)
+    if not n:  # an artist called "@" or "!!!": fold() drops every symbol, and an empty key means "no artist" to callers
+        return _symbols(name)
     return n[4:] if n.startswith("the ") else n
 
 

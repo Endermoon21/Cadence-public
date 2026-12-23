@@ -45,7 +45,7 @@ def events(conn, kind):
 
 def test_search_caps_results_drops_junk_and_marks_what_is_in_the_ledger(conn):
     refs = [ArtistRef(i, f"Band {i}") for i in range(2, 20)]
-    refs[1:1] = [ArtistRef(2, "Band 2 again"), ArtistRef(0, "zero id"), ArtistRef(30, "   "), ArtistRef(31, "!!!")]
+    refs[1:1] = [ArtistRef(2, "Band 2 again"), ArtistRef(0, "zero id"), ArtistRef(30, "   "), ArtistRef(31, "\u200b")]  # (a name of only invisible characters; "!!!" and "@" are real artists)
     ledger_artist(conn, "Band 3", tidal_id=3)
     found = add.search(conn, catalog(band=refs), "  band ")
     assert len(found) == add.MAX_RESULTS == 10
