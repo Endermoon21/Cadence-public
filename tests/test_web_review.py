@@ -58,7 +58,7 @@ def test_copied_commands_pass_the_artist_name_through_a_shell_literally(tmp_path
     path = _ledger(tmp_path, name)
     cl = TestClient(create_app(path))
     cmds = []
-    for url in ("/artist/1?view=list", "/lossy", "/activity?view=list"):
+    for url in ("/artist/1?view=list", "/lossy?view=list", "/activity?view=list"):
         r = cl.get(url)
         assert r.status_code == 200, url
         cmds += [c for c in _commands(r.text) if "--artist" in c]
@@ -256,7 +256,7 @@ def test_phones_reach_search_settings_and_the_shelf(tmp_path):
     top = page[page.index('<header class="top"'):page.index("</header>")]
     assert 'data-open="palette"' in top and 'data-open="settings"' in top and 'class="bell"' in top
     sheet = page[page.index('id="settings"'):page.index('id="shelf"')]
-    assert all(x in sheet for x in ('data-open="shelf"', 'data-open="help"', 'data-pref="quiet"', 'data-cycle="text"', "/diagnostics"))
+    assert all(x in sheet for x in ('data-open="shelf"', 'data-open="help"', 'data-pref="quiet"', 'data-text-size="larger"', "/diagnostics"))
     css = (STATIC / "app.css").read_text()
     assert ".tbl thead { display: none; }" in css
 
@@ -291,7 +291,7 @@ def test_lossy_wording_follows_the_sources_and_staging(tmp_path):
     home = cl.get("/").text
     assert "3 from your old library and 1 from Tidal" in home and "Tidal served these" not in home
     assert "paste a link" not in home
-    lossy = cl.get("/lossy").text
+    lossy = cl.get("/lossy?view=list").text
     assert "4 lossy files in your library: 3 from your old library and 1 from Tidal" in lossy
     assert "Tidal also served 2 tracks as AAC" in lossy and "from your old library</span>" in lossy and "asked for lossless" not in lossy
     assert "AWAY" not in home and "SEEN 2D AGO" in home and 'class="led warn">AWAY' not in home

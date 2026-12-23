@@ -1,7 +1,14 @@
 {% extends "base.html" %}
-{% from "_pond.html" import empty with context %}
-{% block title %}Not found · Cadence{% endblock %}
-{% block body %}<div class="content">
-<h1>Not found</h1>
-{% call empty("That fish got away", "pond") %}<p>There is nothing at this address. <a href="/library">Back to the library</a>, or press <kbd>Ctrl K</kbd> to jump to an artist.</p>{% endcall %}
-</div>{% endblock %}
+{% block title %}Not found &middot; Cadence{% endblock %}
+{% block bodyclass %}drawn plainpage hushpage{% endblock %}
+{% block scripts %}<script src="/static/look.js?v={{ asset_v }}" defer></script>
+<script src="/static/plain.js?v={{ asset_v }}" defer></script>{% endblock %}
+{% block body %}
+<canvas class="sky" aria-hidden="true"></canvas>
+<div class="pl hush">
+  <canvas data-hush="gone" aria-hidden="true"></canvas>
+  <section class="plate"><h1>That fish got away</h1>
+    <p>There is nothing at this address. It may have been removed, or the link has a typo.</p>
+    <div class="nr-acts"><a class="btn" href="/">Go home</a><button class="btn ghost js-only" type="button" data-open="palette" hidden>Search your library</button></div></section>
+</div>
+{% endblock %}

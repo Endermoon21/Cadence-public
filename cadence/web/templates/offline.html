@@ -1,9 +1,15 @@
 {% extends "base.html" %}
-{% from "_pond.html" import empty with context %}
 {% block title %}Offline &middot; Cadence{% endblock %}
+{% block bodyclass %}drawn plainpage hushpage{% endblock %}
+{% block scripts %}<script src="/static/look.js?v={{ asset_v }}" defer></script>
+<script src="/static/plain.js?v={{ asset_v }}" defer></script>{% endblock %}
 {% block body %}
-<div class="content">
-  <h1>Out of reach</h1>
-  {% call empty("The pond is out of reach", "sleepy") %}<p>This device cannot reach the Cadence server right now. Your ledger and library are untouched. Check that the server is running, then <a href="javascript:location.reload()">try again</a>.</p>{% endcall %}
+<canvas class="sky" aria-hidden="true"></canvas>
+<div class="pl hush">
+  <canvas data-hush="flat" aria-hidden="true"></canvas>
+  <section class="plate"><h1>Cadence is out of reach</h1>
+    <p>This device cannot reach the server. Your music is where it was. Check that the server is on and that you are on the same network.</p>
+    <p data-hush-say role="status"></p>
+    <div class="nr-acts"><button class="btn js-only" type="button" data-hush-try hidden>Try again</button></div></section>
 </div>
 {% endblock %}

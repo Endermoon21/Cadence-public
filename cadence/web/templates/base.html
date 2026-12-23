@@ -57,23 +57,21 @@
 </div>
 <dialog id="palette" class="sheet" aria-label="Search">
   <form method="dialog" class="sheet-in">
-    <label class="sr-only" for="pal-q">Go to a page or an artist</label>
-    <input id="pal-q" type="text" placeholder="Go to a page or an artist in your library" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="pal-list">
+    <label class="sr-only" for="pal-q">Find a page, an artist or an album</label>
+    <input id="pal-q" type="text" placeholder="Find a page, artist or album" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list">
     <ul id="pal-list" role="listbox"></ul>
-    <p class="label">Looking for something new? <a href="/add">Find it on Add</a>.</p>
   </form>
 </dialog>
 <dialog id="settings" class="sheet" aria-labelledby="set-h">
   <form method="dialog" class="sheet-in">
-    <div class="row-between"><h2 id="set-h">Settings</h2><span aria-hidden="true">{{ lily(2) }}</span></div>
+    <div class="row-between"><h2 id="set-h">Settings</h2></div>
     <div class="prefs">
-      <div class="pref"><span id="pf-text">Text size</span><button class="chip" type="button" data-cycle="text" aria-describedby="pf-text">normal</button></div>
-      <div class="pref"><span id="pf-quiet">Quiet pond<small>Stops every animation</small></span><button class="chip" type="button" data-pref="quiet" aria-pressed="false" aria-describedby="pf-quiet">off</button></div>
-      <div class="pref"><span id="pf-light">Pond light<small>Follows the clock, or stays at one time of day</small></span><button class="chip" type="button" data-cycle="light" aria-describedby="pf-light">auto</button></div>
-      <div class="pref"><span id="pf-sound">Pond sounds</span><button class="chip" type="button" data-pref="sound" aria-pressed="false" aria-describedby="pf-sound">off</button></div>
-      <div class="pref"><span id="pf-shelf">Command shelf<small>Commands you set aside to run yourself</small></span><button class="chip" type="button" data-open="shelf" aria-describedby="pf-shelf">Open<b data-shelf-count>0</b></button></div>
-      <div class="pref"><span id="pf-keys">Keyboard shortcuts</span><button class="chip" type="button" data-open="help" aria-describedby="pf-keys">Show</button></div>
-      <div class="pref"><span id="pf-diag">Diagnostics<small>What is installed, recent problems, a report to share</small></span><a class="chip" href="/diagnostics" aria-describedby="pf-diag">Open</a></div>
+      <div class="pref"><span id="pf-text">Text size</span><div class="tri" role="group" aria-labelledby="pf-text"><button type="button" data-text-size="normal" aria-pressed="true">Normal</button><button type="button" data-text-size="large" aria-pressed="false">Large</button><button type="button" data-text-size="larger" aria-pressed="false">Larger</button></div></div>
+      <div class="pref"><span id="pf-quiet">Quiet pond<small>Stops every animation</small></span><button class="sw" type="button" data-pref="quiet" aria-pressed="false" aria-labelledby="pf-quiet"></button></div>
+      <div class="pref"><span id="pf-sound">Pond sounds<small>A soft plip when you press a button</small></span><button class="sw" type="button" data-pref="sound" aria-pressed="false" aria-labelledby="pf-sound"></button></div>
+      <button class="pref go" type="button" data-open="shelf"><span>Command shelf<small>Commands you set aside to run yourself</small></span><b data-shelf-count>0</b></button>
+      <button class="pref go" type="button" data-open="help"><span>Keyboard shortcuts</span></button>
+      <a class="pref go" href="/diagnostics"><span>Diagnostics<small>What works right now, recent problems, a report to share</small></span></a>
     </div>
     {{ statuslines(status) }}
     <button class="btn ghost" value="close">Close</button>
@@ -90,9 +88,9 @@
 </dialog>
 <dialog id="help" class="sheet" aria-label="Keyboard shortcuts">
   <form method="dialog" class="sheet-in">
-    <div class="row-between"><h2>Keyboard shortcuts</h2><span aria-hidden="true">{{ tape(2, playing=False) }}</span></div>
+    <div class="row-between"><h2>Keyboard shortcuts</h2></div>
     <dl class="keys">
-      <dt><kbd>Ctrl K</kbd> or <kbd>/</kbd></dt><dd>Search: go to a page or an artist</dd>
+      <dt><kbd>Ctrl K</kbd> or <kbd>/</kbd></dt><dd>Search: a page, an artist or an album</dd>
       <dt><kbd>b</kbd></dt><dd>What needs you</dd>
       <dt><kbd>g</kbd> then <kbd>i</kbd></dt><dd>Home</dd>
       <dt><kbd>g</kbd> then <kbd>l</kbd></dt><dd>Library</dd>

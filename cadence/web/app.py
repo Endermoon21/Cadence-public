@@ -23,7 +23,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from cadence.web import artwork, cardsync, data, diagnostics, feed, fold, isles, news, orbit, pods, wall
+from cadence.web import artwork, cardsync, data, diagnostics, feed, fold, isles, lossy as lossy_page, news, orbit, pods, wall
 from cadence.web.serve_link import ServeError, ServeLink
 from cadence.web.covers import cover
 
@@ -311,15 +311,21 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
     def api_status():
         return with_conn(lambda c: JSONResponse(data.live_status(c), headers={"Cache-Control": "no-store"}))
 
+    lossy_keep: dict = {}                          # which release an album folder is, kept until files change
+
     @app.get("/lossy", response_class=HTMLResponse)
-    def lossy(request: Request):
-        return with_conn(lambda c: render(request, "lossy.html", c, "inbox", held=data.held(c)))
+    def lossy(request: Request, view: str = ""):
+        """The albums with lossy songs in them as covers in big squares, or every file with its fallback log (view=list)."""
+        if view == "list":
+            return with_conn(lambda c: render(request, "lossy_list.html", c, "", held=data.held(c)))
+        return with_conn(lambda c: render(request, "lossy.html", c, "", held=lossy_page.albums(c, lossy_keep)))
 
     @app.get("/diagnostics", response_class=HTMLResponse)
     def diag(request: Request):
         def go(c):
             d = diagnostics.collect(c, str(db_path))
-            return render(request, "diagnostics.html", c, "inbox", d=d, report=diagnostics.report_text(d))
+            d["health"] = diagnostics.health(d, data.status(c), link is not None)
+            return render(request, "diagnostics.html", c, "", d=d, report=diagnostics.report_text(d))
         return with_conn(go)
 
     @app.get("/diagnostics.txt")
@@ -335,7 +341,7 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         import uuid
         ref = uuid.uuid4().hex[:8]
         logging.getLogger("cadence.web").error("unhandled error %s on %s", ref, request.url.path, exc_info=exc)
-        return render(request, "error.html", None, "inbox", status_code=500, ref=ref, kind=type(exc).__name__)
+        return render(request, "error.html", None, "", status_code=500, ref=ref, kind=type(exc).__name__)
 
     def wants_page(request: Request) -> bool:
         """A browser asking for a page (not a static file, the JSON API or a script)."""
@@ -366,7 +372,7 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
 
     @app.get("/offline", response_class=HTMLResponse)
     def offline(request: Request):
-        return render(request, "offline.html", None, "inbox")
+        return render(request, "offline.html", None, "")
 
     @app.get("/api/fold/{artist_id:int}")
     def api_fold(artist_id: int, release: int = 0):

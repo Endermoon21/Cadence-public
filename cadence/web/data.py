@@ -756,11 +756,15 @@ def card_session(conn: sqlite3.Connection | None) -> dict | None:
 
 
 def artist_index(conn: sqlite3.Connection | None) -> list[dict]:
-    """Small list for the command palette: id, name, and how much is missing."""
+    """Small list for the search (Ctrl K): id, name, how much is missing, and a release whose cover stands for them."""
     if conn is None:
         return []
+    try:
+        art = dict(conn.execute("SELECT artist_id, MAX(id) FROM release WHERE cover IS NOT NULL GROUP BY artist_id").fetchall())
+    except sqlite3.Error:
+        art = {}
     return [{"id": r["artist_id"], "name": r["artist"], "owned": r["recordings_owned"],
-             "total": r["recordings_total"], "missing": r["missing"]} for r in report.library_summary(conn)]
+             "total": r["recordings_total"], "missing": r["missing"], "cover": art.get(r["artist_id"], 0)} for r in report.library_summary(conn)]
 
 
 def random_artist(conn: sqlite3.Connection | None) -> int | None:

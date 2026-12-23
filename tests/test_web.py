@@ -125,7 +125,7 @@ def test_pond_markup_and_engine_assets(seeded):
     assert 'id="lily-tpl"' in html and "pond-engine.js" in html
     eng = c.get("/static/pond-engine.js")
     assert eng.status_code == 200 and "CadencePond" in eng.text
-    assert 'id="settings"' in html and 'data-cycle="light"' in html   # the pond light is in Settings
+    assert 'id="settings"' in html and "hourNow" in eng.text          # the light on the pond follows the clock
 
 
 def _pond_ledger(path, rows):
@@ -186,7 +186,7 @@ def test_activity_stages_held_page_and_helpers(tmp_path):
     act = cl.get("/activity?view=list").text
     assert 'class="steps"' in act and "Copy retry" in act and 'data-copy="cadence fetch --artist &#39;Bo&#39;"' in act
     assert "--execute" not in act
-    held = cl.get("/lossy")
+    held = cl.get("/lossy?view=list")
     assert held.status_code == 200 and "Held as lossy" in held.text and "--fallback orpheus" in held.text and "--execute" not in held.text
     st = cl.get("/api/status").json()
     assert st["running"] == 1 and "attention" in st

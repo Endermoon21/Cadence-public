@@ -25,7 +25,6 @@
   // Light through the day: [hour, r, g, b, alpha]. The pond stays a night pond at heart.
   var LIGHT = [[0, 20, 30, 80, 0.10], [5, 40, 50, 110, 0.10], [7, 255, 170, 140, 0.14], [10, 190, 255, 235, 0.09],
                [15, 190, 255, 235, 0.09], [18, 255, 150, 90, 0.16], [20, 30, 40, 100, 0.10], [24, 20, 30, 80, 0.10]];
-  var LIGHT_HOUR = { dawn: 7, day: 12, dusk: 18.5, night: 23 };
 
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
   function lerp(a, b, t) { return a + (b - a) * t; }
@@ -82,8 +81,6 @@
   var CAUSTIC = null, DITHER = null;
 
   function hourNow() {
-    var pref = store('cadence.light'), h = LIGHT_HOUR[pref];
-    if (h !== undefined) return h;
     var q = /[?&]hour=(\d+(\.\d+)?)/.exec(location.search); if (q) return parseFloat(q[1]);
     var d = new Date(); return d.getHours() + d.getMinutes() / 60;
   }

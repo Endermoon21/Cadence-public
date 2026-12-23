@@ -61,7 +61,7 @@
     }
     var many = e.target.closest('[data-shelf-many]');
     if (many) { var l = many.dataset.shelfMany.split('\n').filter(Boolean), cur = items(), added = 0; l.forEach(function (c) { if (!/--execute/.test(c) && cur.indexOf(c) < 0) { cur.push(c); added++; } }); save(cur); toast(added ? 'Put ' + added + ' on the shelf.' : 'Already on the shelf.'); return; }
-    var o = e.target.closest('[data-open="shelf"], #pal-list a[href="#shelf"]');
+    var o = e.target.closest('[data-open="shelf"]');
     if (o) { e.preventDefault(); var p = $('#palette'); if (p && p.open) p.close(); drawShelf(); shelf && shelf.showModal && shelf.showModal(); return; }
     var u = e.target.closest('[data-unshelf]'); if (u) { e.preventDefault(); var a2 = items(); a2.splice(+u.dataset.unshelf, 1); save(a2); return; }
     if (e.target.closest('[data-shelf-clear]')) { e.preventDefault(); save([]); return; }
@@ -74,12 +74,10 @@
   drawShelf();
 
   // ---- text size -------------------------------------------------------------------------------------------------
-  var SIZES = ['normal', 'large', 'larger'];
-  function syncText() { var v = store('cadence.text') || 'normal'; $$('[data-cycle="text"]').forEach(function (b) { b.textContent = v; }); }
+  function syncText() { var v = store('cadence.text') || 'normal'; $$('[data-text-size]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.textSize === v ? 'true' : 'false'); }); }
   document.addEventListener('click', function (e) {
-    var b = e.target.closest('[data-cycle="text"]'); if (!b) return;
-    var cur = store('cadence.text') || 'normal', next = SIZES[(SIZES.indexOf(cur) + 1) % SIZES.length];
-    store('cadence.text', next); document.documentElement.dataset.text = next === 'normal' ? '' : next; syncText();
+    var b = e.target.closest('[data-text-size]'); if (!b) return;
+    var v = b.dataset.textSize; store('cadence.text', v); document.documentElement.dataset.text = v === 'normal' ? '' : v; syncText(); window.dispatchEvent(new Event('resize'));
   });
   syncText();
 
@@ -240,7 +238,7 @@
   topBtn.addEventListener('click', function () { window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' }); var m = $('#main'); if (m) m.focus({ preventScroll: true }); });
 
   // ---- f: filter whatever is on the page (rows, cards, tracks) by typing; Esc puts everything back --------------------
-  var FIND = '.content .tracks li:not(.dayhead):not(.note), .content tbody tr, .content .release, .content article.card, .content .todo > li, .content .shelf-list li';
+  var FIND = '.content .tracks li:not(.dayhead):not(.note), .content tbody tr, .content .release, .content article.card, .content .todo > li, .content .shelf-list li, .pl .tracks li, .sq > li';
   var bar2 = null;
   function applyFind() {
     if (!bar2) return; var term = $('input', bar2).value.trim().toLowerCase(), all = $$(FIND), shown = 0;

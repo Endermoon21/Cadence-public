@@ -1,46 +1,47 @@
 {% extends "base.html" %}
-{% from "_pond.html" import empty with context %}
-{% from "_sprites.html" import koi with context %}
+{% from "_ui.html" import menu %}
 {% block title %}Held as lossy &middot; Cadence{% endblock %}
+{% block bodyclass %}drawn plainpage{% endblock %}
+{% block scripts %}<script src="/static/look.js?v={{ asset_v }}" defer></script>
+<script src="/static/plain.js?v={{ asset_v }}" defer></script>{% endblock %}
 {% block body %}
-<div class="content">
-  <div class="row-between"><h1>Held as lossy</h1><span aria-hidden="true">{{ koi(2, 'showa', wag=True) }}</span></div>
-  <p class="lede">Deleted files go to the Trash and can be restored. <a href="http://{{ request.url.hostname }}:8765/lossy">Delete files</a> &middot; <a href="http://{{ request.url.hostname }}:8765/trash">Trash</a></p>
-  {% if not held.ledger %}
-    {% call empty("The pond is empty", "pond") %}<p>No ledger yet. Run <code>cadence init</code> first.</p>{% endcall %}
-  {% elif not held.artists %}
-    {% if held.staged %}
-    {% call empty("No lossy files in the library", "sleepy") %}<p>Tidal served {{ held.staged }} track{{ '' if held.staged == 1 else 's' }} as AAC during fetches. {{ 'It waits' if held.staged == 1 else 'They wait' }} in staging, outside the library, until a lossless copy turns up; the fetch events on <a href="/activity">Activity</a> name each one.</p>{% endcall %}
-    {% else %}
-    {% call empty("All lossless", "sleepy") %}<p>Nothing is held back. Every file in the library is lossless.</p>{% endcall %}
-    {% endif %}
+{% set s = held.albums %}
+<canvas class="sky" aria-hidden="true"></canvas>
+<div class="pl">
+  <header class="nr-head">
+    <div class="nr-words"><h1>Held as lossy</h1>
+      {% if s %}<p>{{ '{:,}'.format(held.files) }} song{{ '' if held.files == 1 else 's' }} on {{ '{:,}'.format(s|length) }} album{{ '' if s|length == 1 else 's' }} {{ 'is' if held.files == 1 else 'are' }} {{ held.kinds }}. The bigger the squares, the lower the quality.</p>
+      {% else %}<p>{{ 'Nothing is held back.' if held.ledger else 'Nothing here yet.' }}</p>{% endif %}</div>
+    {% if held.ledger %}
+    <div class="nr-tools pl-tools">
+      {% if s|length > 1 %}<div class="tri js-only" role="group" aria-label="Order" data-order hidden><button type="button" data-by="low" aria-pressed="true">Lowest</button><button type="button" data-by="many" aria-pressed="false">Most songs</button><button type="button" data-by="az" aria-pressed="false">A to Z</button></div>{% endif %}
+      {% call menu('More', 'btn ghost') %}
+        <a class="chip" href="/lossy?view=list">Show every file</a>
+        <a class="chip" href="http://{{ request.url.hostname }}:8765/lossy">Delete lossy files</a>
+        <a class="chip" href="http://{{ request.url.hostname }}:8765/trash">Open the Trash</a>
+      {% endcall %}
+    </div>{% endif %}
+  </header>
+  {% if s %}
+  <ul class="sq" aria-label="Albums with lossy songs">
+    {% for a in s %}
+    <li data-low="{{ loop.index0 }}" data-many="{{ a.lossy }}" data-az="{{ a.artist }} {{ a.title }}">
+      {% set href = '/album/%d' % a.id if a.id else '/artist/%d' % a.artist_id if a.artist_id else '' %}
+      <{{ 'a href="%s"'|safe|format(href) if href else 'div' }} data-jk>
+        <canvas width="120" height="120" data-cover="{{ a.id }}" data-seed="{{ a.id or loop.index * 31 }}" data-blocks="{{ a.blocks }}" aria-hidden="true"></canvas>
+        <b>{{ a.title }}</b><span>{{ a.artist }}</span>
+        <span class="sq-n">{% if a.lossy == a.songs %}{{ 'All %d songs'|format(a.songs) if a.songs > 1 else '1 song' }}{% else %}{{ a.lossy }} of {{ a.songs }} songs{% endif %}, {{ a.kind }}{% if a.kbps %} {{ a.kbps }}{% endif %}</span>
+      </{{ 'a' if href else 'div' }}>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="pl-foot">Open an album to look for a lossless copy. {{ held.origin|capitalize if held.origin and not held.origin[0].isdigit() else held.origin }}.
+    {% if held.staged %}{{ held.staged }} more song{{ '' if held.staged == 1 else 's' }} came from Tidal as AAC and {{ 'waits' if held.staged == 1 else 'wait' }} outside your library until a lossless copy turns up.{% endif %}</p>
   {% else %}
-  <p class="lede">{{ held.files }} lossy file{{ '' if held.files == 1 else 's' }} in your library: {{ held.origin }}. Cadence is lossless-only unless you ask for a lossy quality, so it holds back a lossy fetch instead of placing it{% if held.staged %}; Tidal also served {{ held.staged }} track{{ '' if held.staged == 1 else 's' }} as AAC during fetches, and {{ 'that waits' if held.staged == 1 else 'those wait' }} in staging, outside the library{% endif %}. Below is what the ledger knows about each file and any fallback attempts that mention it. A dry run shows what the fallbacks would do; nothing changes until you decide to run it for real yourself.</p>
-  {% for g in held.artists %}
-  {% set cmd = 'cadence fetch --artist ' ~ (g.artist|shq) ~ ' --fallback orpheus --fallback soulseek' %}
-  <section class="stack" aria-labelledby="h{{ loop.index }}">
-    <div class="row-between"><h2 id="h{{ loop.index }}">{% if g.artist_id %}<a href="/artist/{{ g.artist_id }}" data-jk>{{ g.artist }}</a>{% else %}{{ g.artist }}{% endif %} <span class="label">{{ g.files|length }} lossy</span></h2>
-      <div class="chips"><button class="chip notch" type="button" data-copy="{{ cmd }}">Copy dry-run</button><button class="chip notch" type="button" data-shelf="{{ cmd }}">Add to shelf</button></div></div>
-    <div class="tblwrap notch"><ul class="tracks held">
-      {% for f in g.files %}
-      <li>
-        <span class="badge notch b-lossy">{{ (f.got or f.codec or 'lossy')|upper }}</span>
-        <span class="path grow"><span>{{ f.title or f.path.rsplit('/', 1)[-1] }}</span><span class="label">{{ f.path }}</span>
-          <span class="label">{% if f.asked %}asked for {{ f.asked }}{% if f.got %}, got {{ f.got }}{% endif %}{% else %}from {{ f.source|source_words }}{% endif %}{% if f.bitrate %} &middot; {{ (f.bitrate / 1000)|round|int }} kbps{% endif %}</span></span>
-        <span class="tries">
-          {% if f.jobs %}{% for j in f.jobs %}<span class="badge notch {{ 'b-owned' if j.state == 'done' else 'b-lossy' if j.state == 'failed' else 'b-unknown' }}" title="{{ j.target }}">fallback {{ j.state }}{% if j.attempts > 1 %} &times;{{ j.attempts }}{% endif %}</span>{% endfor %}
-          {% else %}<span class="label">no fallback tried yet</span>{% endif %}
-        </span>
-      </li>
-      {% if f.notes %}<li class="note">{% for e in f.notes %}<span class="label"><time datetime="{{ e.at }}">{{ e.at[5:16] }}</time> {{ e.message }}</span>{% endfor %}</li>{% endif %}
-      {% endfor %}
-    </ul></div>
-  </section>
-  {% endfor %}
-  {% if held.events %}
-  <h2>Fallback log</h2>
-  <div class="tblwrap notch"><ul class="tracks log">{% for e in held.events %}<li><time datetime="{{ e.at }}" title="{{ e.at }} UTC">{{ e.at[5:16] }}</time><span>{{ e.message }}{% if e.subject %} <span class="label">{{ e.subject }}</span>{% endif %}</span></li>{% endfor %}</ul></div>
-  {% endif %}
+  <section class="plate pl-say"><h2>{{ 'Everything is lossless' if held.ledger else 'No library yet' }}</h2>
+    {% if not held.ledger %}<p>Run <code>cadence init</code> first.</p>
+    {% elif held.staged %}<p>{{ held.staged }} song{{ '' if held.staged == 1 else 's' }} came from Tidal as AAC and {{ 'waits' if held.staged == 1 else 'wait' }} outside your library until a lossless copy turns up. <a href="/activity?view=list">Activity</a> names each one.</p>
+    {% else %}<p>There is no lossy song in your library.</p>{% endif %}</section>
   {% endif %}
 </div>
 {% endblock %}
