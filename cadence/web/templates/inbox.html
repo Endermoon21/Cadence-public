@@ -21,18 +21,19 @@
     <button class="btn ghost" type="button" data-h-prev aria-label="Back">&lt;<span>&nbsp;Back</span></button>
     <a class="btn" data-h-go href="/library">Open library</a><button class="btn" type="button" data-h-sync hidden></button>
     <button class="btn ghost" type="button" data-h-next aria-label="Next"><span>Next&nbsp;</span>&gt;</button>
+    <button class="home-no" type="button" data-h-no hidden>Not for me</button>
   </div>
   <div class="home-stage" data-h-stage><div class="sleeves"></div></div>
   <canvas class="rim" aria-hidden="true"></canvas>
   <div role="tablist" aria-label="What rides the record">
-    {% for t in ['New', 'Releases', 'Coming in', 'Card'] %}<button type="button" role="tab" aria-selected="{{ 'true' if loop.first else 'false' }}"><b>{{ t }}</b><span></span></button>{% endfor %}
+    {% for t in ['New', 'For you', 'Releases', 'Coming in', 'Card'] %}<button type="button" role="tab" aria-selected="{{ 'true' if loop.first else 'false' }}"><b>{{ t }}</b><span></span></button>{% endfor %}
   </div>
   <p class="home-foot" data-h-foot><span data-h-sum>{{ '{:,}'.format(totals.files) }} song{{ '' if totals.files == 1 else 's' }} by {{ '{:,}'.format(totals.artists) }} artist{{ '' if totals.artists == 1 else 's' }}.<span data-h-sk></span></span><a href="/new" data-h-all hidden>See every new release</a></p>
 </div>
 <script type="application/json" id="home-data">{{ home|tojson }}</script>
 <noscript><div class="content">
   <p class="lede">The record needs JavaScript. Here is what rides it.</p>
-  {% for title, rows in [('New', home.new), ('Releases', home.releases), ('Coming in', home.coming), ('Card', home.card.albums)] if rows %}
+  {% for title, rows in [('New', home.new), ('For you', home.for_you.picks), ('Releases', home.releases), ('Coming in', home.coming), ('Card', home.card.albums)] if rows %}
   <section class="stack"><h2>{{ title }}</h2><ul>{% for r in rows %}<li>{% if r.id %}<a href="/album/{{ r.id }}">{{ r.title }}</a>{% else %}{{ r.title }}{% endif %}, {{ r.artist }}</li>{% endfor %}</ul></section>
   {% endfor %}
 </div></noscript>

@@ -120,6 +120,22 @@ def _date(v) -> str | None:
     return v.strftime("%Y-%m-%d") if hasattr(v, "strftime") else str(v)[:10]
 
 
+def _found_albums(albums) -> list[ReleaseDTO]:
+    """ReleaseDTOs from tidalapi Album objects (search results); one without a usable id or name is left out, not an error."""
+    out = []
+    for a in albums or []:
+        try:
+            out.append(ReleaseDTO(
+                tidal_id=int(a.id), title=a.name, version=getattr(a, "version", None) or None,
+                type=base.release_type(getattr(a, "type", None)), release_date=_date(getattr(a, "release_date", None)),
+                explicit=_opt_bool(getattr(a, "explicit", None)), num_tracks=_num_tracks(getattr(a, "num_tracks", None)),
+                upc=_upc(getattr(a, "upc", None)), available=_opt_bool(getattr(a, "available", None)),
+                artists=_refs(getattr(a, "artists", None)), cover=_cover(getattr(a, "cover", None))))
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return out
+
+
 def _upc(v) -> str | None:
     s = str(v).strip() if v is not None else ""
     return s if s and s != "-1" else None
@@ -222,24 +238,20 @@ class TidalCatalog:
         if hit:
             return hit
 
-        def fetch() -> list[ReleaseDTO]:
-            res = base.gated_call(self, self.session.search, query, models=[tidalapi.album.Album], limit=limit)
-            out = []
-            for a in res["albums"]:
-                try:
-                    out.append(ReleaseDTO(
-                        tidal_id=int(a.id), title=a.name, version=getattr(a, "version", None) or None,
-                        type=base.release_type(getattr(a, "type", None)), release_date=_date(getattr(a, "release_date", None)),
-                        explicit=_opt_bool(getattr(a, "explicit", None)), num_tracks=_num_tracks(getattr(a, "num_tracks", None)),
-                        upc=_upc(getattr(a, "upc", None)), available=_opt_bool(getattr(a, "available", None)),
-                        artists=_refs(getattr(a, "artists", None)), cover=None))
-                except (TypeError, ValueError, AttributeError):
-                    continue  # an album without a usable id or name is left out, not an error
-            return out
-        value = fetch()
+        res = base.gated_call(self, self.session.search, query, models=[tidalapi.album.Album], limit=limit)
+        value = _found_albums(res["albums"])
         if value and self.write_cache:  # an empty answer may be a hiccup: never kept
             self.cache.put(key, value)
         return value
+
+    def search_all(self, query: str, limit: int = 15) -> tuple[list[dict], list[ReleaseDTO]]:
+        """Artists ({id, name, picture: an image uuid or None}) and albums for one question, in one call. Not kept in the
+        ledger's cache: the caller remembers its answers (catalog/suggest.py)."""
+        res = base.gated_call(self, self.session.search, query, models=[tidalapi.artist.Artist, tidalapi.album.Album], limit=limit)
+        nobody = getattr(tidalapi.artist, "DEFAULT_ARTIST_IMG", None)      # what tidalapi fills in when there is no photo
+        people = [{"id": ref.id, "name": ref.name, "picture": _cover(pic) if (pic := getattr(a, "picture", None)) != nobody else None}
+                  for a in res["artists"] for ref in _refs([a])]
+        return people, _found_albums(res["albums"])
 
     def artist_releases(self, tidal_artist_id: int) -> list[ReleaseDTO]:
         def fetch() -> list[ReleaseDTO]:

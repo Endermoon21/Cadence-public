@@ -169,7 +169,7 @@ def test_library_sorts_aligns_and_adds_chips(seeded):
     html = c.get("/library?sort=lossy").text
     assert 'aria-sort="descending"' in html and 'class="pct"' in html and 'data-label="Lossy"' in html
     assert c.get("/library/rows?sort=unmatched").status_code == 200
-    assert "Cast a line" in c.get("/add").text and "Cast a line" not in c.get("/add?q=a").text
+    assert "Cast a line" in c.get("/add?view=list").text and "Cast a line" not in c.get("/add?view=list&q=a").text
 
 
 def test_activity_stages_held_page_and_helpers(tmp_path):
@@ -321,19 +321,19 @@ class _FakeServe:
 
 def test_find_an_album_is_the_first_page_of_add_with_library_groups(seeded):
     c = TestClient(create_app(seeded, serve_link=None))
-    html = c.get("/add").text
+    html = c.get("/add?view=list").text
     assert 'aria-current="page">' in html and "Find an album" in html and "Add an artist" in html
     assert 'role="combobox"' in html and 'data-suggest="album"' in html and "/static/add.js" in html
-    html = c.get("/add", params={"q": "beta"}).text
+    html = c.get("/add", params={"view": "list", "q": "beta"}).text
     assert "Results for" in html and "Beta" in html and 'href="/album/' in html
     assert "1 editions" not in html                                   # editions fold into one card per artist
-    html = c.get("/add", params={"artist": "Artist 2", "album": "Gamma"}).text
+    html = c.get("/add", params={"view": "list", "artist": "Artist 2", "album": "Gamma"}).text
     assert "Artist 2 – Gamma" in html and "exact album" in html and "Beta" not in html.split("Results for")[1]
-    html = c.get("/add", params={"artist": "Artist 2"}).text          # an artist pick: their albums and their page
+    html = c.get("/add", params={"view": "list", "artist": "Artist 2"}).text          # an artist pick: their albums and their page
     assert "Open artist page" in html and "Alpha" in html
-    html = c.get("/add", params={"artist": "Nobody Here"}).text
+    html = c.get("/add", params={"view": "list", "artist": "Nobody Here"}).text
     assert "NOT IN YOUR LIBRARY YET" in html and "/add/artist?q=Nobody%20Here" in html
-    assert "cannot ask the catalogues yet" in c.get("/add", params={"q": "zzzz-nothing"}).text
+    assert "cannot ask the catalogues yet" in c.get("/add", params={"view": "list", "q": "zzzz-nothing"}).text
 
 
 def test_library_suggestions_are_instant_and_read_only(seeded):
@@ -392,7 +392,7 @@ def test_add_downloads_strip_shows_the_download_line(tmp_path):
     conn.execute("INSERT INTO job(kind, target, stage, state) VALUES ('fetch', 'Neil Young - Harvest', 'downloading 3/10', 'running')")
     conn.execute("INSERT INTO job(kind, target, stage, state) VALUES ('fetch', 'Joni Mitchell - Blue', 'waiting in line (#1)', 'queued')")
     conn.commit()
-    html = c.get("/add").text
+    html = c.get("/add?view=list").text
     assert "DOWNLOADS" in html and "1 running" in html and "1 waiting" in html and "Neil Young - Harvest" in html
     assert 'aria-valuenow="30"' in html and 'data-cancel-job="' in html and 'hx-trigger="every 4s"' in html
 

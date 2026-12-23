@@ -23,7 +23,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from cadence.web import artwork, cardsync, data, diagnostics, feed, isles, wall
+from cadence.web import artwork, cardsync, data, diagnostics, feed, isles, orbit, wall
 from cadence.web.serve_link import ServeError, ServeLink
 from cadence.web.covers import cover
 
@@ -358,10 +358,14 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         return q, artist, album
 
     @app.get("/add", response_class=HTMLResponse)
-    def add(request: Request, q: str = "", artist: str = "", album: str = ""):
-        """Add, first tab: find an album. Library matches render here; the catalogue ones come from /add/catalog."""
+    def add(request: Request, q: str = "", artist: str = "", album: str = "", view: str = ""):
+        """The orbit (drawn by orbit.js from /api/orbit/*), opened at a search, an artist or an album when the address names
+        one. view=list: the same search as a page of cards; library matches render here, the catalogue ones come from
+        /add/catalog."""
         q, artist, album = _find_args(q, artist, album)
         asked = bool(q or artist)
+        if view != "list":
+            return with_conn(lambda c: render(request, "orbit.html", c, "add", q=q, artist=artist, album=album, serve_ok=link is not None))
 
         def go(c):
             releases = data.find_releases(c, q, artist, album) if asked else []
@@ -410,6 +414,73 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         resp = templates.TemplateResponse(request, "_add_catalog.html", ctx)
         resp.headers["Cache-Control"] = "no-store"
         return resp
+
+    @app.get("/api/orbit/start")
+    def orbit_start():
+        """Before anything is typed: the picks (cadence/catalog/foryou.py) and albums you miss."""
+        return JSONResponse(with_conn(lambda c: {**orbit.picks(c), "gaps": orbit.gaps(c)}), headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/orbit/find")
+    def orbit_find(q: str = ""):
+        """The instant half of a search: what is in the ledger."""
+        q = _clip(q, 120)
+        return JSONResponse({"results": with_conn(lambda c: orbit.find(c, q))}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/orbit/artist")
+    def orbit_artist(name: str = ""):
+        """One of your artists with all their albums; {} for someone who is not yours."""
+        return JSONResponse(with_conn(lambda c: orbit.artist(c, _clip(name))) or {}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/orbit/album")
+    def orbit_album(artist: str = "", album: str = ""):
+        """One album as the ledger knows it; {} when it does not."""
+        return JSONResponse(with_conn(lambda c: orbit.album(c, _clip(artist), _clip(album))) or {}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/orbit/ask")
+    def orbit_ask(q: str = "", kind: str = "all", ref: str = "", quick: int = 0):
+        """The slower half, from the catalogues through `cadence serve`: artists and albums for a search (kind=all), or
+        everything by one artist (kind=releases, `ref` their Tidal id). `sources` says who answered: ask again while one is
+        late, busy or skipped. What turns out to be in the ledger comes back as the ledger's."""
+        q, kind = _clip(q, 120), kind if kind in ("all", "releases") else "all"
+        headers = {"Cache-Control": "no-store"}
+        if link is None or not q:
+            return JSONResponse({"results": [], "sources": {}, "off": link is None}, headers=headers)
+        try:
+            code, out = link.get("/suggest", {"kind": kind, "q": q, "artist": ref if ref.isdigit() else None, "limit": 40 if kind == "releases" else 24,
+                                              "quick": 1 if quick else None}, timeout=15)
+        except ServeError as exc:
+            code, out = 502, {"error": str(exc)}
+        if code != 200:
+            return JSONResponse({"results": [], "sources": {}, "error": _clip(str(out.get("error") or f"HTTP {code}"), 200)}, headers=headers)
+        rows = orbit.things(out.get("results"))
+        mine = with_conn(lambda c: orbit.known(c, rows))
+        return JSONResponse({"results": [mine.get(r["key"], r) for r in rows],
+                             "sources": {k: v for k, v in (out.get("sources") or {}).items() if isinstance(k, str) and isinstance(v, str)}}, headers=headers)
+
+    @app.post("/for-you/{action}")
+    async def for_you(request: Request, action: str):
+        """ "Not for me": dismiss {"pick": n} answers with the label that restore {"label": ...} takes back."""
+        if action not in ("dismiss", "restore"):
+            return JSONResponse({"error": "not found"}, status_code=404)
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+
+        def go():
+            from cadence.catalog import foryou
+            from cadence.ledger import db as ledger_db
+            if not Path(db_path).expanduser().is_file():
+                return JSONResponse({"error": "no ledger yet"}, status_code=409)
+            conn = ledger_db.connect(db_path)
+            try:
+                if action == "dismiss":
+                    label = foryou.dismiss(conn, body["pick"]) if type(body.get("pick")) is int else None
+                    return JSONResponse({"label": label}) if label else JSONResponse({"error": "That pick is gone."}, status_code=404)
+                ok = isinstance(body.get("label"), str) and foryou.restore(conn, body["label"])
+                return JSONResponse({"ok": True}) if ok else JSONResponse({"error": "There was nothing to take back."}, status_code=404)
+            finally:
+                conn.close()
+        return await run_in_threadpool(go)
 
     @app.get("/add/downloads", response_class=HTMLResponse)
     def add_downloads(request: Request):
@@ -586,6 +657,17 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         if refused:
             return refused
         return await _forward("/add/artist", {k: body[k] for k in ("tidal_id", "discography", "types") if k in body}, 30)
+
+    @app.post("/add/artist/{action}")
+    async def add_artist_queue(request: Request, action: str):
+        """An artist of yours: what getting their missing albums would queue (preview), then queue it (queue, which serve
+        only does with confirm)."""
+        if action not in ("preview", "queue"):
+            return JSONResponse({"error": "not found"}, status_code=404)
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+        return await _forward(f"/artist/{action}", {k: body[k] for k in ("artist_id", "types", "confirm") if k in body}, 60)
 
     @app.get("/add/artist/job/{jid:int}")
     async def add_artist_job(jid: int):
@@ -768,29 +850,38 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
                 conn.close()
         return await run_in_threadpool(go)
 
-    @app.get("/cover/{release_id}.jpg")
-    def release_cover(request: Request, release_id: str):
-        """Real album art for one release (Tidal's CDN, else the files you own); 404 keeps the page's sprite, 503 means busy."""
-        gone = Response("no art", status_code=404, media_type="text/plain",
-                        headers={"Cache-Control": "max-age=300", "X-Content-Type-Options": "nosniff"})
-        if not re.fullmatch(r"[0-9]{1,12}", release_id):
-            return gone
+    no_art = Response("no art", status_code=404, media_type="text/plain",
+                      headers={"Cache-Control": "max-age=300", "X-Content-Type-Options": "nosniff"})
 
-        def go(c):
-            import requests
-            return artwork.release_art(c, int(release_id), library=Path(lib_root) if lib_root else None,
-                                       covers_dir=covers_dir, ffmpeg=shutil.which("ffmpeg"), http=art_http or requests)
-        art = with_conn(go)
+    def _picture(request: Request, art) -> Response:
         if art is artwork.BUSY:                   # not "no art": the browser should ask again soon, not remember a 404
             return Response("busy, try again", status_code=503, media_type="text/plain",
                             headers={"Cache-Control": "no-store", "Retry-After": "5", "X-Content-Type-Options": "nosniff"})
         if art is None:
-            return gone
+            return no_art
         etag = '"' + hashlib.sha1(art).hexdigest()[:16] + '"'
         headers = {"Cache-Control": "public, max-age=604800", "ETag": etag, "X-Content-Type-Options": "nosniff"}
         if request.headers.get("if-none-match") == etag:
             return Response(status_code=304, headers=headers)
         return Response(art, media_type="image/jpeg", headers=headers)
+
+    @app.get("/cover/{release_id}.jpg")
+    def release_cover(request: Request, release_id: str):
+        """Real album art for one release (Tidal's CDN, else the files you own); 404 keeps the page's sprite, 503 means busy."""
+        if not re.fullmatch(r"[0-9]{1,12}", release_id):
+            return no_art
+
+        def go(c):
+            import requests
+            return artwork.release_art(c, int(release_id), library=Path(lib_root) if lib_root else None,
+                                       covers_dir=covers_dir, ffmpeg=shutil.which("ffmpeg"), http=art_http or requests)
+        return _picture(request, with_conn(go))
+
+    @app.get("/cover/{kind}/{ref}.jpg")
+    def remote_cover(request: Request, kind: str, ref: str):
+        """The picture of an album or artist you do not have, as the catalogues name it (see artwork.REMOTE)."""
+        import requests
+        return _picture(request, artwork.remote_art(kind, ref, covers_dir=covers_dir, http=art_http or requests))
 
     @app.get("/healthz")
     def healthz():

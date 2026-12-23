@@ -12,7 +12,7 @@
 
   {% include "_add_downloads.html" %}
 
-  <nav class="crumbs label" aria-label="Back"><a href="/add?{{ ('artist=' ~ (artist|urlencode) ~ '&album=' ~ (album|urlencode)) if artist else ('q=' ~ (q|urlencode)) }}">&larr; All results for {{ shown }}</a></nav>
+  <nav class="crumbs label" aria-label="Back"><a href="/add?{{ ('artist=' ~ (artist|urlencode) ~ '&album=' ~ (album|urlencode)) if artist else ('q=' ~ (q|urlencode)) }}&amp;view=list">&larr; All results for {{ shown }}</a></nav>
 
   <section class="albumhead notch bevel" aria-labelledby="al-title">
     <div class="cover notch unowned" aria-hidden="true">{{ ((artist or '') ~ ' ' ~ (album or q))|cover(0, 0) }}</div>

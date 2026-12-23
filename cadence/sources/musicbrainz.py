@@ -200,7 +200,7 @@ class MusicBrainz:
         return out
 
     def search_releases(self, query: str, *, artist: str | None = None, album: str | None = None) -> list[dict]:
-        """[{mbid, title, artist, date, type, score, track_count}] in MusicBrainz's own order (best first). With both an
+        """[{mbid, group, title, artist, date, type, score, track_count}] in MusicBrainz's own order (best first). With both an
         artist and an album the search is `release:(album) AND artist:(artist)`; with free text it is `release:(text) OR
         artist:(text)`, so "neil young harvest" can match the artist as well as the title. Specials are escaped and operator
         words made plain. An empty answer is not cached (it may be a hiccup)."""
@@ -225,7 +225,7 @@ class MusicBrainz:
             out.append({"mbid": r["id"], "title": r.get("title") or "", "date": r.get("date") or "",
                         "artist": "".join((c.get("name") or "") + (c.get("joinphrase") or "") for c in credit),
                         "artists": [(c.get("artist") or {}).get("name") or c.get("name") or "" for c in credit],
-                        "type": (r.get("release-group") or {}).get("primary-type") or "",
+                        "type": (r.get("release-group") or {}).get("primary-type") or "", "group": (r.get("release-group") or {}).get("id") or "",
                         "score": int(r.get("score", 0)), "track_count": r.get("track-count")})
         if out:
             self._store(key, out)

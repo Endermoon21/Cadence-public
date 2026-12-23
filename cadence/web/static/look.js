@@ -91,7 +91,7 @@
     return make(ix, colours, counts);
   }
 
-  const covers = new Map(), sketches = new Map(), wanted = new Map(), arrived = [];
+  const covers = new Map(), sketches = new Map(), wanted = new Map(), none = new Set(), arrived = [];
   let busy = 0, waitUntil = 0, seen = 0;
   const listeners = [], tell = id => listeners.forEach(f => f(id));
   const cv = document.createElement('canvas'); cv.width = cv.height = N;
@@ -108,7 +108,8 @@
     wanted.delete(id); if (at < seen - 90) { fetchNext(); return; }
     busy++; covers.set(id, null);
     fetch('/cover/' + id + '.jpg').then(r => {
-      if (r.status === 503) { const s = parseInt(r.headers.get('Retry-After'), 10) || 5; covers.delete(id); waitUntil = performance.now() + s * 1000; if (still) setTimeout(tell, s * 1000 + 50); return; }
+      if (r.status === 503) { const s = parseInt(r.headers.get('Retry-After'), 10) || 5; covers.delete(id); waitUntil = performance.now() + s * 1000; setTimeout(tell, s * 1000 + 50, id); return; }
+      if (r.status === 404) { none.add(id); if (none.size > 3000) none.clear(); tell(id); return; }
       if (r.ok) return r.blob().then(b => createImageBitmap(b)).then(b => { arrived.push([id, b]); if (still) develop(); });
     }).catch(() => {}).then(() => { busy--; fetchNext(); });
     fetchNext();
@@ -127,6 +128,8 @@
     if (c === undefined) wanted.set(id, seen);
     return null;
   }
+  // the first of several pictures that there is; the next one is only asked for when the one before turned out not to exist
+  function first(ids) { for (const id of ids) { if (id && !none.has(id)) return art(id); } return null; }
   // the cover of a release; `seed` picks the stand-in picture until (or unless) there is real art
   function cover(id, seed) {
     const c = art(id); if (c) return c;
@@ -186,5 +189,5 @@
     const x = c.getContext('2d'); x.setTransform(z, 0, 0, z, 0, 0); x.clearRect(0, 0, w, h); x.imageSmoothingEnabled = false; x.z = z; return x;
   }
 
-  window.Look = { N, BAYER, SIN, clamp, pack, still, cover, art, onCover: f => listeners.push(f), Sky, run, sharp, songs: n => n.toLocaleString('en') + (n === 1 ? ' song' : ' songs') };
+  window.Look = { N, BAYER, SIN, clamp, pack, still, cover, art, first, onCover: f => listeners.push(f), Sky, run, sharp, songs: n => n.toLocaleString('en') + (n === 1 ? ' song' : ' songs') };
 })();

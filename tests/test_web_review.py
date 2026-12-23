@@ -207,7 +207,7 @@ def test_the_wall_is_only_sent_again_when_the_ledger_changed(tmp_path):
     assert again.status_code == 200 and "Someone else entirely" in again.text
 
 
-def test_home_puts_four_groups_on_the_record(tmp_path):
+def test_home_puts_five_groups_on_the_record(tmp_path):
     path = _ledger(tmp_path, "Bo")
     c = sqlite3.connect(path)
     rid, title = c.execute("SELECT id, title FROM release WHERE artist_id = 1 AND role = 'own' AND hidden_reason IS NULL").fetchone()
@@ -225,7 +225,7 @@ def test_home_puts_four_groups_on_the_record(tmp_path):
     assert home["releases"] == [] and home["card"]["known"] is False and home["card"]["albums"] == []
     page = cl.get("/").text
     assert "data-home" in page and "/static/horizon.js" in page and 'id="home-data"' in page
-    assert page.count('role="tab"') == 4
+    assert page.count('role="tab"') == 5
     assert f'<a href="/album/{home["new"][0]["id"]}">' in page[page.index("<noscript><div"):]      # the same albums without JavaScript
 
 

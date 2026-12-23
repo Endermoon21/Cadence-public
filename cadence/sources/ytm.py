@@ -78,6 +78,12 @@ def _artists(raw) -> list[dict]:
     return [{"name": a.get("name") if isinstance(a.get("name"), str) else ""} for a in raw if isinstance(a, dict)]
 
 
+def _thumb(raw) -> str | None:
+    """The address of the last (largest) thumbnail YouTube listed."""
+    last = raw[-1] if isinstance(raw, list) and raw else None
+    return last["url"] if isinstance(last, dict) and isinstance(last.get("url"), str) else None
+
+
 def _key(query: str) -> str:
     """Cache key of a query: its folded text, or (for a query with no letters or digits at all) a hash of the raw
     text, so '!!! ???' and '### @@@' do not share one entry."""
@@ -140,7 +146,7 @@ class YtmClient:
                 pass
 
     def search_albums(self, query: str, limit: int = SEARCH_LIMIT) -> list[dict]:
-        """[{browseId, title, year, type, artists: [{name}]}] in YouTube's order. The cache key has no limit; the
+        """[{browseId, title, year, type, artists: [{name}], thumb}] in YouTube's order (thumb: a picture's address). The cache key has no limit; the
         list is cut to `limit` on the way out."""
         key = f"ytm:search:{_key(query)}"
         hit = self._cached(key)
@@ -148,7 +154,7 @@ class YtmClient:
             return hit[:limit]
         found = self._call(f"album search '{query}'", lambda yt: yt.search(query, filter="albums", limit=limit))
         out = [{"browseId": h.get("browseId"), "title": h.get("title") or "", "year": h.get("year"),
-                "type": h.get("type"), "artists": _artists(h.get("artists"))}
+                "type": h.get("type"), "artists": _artists(h.get("artists")), "thumb": _thumb(h.get("thumbnails"))}
                for h in (found if isinstance(found, list) else []) if isinstance(h, dict) and h.get("browseId")]
         if out:                  # an empty answer may be a hiccup: never keep it for 30 days
             self._store(key, out)

@@ -122,10 +122,75 @@ def test_musicbrainz_fetcher_waits_on_the_shared_throttle_only_for_real_calls():
 
     closed = []
     fetch = suggest.musicbrainz_fetcher(lambda: (FakeMB(), lambda: closed.append(1)), throttle)
-    assert fetch("album", "harvest", None, 9.0) == [{"title": "Harvest", "artist": "Neil Young", "year": "1972", "type": "Album"}]
+    assert fetch("album", "harvest", None, 9.0) == [{"title": "Harvest", "artist": "Neil Young", "year": "1972", "type": "Album",
+                                                       "art": None}]
     assert waits == [9.0]
     assert fetch("artist", "neil", None, 9.0)[0] == {"name": "Neil Young", "detail": "Canadian musician, CA"}
     assert waits == [9.0] and closed == [1, 1]           # a cached-style call (no _get) never waits
+
+
+U1, U2 = "0a1b2c3d-0000-4000-8000-00000000000a", "0a1b2c3d-0000-4000-8000-00000000000b"
+
+
+def test_a_picture_is_only_ever_an_id_and_never_an_address():
+    assert suggest.picture("t", U1.upper()) == f"t/{U1}" and suggest.picture("g", U2) == f"g/{U2}"
+    assert suggest.picture("ytm", "https://lh3.googleusercontent.com/AbC_-0123456789xyz=w226-h226-l90-rj") == "y/AbC_-0123456789xyz"
+    for bad in (None, "", "../../etc", U1 + "/x", 7):
+        assert suggest.picture("t", bad) is None
+    for bad in (None, "https://evil.example/AbC_-0123456789xyz=w1", "http://lh3.googleusercontent.com/AbC_-0123456789xyz=w1",
+                "https://lh3.googleusercontent.com/a/../b=w1"):
+        assert suggest.picture("ytm", bad) is None
+
+
+def test_one_question_for_everything_gives_artists_then_albums_with_their_pictures():
+    from cadence.sources.base import ArtistRef, ReleaseDTO
+
+    class Cat:
+        def search_all(self, q):
+            return ([{"id": 7, "name": "Low", "picture": U1}],
+                    [ReleaseDTO(9, "Hey What", None, "ALBUM", "2021-09-10", None, 10, None, True, (ArtistRef(7, "Low"),), cover=U2)])
+
+        def artist_releases(self, ref):
+            own, guest = (ArtistRef(7, "Low"),), (ArtistRef(8, "Various"), ArtistRef(7, "Low"))
+            return [ReleaseDTO(9, "Hey What", None, "ALBUM", "2021-09-10", None, 10, None, True, own, cover=U2),
+                    ReleaseDTO(3, "I Could Live in Hope", None, "ALBUM", "1994-02-18", None, 11, None, True, own),
+                    ReleaseDTO(4, "Some Sampler", None, "COMPILATION", "1999-01-01", None, 20, None, True, guest)]
+
+        def search_artists(self, q):
+            return [ArtistRef(7, "Low"), ArtistRef(70, "Lowell")]
+
+    fetch = suggest.tidal_fetcher(lambda: (Cat(), lambda: None))
+    s = Suggester({"tidal": fetch, "musicbrainz": lambda *a: [{"title": "Hey What", "artist": "Low", "art": suggest.picture("g", U1)}]})
+    rows = s.suggest("all", "low")[1]["results"]
+    assert [(r["kind"], r.get("name") or r["title"]) for r in rows] == [("artist", "Low"), ("album", "Hey What")]
+    assert rows[0]["tidal_id"] == 7 and rows[0]["art"] == [f"t/{U1}"] and rows[1]["art"] == [f"t/{U2}", f"g/{U1}"]
+    # everything by one artist, oldest first, without the samplers they are only a guest on; with or without Tidal's id
+    for ref in ("7", None):
+        rows = Suggester({"tidal": fetch}).suggest("releases", "Low", artist=ref, limit=40)[1]["results"]
+        assert [r["title"] for r in rows] == ["I Could Live in Hope", "Hey What"]
+
+
+def test_asking_again_only_asks_the_sources_that_had_not_answered():
+    gate, asked = threading.Event(), []
+
+    def quick(*a):
+        asked.append("quick")
+        return [{"title": "Blue", "artist": "Joni Mitchell"}]
+
+    def slow(*a):
+        asked.append("slow")
+        gate.wait(5)
+        return [{"title": "Blue Moon", "artist": "X"}]
+
+    s = Suggester({"tidal": quick, "ytm": slow}, budget=0.2)
+    assert s.suggest("album", "blue")[1]["sources"] == {"tidal": "ok", "ytm": "late"}
+    gate.set()
+    for _ in range(100):
+        if ("album", "blue", "", "ytm") in s._parts:
+            break
+        time.sleep(0.02)
+    again = s.suggest("album", "blue", limit=24)[1]             # the late answer was kept, and Tidal is not asked twice
+    assert again["sources"] == {"tidal": "ok", "ytm": "ok"} and len(again["results"]) == 2 and asked == ["quick", "slow"]
 
 
 def test_serve_get_suggest_needs_the_key_and_answers_json(tmp_path):

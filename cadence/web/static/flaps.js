@@ -179,7 +179,7 @@
   }
 
   // ---- the words beside it ---------------------------------------------------------------------------------------
-  const get = i => '/add/album?artist=' + encodeURIComponent(i.artist) + '&album=' + encodeURIComponent(i.title);
+  const get = i => '/add?artist=' + encodeURIComponent(i.artist) + '&album=' + encodeURIComponent(i.title);
   function state(i) {
     if (i === card) return i.status;
     const have = i.got + ' of ' + some(i.n, i.unit);

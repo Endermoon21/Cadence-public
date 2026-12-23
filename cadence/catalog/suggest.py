@@ -6,8 +6,12 @@ typing, so every source runs in its own thread and the answer goes out after `bu
 source that was late keeps filling its own cache, so the next keystroke usually finds it there.
 
 Each source is a fetcher, `fetch(kind, q, artist) -> [hit]`, built and run in the worker thread (a ledger connection
-belongs to one thread). An album hit is {title, artist, year, type}; an artist hit is {name, detail}. The sources are
-polite: MusicBrainz and YouTube Music share one throttle each across all requests (a fetcher calls `wait()` before each
+belongs to one thread). An album hit is {title, artist, year, type}; an artist hit is {name, detail}; either may name its
+picture (`art`, see `picture`), and Tidal's say their `tidal_id`. Four kinds of question:
+  album, artist   names for the type-ahead
+  all             both at once, for the orbit on the Add page (one Tidal call instead of two)
+  releases        everything by one artist (q is the name, `artist` their Tidal id when it is known)
+The sources are polite: MusicBrainz and YouTube Music share one throttle each across all requests (a fetcher calls `wait()` before each
 real network call), and Tidal is asked at most once every TIDAL_EVERY_S, through its gate as always."""
 from __future__ import annotations
 
@@ -21,14 +25,27 @@ from cadence.catalog.ytm_match import norm, sim
 from cadence.fetch.plan import strip_markers
 from cadence.identity.normalize import fold, norm_artist
 
-KINDS = ("album", "artist")
+KINDS = ("album", "artist", "all", "releases")
 MAX_Q = 120
-LIMIT, MAX_LIMIT = 8, 24
+LIMIT, MAX_LIMIT = 8, 60
 BUDGET_S, MAX_BUDGET_S = 2.5, 8.0
 TIDAL_EVERY_S = 2.0
 MEMO_TTL_S, MEMO_MAX = 600, 300
 MAX_IN_FLIGHT = 4
 SOURCE_ORDER = ("tidal", "musicbrainz", "ytm")
+_PICTURE = re.compile(r"[tgm]/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[yz]/[A-Za-z0-9_-]{16,250}")
+_THUMB = re.compile(r"https://(lh3|yt3)\.googleusercontent\.com/([A-Za-z0-9_-]{16,250})(?:=|$)")
+
+
+def picture(kind: str, ref) -> str | None:
+    """The name of a picture the web UI can show (web/artwork.py `remote_art` fetches it), or None when `ref` is not one.
+    t: an image id at Tidal. g and m: a release group and a release at the Cover Art Archive. y and z: a YouTube Music
+    thumbnail, given as its address."""
+    if kind == "ytm":
+        m = _THUMB.match(ref) if isinstance(ref, str) else None
+        return f"{'y' if m[1] == 'lh3' else 'z'}/{m[2]}" if m else None
+    name = f"{kind}/{ref.lower()}" if isinstance(ref, str) else ""
+    return name if _PICTURE.fullmatch(name) else None
 
 
 class Busy(Exception):
@@ -102,9 +119,25 @@ def _artist_score(h: dict, q: str) -> float:
     return s
 
 
+def _add_facts(row: dict, h: dict) -> None:
+    """What only some hits know: pictures (each source's own: the surest to be there comes first) and Tidal's id."""
+    if h.get("art") and h["art"] not in row.setdefault("art", []):
+        row["art"] = sorted([*row["art"], h["art"]], key=lambda a: "tyzgm".index(a[0]))
+    if h.get("tidal_id") and not row.get("tidal_id"):
+        row["tidal_id"] = h["tidal_id"]
+
+
 def merge(kind: str, q: str, by_source: dict[str, list[dict]], artist: str | None = None, limit: int = LIMIT) -> list[dict]:
     """The hits of every source as one ranked list: the same album (or artist) from two sources is one row that names both.
     The display text is the first source's in SOURCE_ORDER (Tidal's spelling, then MusicBrainz's, then YouTube's)."""
+    if kind == "all":
+        return (merge("artist", q, {s: [h for h in hs if "name" in h] for s, hs in by_source.items()}, None, limit)
+                + merge("album", q, {s: [h for h in hs if "title" in h] for s, hs in by_source.items()}, None, limit))
+    whole = kind == "releases"        # one artist's: nothing is left out for not sounding like the question
+    if whole:
+        kind, want = "album", norm_artist(q) or fold(q)
+        by_source = {s: [h for h in hs if album_key(_txt(h.get("artist")), "")[0] == want or norm_artist(_txt(h.get("artist"))) == want]
+                     for s, hs in by_source.items()}
     rows: dict[tuple, dict] = {}
     for src in sorted(by_source, key=lambda s: SOURCE_ORDER.index(s) if s in SOURCE_ORDER else 99):
         for h in by_source[src]:
@@ -131,7 +164,11 @@ def merge(kind: str, q: str, by_source: dict[str, list[dict]], artist: str | Non
                     row["detail"] = _txt(h.get("detail"), 120) or None
             if src not in row["sources"]:
                 row["sources"].append(src)
+            _add_facts(row, h)
     out = list(rows.values())
+    if whole:
+        out.sort(key=lambda r: (r["year"] is None, r["year"] or "", fold(r["title"])))
+        return out[:limit]
     for r in out:
         base = _album_score(r, q, artist) if kind == "album" else _artist_score(r, q)
         r["score"] = round(base + 0.06 * (len(r["sources"]) - 1), 3)
@@ -157,19 +194,21 @@ def failure_reason(exc: BaseException) -> str:
 class Suggester:
     """`fetchers`: {source: fetch(kind, q, artist, deadline) -> [hit]}, each run in a thread of its own per request.
     `suggest()` answers {"results": [...], "sources": {source: ok | late | busy | skipped | error}}. Complete answers are
-    kept in memory for MEMO_TTL_S, so typing back over a word costs nothing."""
+    kept in memory for MEMO_TTL_S, so typing back over a word costs nothing; so is what each source said, also when it
+    came too late, so asking again only asks the sources that have not answered."""
 
     def __init__(self, fetchers: dict[str, Callable], *, clock=time.monotonic, budget: float = BUDGET_S,
                  log: Callable[[str], None] | None = None):
         self.fetchers, self.clock, self.budget, self.log = fetchers, clock, budget, log
         self._memo: OrderedDict[tuple, tuple[float, dict]] = OrderedDict()
+        self._parts: OrderedDict[tuple, tuple[float, list[dict]]] = OrderedDict()
         self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(MAX_IN_FLIGHT)
         self._tidal_last = -1e9
 
     def suggest(self, kind: str, q, *, artist=None, limit: int = LIMIT, budget: float | None = None) -> tuple[int, dict]:
         if kind not in KINDS:
-            return 400, {"error": "kind must be album or artist"}
+            return 400, {"error": f"kind must be one of {', '.join(KINDS)}"}
         try:
             q = clean_query(q)
             artist = clean_query(artist) if artist not in (None, "") else None
@@ -204,6 +243,10 @@ class Suggester:
             try:
                 hits = fetch(kind, q, artist, deadline)
                 state = "ok"
+                with self._lock:
+                    self._parts[(*key[:3], name)] = (self.clock(), list(hits or []))
+                    while len(self._parts) > MEMO_MAX:
+                        self._parts.popitem(last=False)
             except Busy:
                 hits, state = [], "busy"
             except Exception as exc:  # a source that fails is one less source, never a failed suggestion
@@ -221,6 +264,11 @@ class Suggester:
                     found[name], states[name] = list(hits or []), state
 
         for name, fetch in self.fetchers.items():
+            with self._lock:
+                said = self._parts.get((*key[:3], name))
+            if said and self.clock() - said[0] <= MEMO_TTL_S:
+                found[name], states[name] = said[1], "ok"
+                continue
             if name == "tidal":
                 with self._lock:
                     if self.clock() - self._tidal_last < TIDAL_EVERY_S:
@@ -269,12 +317,26 @@ def musicbrainz_fetcher(open_client: Callable, throttle: Throttle = MB_THROTTLE)
             ref = [deadline]
             client._get = _throttled(client._get, throttle, ref)
             client.interval = 0  # the shared throttle spaces the calls; the client's own pause would double it
-            if kind == "artist":
+            if kind == "releases":
+                who = [a for a in client.lookup_artists(q) if norm_artist(a["name"]) == norm_artist(q)]
+                return [{"title": g["title"], "artist": q, "year": g["first_release_date"][:4], "type": g["primary_type"],
+                         "art": picture("g", g["mbid"])}
+                        for g in (client.artist_discography(who[0]["mbid"]) if len(who) == 1 else []) if not g["secondary_types"]]
+
+            def artists():
                 return [{"name": a["name"], "detail": ", ".join(x for x in (a.get("disambiguation"), a.get("country")) if x)}
                         for a in client.lookup_artists(q) if a.get("score", 0) >= 60]
+            if kind == "artist":
+                return artists()
             hits = client.search_releases(q, artist=artist, album=q if artist else None)
-            return [{"title": h["title"], "artist": h["artist"], "year": (h.get("date") or "")[:4], "type": h.get("type")}
-                    for h in hits if h.get("score", 0) >= 50]
+            out = [{"title": h["title"], "artist": h["artist"], "year": (h.get("date") or "")[:4], "type": h.get("type"),
+                    "art": picture("g", h.get("group")) or picture("m", h.get("mbid"))} for h in hits if h.get("score", 0) >= 50]
+            if kind == "all":
+                try:
+                    out += artists()
+                except Busy:
+                    pass                  # no time left for a second question: the albums alone are still worth showing
+            return out
         finally:
             close()
     return fetch
@@ -287,18 +349,20 @@ def ytm_fetcher(open_client: Callable, throttle: Throttle = YTM_THROTTLE) -> Cal
         try:
             client._call = _throttled(client._call, throttle, [deadline])
             client.pause = 0
-            hits = client.search_albums(f"{artist} {q}" if artist else q)
-            if kind == "artist":
-                out, seen = [], set()
+            hits = client.search_albums(f"{artist} {q}" if artist and kind == "album" else q)
+            out = []
+            if kind in ("artist", "all"):
+                seen = set()
                 for h in hits:
                     for a in h.get("artists") or []:
                         n = a.get("name") or ""
                         if n and n.casefold() not in seen and sim(q, n) >= 0.6:
                             seen.add(n.casefold())
                             out.append({"name": n, "detail": None})
-                return out
-            return [{"title": h.get("title"), "artist": ", ".join(a["name"] for a in h.get("artists") or [] if a.get("name")),
-                     "year": h.get("year"), "type": h.get("type")} for h in hits]
+            if kind != "artist":
+                out += [{"title": h.get("title"), "artist": ", ".join(a["name"] for a in h.get("artists") or [] if a.get("name")),
+                         "year": h.get("year"), "type": h.get("type"), "art": picture("ytm", h.get("thumb"))} for h in hits]
+            return out
         finally:
             close()
     return fetch
@@ -309,11 +373,23 @@ def tidal_fetcher(open_catalog: Callable) -> Callable:
     def fetch(kind, q, artist, deadline):
         cat, close = open_catalog()
         try:
+            def albums(found):
+                return [{"title": r.title + (f" ({r.version})" if getattr(r, "version", None) else ""),
+                         "artist": ", ".join(a.name for a in r.artists), "year": (r.release_date or "")[:4], "type": r.type,
+                         "art": picture("t", getattr(r, "cover", None))} for r in found]
+            if kind == "releases":
+                ref = int(artist) if artist and artist.isdigit() else None
+                if ref is None:
+                    same = [r.id for r in cat.search_artists(q) if norm_artist(r.name) == norm_artist(q)]
+                    ref = same[0] if len(same) == 1 else None      # two artists by one name: not for us to guess
+                return albums(r for r in cat.artist_releases(ref) if r.artists and r.artists[0].id == ref) if ref else []
+            if kind == "all":
+                people, found = cat.search_all(q)
+                return [{"name": p["name"], "detail": None, "tidal_id": p["id"], "art": picture("t", p["picture"])}
+                        for p in people] + albums(found)
             if kind == "artist":
-                return [{"name": r.name, "detail": None} for r in cat.search_artists(q)]
-            return [{"title": r.title + (f" ({r.version})" if getattr(r, "version", None) else ""),
-                     "artist": ", ".join(a.name for a in r.artists), "year": (r.release_date or "")[:4], "type": r.type}
-                    for r in cat.search_albums(f"{artist} {q}" if artist else q)]
+                return [{"name": r.name, "detail": None, "tidal_id": r.id} for r in cat.search_artists(q)]
+            return albums(cat.search_albums(f"{artist} {q}" if artist else q))
         finally:
             close()
     return fetch

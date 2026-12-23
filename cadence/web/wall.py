@@ -173,12 +173,24 @@ def _card(conn: sqlite3.Connection) -> dict:
     return out
 
 
+def _for_you(conn) -> dict:
+    """What ListenBrainz suggests from what you play, an album each: an artist's pick is the album to start with."""
+    from cadence.web import orbit
+    p = orbit.picks(conn)
+    out = []
+    for r in p["picks"][:HOME_MAX]:
+        album = r["kind"] == "album"
+        out.append({"pick": r["pick"], "id": r["id"] if album else 0, "title": r["title"] if album else r["start"] or r["name"],
+                    "artist": r["artist"] if album else r["name"], "album": bool(album or r["start"]), "art": r.get("art", []), "why": r["why"][:2]})
+    return {"state": p["state"], "picks": out}
+
+
 def home(conn: sqlite3.Connection | None) -> dict | None:
-    """The four groups on the Home record. A group that cannot be read is empty, never an error page."""
+    """The five groups on the Home record. A group that cannot be read is empty, never an error page."""
     if conn is None:
         return None
     out = {}
-    for key, fn, empty in (("new", _new, []), ("releases", _releases, []), ("coming", _coming, []),
+    for key, fn, empty in (("new", _new, []), ("for_you", _for_you, {"state": "off", "picks": []}), ("releases", _releases, []), ("coming", _coming, []),
                            ("card", _card, {"known": False, "state": "none", "in": False, "count": 0, "albums": []})):
         try:
             out[key] = fn(conn)

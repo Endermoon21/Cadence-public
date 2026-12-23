@@ -400,7 +400,7 @@ def test_the_web_ui_add_page_says_how_to_connect_to_serve(tmp_path):
     db.migrate(c)
     c.close()
     client = TestClient(create_app(p, serve_link=None))
-    assert "Add an artist" in client.get("/add").text
+    assert "Add an artist" in client.get("/add?view=list").text
     page = client.get("/add/artist", params={"q": "Clairo"}).text                      # not connected to serve: it says how
     assert "CADENCE_SERVE_URL" in page and "add-artist.js" not in page
 

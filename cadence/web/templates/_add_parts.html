@@ -3,7 +3,7 @@
 
 {% macro tabs(tab) %}
 <nav class="addtabs" aria-label="What to add">
-  <a class="addtab notch" href="/add"{% if tab == 'album' %} aria-current="page"{% endif %}>
+  <a class="addtab notch" href="/add?view=list"{% if tab == 'album' %} aria-current="page"{% endif %}>
     <svg class="px" viewBox="0 0 9 9" aria-hidden="true" fill="currentColor"><path d="M2 0h5v1h1v1h1v5H8v1H7v1H2V8H1V7H0V2h1V1h1zM4 3v3h1V3z"/></svg>Find an album</a>
   <a class="addtab notch" href="/add/artist"{% if tab == 'artist' %} aria-current="page"{% endif %}>
     <svg class="px" viewBox="0 0 9 9" aria-hidden="true" fill="currentColor"><path d="M3 0h3v1h1v3H6v1H3V4H2V1h1zM1 6h7v1h1v2H0V7h1z"/></svg>Add an artist</a>
@@ -13,6 +13,7 @@
 {# The search box with its type-ahead (static/add.js). Without JavaScript it is a plain search form. #}
 {% macro finder(action, value, kind, placeholder, label) %}
 <form class="finder" role="search" action="{{ action }}" data-suggest="{{ kind }}">
+  {% if action == "/add" %}<input type="hidden" name="view" value="list">{% endif %}
   <div class="combo">
     <label class="sr-only" for="find-q">{{ label }}</label>
     <svg class="px combo-ico" viewBox="0 0 9 9" aria-hidden="true" fill="currentColor"><path d="M2 0h3v1h1v1h1v3H6v1H5v1H2V6H1V5H0V2h1V1h1zM2 2v3h3V2zM6 6h1v1h1v1h1v1H8V8H7V7H6z"/></svg>

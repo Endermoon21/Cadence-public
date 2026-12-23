@@ -19,12 +19,12 @@
     {% endcall %}
     {% if pond_artists %}
     <section aria-labelledby="gaps" class="stack"><h2 id="gaps">Artists with gaps</h2>
-      <div class="chips">{% for a in pond_artists %}<a class="chip notch" href="/add?artist={{ a.name|urlencode }}">{{ a.name }}<b>{{ a.missing }} missing</b></a>{% endfor %}</div>
+      <div class="chips">{% for a in pond_artists %}<a class="chip notch" href="/add?artist={{ a.name|urlencode }}&amp;view=list">{{ a.name }}<b>{{ a.missing }} missing</b></a>{% endfor %}</div>
     </section>
     {% endif %}
   {% else %}
     <p class="resultline" role="status">Results for <strong>{{ shown }}</strong>{% if artist and album %} <span class="label">exact album</span>{% elif artist %} <span class="label">artist</span>{% endif %}
-      <a class="chip notch" href="/add" aria-label="Clear the search">Clear</a></p>
+      <a class="chip notch" href="/add?view=list" aria-label="Clear the search">Clear</a></p>
 
     {% if artist and not album %}
       {% if artist_hit %}

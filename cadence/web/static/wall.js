@@ -180,7 +180,7 @@
       const go = at('go'), more = at('more');
       if (!lv) { put(go, 'See albums'); go.href = '#a' + it.id; put(more, 'Artist page'); more.href = '/artist/' + it.id; more.hidden = false; }
       else {
-        const get = '/add/album?artist=' + encodeURIComponent(it.artist) + '&album=' + encodeURIComponent(it.name);
+        const get = '/add?artist=' + encodeURIComponent(it.artist) + '&album=' + encodeURIComponent(it.name);
         put(go, !miss || !it.total ? 'Open album' : it.owned ? 'Get the missing ' + miss : 'Get this ' + ({ ep: 'EP', single: 'single' }[it.type] || 'album')); go.href = !miss || !it.total ? '/album/' + it.id : get;
         put(more, miss && it.total ? 'Open album' : 'Artist page'); more.href = miss && it.total ? '/album/' + it.id : '/artist/' + S.artist.id;
       }

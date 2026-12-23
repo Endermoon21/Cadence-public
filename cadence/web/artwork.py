@@ -13,6 +13,7 @@ container writes lives in one cache directory (`CADENCE_COVERS`, default `covers
   <id>.miss      the CDN had no art: line 1 is the uuid it was asked for, line 2 the seconds it is not asked again
                  (24 h for 404/403/410, 5 min for anything else: timeouts, 5xx, a bad body). A different uuid in the
                  ledger makes it stale.
+  remote/        pictures of albums and artists that are not in the ledger yet (`remote_art`, for the Add page)
   <id>.nolocal   owned files gave no art; local art is not looked for again for 10 min.
 Missing art is never cached beyond that, so adding files or a cover uuid makes art appear.
 
@@ -25,6 +26,7 @@ All I/O is injected (http, clocks, sleep, ffmpeg runner) so tests need no networ
 from __future__ import annotations
 
 import functools
+import hashlib
 import itertools
 import logging
 import math
@@ -35,6 +37,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import zlib
 from collections import Counter
 from pathlib import Path
 
@@ -379,3 +382,108 @@ def release_art(conn: sqlite3.Connection | None, release_id: int, *, library: Pa
             except OSError:
                 pass
     return art
+
+
+# ---- pictures of music that is not in the ledger yet (the Add page) ----
+
+# kind -> (address, the hosts its redirects may lead to). The browser only ever names a kind and an id of a fixed shape
+# (catalog/suggest.py `picture`), so it can never make this server ask for anything else.
+_ID = _UUID.pattern
+REMOTE = {
+    "t": (_ID, lambda i: CDN_URL.format(i.replace("-", "/")), ()),
+    "g": (_ID, lambda i: f"https://coverartarchive.org/release-group/{i}/front-250", ("archive.org",)),
+    "m": (_ID, lambda i: f"https://coverartarchive.org/release/{i}/front-250", ("archive.org",)),
+    "y": (r"[A-Za-z0-9_-]{16,250}", lambda i: f"https://lh3.googleusercontent.com/{i}=w320-h320-l90-rj", ()),
+    "z": (r"[A-Za-z0-9_-]{16,250}", lambda i: f"https://yt3.googleusercontent.com/{i}=w320-h320-l90-rj", ()),
+}
+REMOTE_MAX = 3000                   # pictures kept; past that the ones not written for longest go
+MAX_HOPS = 4
+REMOTE_SLOTS = threading.BoundedSemaphore(4)
+
+
+def _allowed(url: str, hosts: tuple[str, ...]) -> bool:
+    from urllib.parse import urlsplit
+    u = urlsplit(url)
+    host = (u.hostname or "").lower()
+    return u.scheme == "https" and u.port in (None, 443) and any(host == h or host.endswith("." + h) for h in hosts)
+
+
+def _remote_get(url: str, hosts: tuple[str, ...], http, mono) -> tuple[bytes | None, bool]:
+    """(a small JPEG or None, whether a None is definitive), following redirects by hand and only to `hosts`."""
+    deadline = mono() + CDN_DEADLINE_S
+    for _ in range(MAX_HOPS):
+        r = http.get(url, headers={"User-Agent": USER_AGENT}, timeout=(5, 15), allow_redirects=False, stream=True)
+        try:
+            if r.status_code in (301, 302, 303, 307, 308):
+                url = str(r.headers.get("Location") or "")
+                url = "https" + url[4:] if url.startswith("http:") else url
+                if not _allowed(url, hosts):
+                    return None, False
+                continue
+            if r.status_code != 200:
+                return None, r.status_code in DEFINITIVE
+            body = bytearray()
+            for chunk in r.iter_content(64 * 1024):
+                body += chunk
+                if len(body) > MAX_CDN_BYTES or mono() > deadline:
+                    return None, False
+            return (bytes(body), False) if body.startswith(JPEG_MAGIC) else (None, False)
+        finally:
+            r.close()
+    return None, False
+
+
+def _prune(folder: Path, keep: int) -> None:
+    try:
+        files = [(p.stat().st_mtime, p) for p in folder.iterdir()]
+    except OSError:
+        return
+    if len(files) > keep:
+        for _, p in sorted(files, key=lambda f: f[0])[:len(files) - keep * 9 // 10]:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+
+
+def remote_art(kind: str, ref: str, *, covers_dir: Path, http, now=time.time, sleep=time.sleep, pacer: Pacer | None = None,
+               slots=None, busy_wait: float = CDN_WAIT_S, mono=time.monotonic):
+    """A ~250-320 px JPEG of an album or artist Cadence does not have, None when there is none, or BUSY. Kept in
+    covers_dir/remote. Tidal's CDN keeps its one-at-a-time queue; the others share REMOTE_SLOTS."""
+    shape, address, hosts = REMOTE.get(kind, (None, None, ()))
+    if shape is None or not re.fullmatch(shape, ref):
+        return None
+    folder = covers_dir / "remote"
+    name = f"{kind}-{ref if len(ref) < 100 else hashlib.sha1(ref.encode()).hexdigest()}"
+    try:
+        data = (folder / f"{name}.jpg").read_bytes()
+        if data.startswith(JPEG_MAGIC):
+            return data
+    except OSError:
+        pass
+    lines = _lines(folder, f"{name}.miss")
+    if lines and lines[0].isdigit() and _young(folder, f"{name}.miss", float(lines[0]), now):
+        return None
+    pacer = pacer or PACER
+    gate = pacer.lock if kind == "t" else (slots or REMOTE_SLOTS)
+    if not gate.acquire(timeout=busy_wait):
+        return BUSY
+    try:
+        if kind == "t":
+            pacer.wait(sleep)
+        try:
+            data, definitive = _remote_get(address(ref), hosts, http, mono)
+        except Exception:                         # network error, timeout, a broken body
+            data, definitive = None, False
+        finally:
+            if kind == "t":
+                pacer.done()
+    finally:
+        gate.release()
+    if data is None:
+        _put(folder, f"{name}.miss", f"{MISS_DEFINITIVE_S if definitive else MISS_SOFT_S}\n".encode())
+        return None
+    _put(folder, f"{name}.jpg", data)
+    if zlib.crc32(name.encode()) % 50 == 0:       # now and then is enough
+        _prune(folder, REMOTE_MAX)
+    return data

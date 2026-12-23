@@ -71,7 +71,7 @@
   GET  /search/<id>/data[?kind=dsd|flac]
                                 cookie or Bearer: one release's stored manual-search results as JSON (what /search/<id>
                                 shows), with how many tracks miss a FLAC and a DSD copy; read-only, searches nothing.
-  GET  /suggest?q=&kind=album|artist[&artist=][&limit=]
+  GET  /suggest?q=&kind=album|artist|all|releases[&artist=][&limit=][&quick=1]
                                 cookie or Bearer: type-ahead names from Tidal, MusicBrainz and YouTube Music for the koi Add
                                 page (catalog/suggest.py): {"results": [{kind, title, artist, year, type | name, detail,
                                 sources, score}], "sources": {name: ok|late|busy|skipped|error}}. Read-only; answers within
@@ -2159,7 +2159,7 @@ def make_handler(inbox: Inbox):
                     return self._send(400, {"error": "limit must be a number"})
                 limit = int(raw)
                 return self._send(*inbox.suggester.suggest(one("kind") or "album", one("q"), artist=one("artist"),
-                                                           limit=limit, budget=6.0 if limit > 8 else None))
+                                                           limit=limit, budget=2.0 if one("quick") else 6.0 if limit > 8 else None))
             if url.path == "/find" or _FIND_JOB.match(url.path):
                 if not self._ui_ok():
                     return self._html(401, _LOCKED) if url.path == "/find" else self._send(401, {"error": "unauthorized"})
