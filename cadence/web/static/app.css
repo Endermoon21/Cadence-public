@@ -67,7 +67,7 @@ svg.px { shape-rendering: crispEdges; display: block; }
 .topsearch input[type="search"] { width: 100%; min-width: 0; min-height: 44px; padding: 0 14px; font-size: 16px; color: var(--foam); background: var(--well); }
 .statusbox { display: flex; flex-direction: column; gap: 6px; padding: 0 12px; }
 .statusbox .row { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--reed-text); }
-.led { color: var(--mist); display: inline-block; text-align: right; } .led:not(.ok) { text-transform: lowercase; } .led:not(.ok)::first-letter { text-transform: uppercase; }
+.led { color: var(--mist); display: inline-block; text-align: right; }
 .led.ok { color: var(--lily); } .led.warn { color: var(--koi); }
 main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .content { padding: 28px 36px 64px; display: flex; flex-direction: column; gap: 24px; max-width: 1240px; width: 100%; margin: 0 auto; }
@@ -506,12 +506,13 @@ html[data-text="large"] .shell { zoom: 1.12; } html[data-text="larger"] .shell {
 .lanes { list-style: none; margin: 0; padding: 0; } .lane { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 2px solid var(--line); } .lane:first-child { border-top: 0; }
 .lane-state { color: var(--mist); font-size: 14px; text-align: right; } .lane.ok .lane-state { color: var(--teal-light); } .lane.bad .lane-state { color: var(--koi); }
 
-/* ---- less motion: the system setting, or Quiet pond in Settings ---- */
+/* ---- less motion: the system setting, or Less motion in Settings ---- */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .rip-f2, .toast { opacity: 1; } .vu-needle { transform: rotate(-10deg); } .meter.indet > i { width: 100%; opacity: .35; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }
+html[data-quiet]::view-transition-group(*), html[data-quiet]::view-transition-old(*), html[data-quiet]::view-transition-new(*) { animation: none !important; }
 html[data-quiet] *, html[data-quiet] *::before, html[data-quiet] *::after { animation: none !important; transition: none !important; }
 html[data-quiet] .rip-f2 { opacity: 1; } html[data-quiet] .meter.indet > i { width: 100%; opacity: .35; }
 
@@ -780,3 +781,5 @@ dialog.sheet { background: #08111A; color: #fff; --edge: var(--foam); --hi: tran
 }
 @media (max-width: 400px) { html[data-text="larger"] .logo > span:last-child { display: none; } }
 html[data-text="large"] .sheet-in { zoom: 1.12; } html[data-text="larger"] .sheet-in { zoom: 1.28; }
+.sw:disabled { opacity: .55; cursor: default; } #settings h2 + .fine { margin: 4px 0 0; }
+@media (hover: none) and (pointer: coarse) { .keys-only { display: none; } }

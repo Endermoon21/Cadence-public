@@ -29,20 +29,55 @@ def _count(conn: sqlite3.Connection, sql: str, *args) -> int:
         return 0
 
 
+def ago(seconds) -> str:
+    """'just now', '12 min ago', '1 hour ago', '2 days ago'."""
+    s = max(0, int(seconds))
+    if s < 60:
+        return "just now"
+    if s < 3600:
+        return f"{s // 60} min ago"
+    n, word = (s // 3600, "hour") if s < 86400 else (s // 86400, "day")
+    return f"{n} {word}{'' if n == 1 else 's'} ago"
+
+
+def _tidal(conn: sqlite3.Connection) -> tuple[str | None, str]:
+    """(state, words) for Tidal. The pause is the rate gate's own (cadence/gate/bucket.py keeps its end in `setting`); the event
+    log only says that a pause began. None: Cadence has never asked Tidal for anything."""
+    row = conn.execute("SELECT value FROM setting WHERE key = 'gate.tidal.paused_until'").fetchone()
+    left = conn.execute("SELECT strftime('%s', ?) - strftime('%s', 'now')", (row["value"],)).fetchone()[0] if row else None
+    if left and left > 0:
+        return "cooling", f"Paused, {-(-left // 60)} min left" if left < 5400 else f"Paused, {round(left / 3600)} hours left"
+    synced = conn.execute("SELECT MAX(catalog_synced_at) FROM artist").fetchone()[0]
+    no = conn.execute("SELECT id, at FROM event_log WHERE id > (SELECT MAX(id) FROM event_log) - 5000 AND kind = 'fetch.error' "
+                      "AND message LIKE 'Tidal rejected our login%' ORDER BY id DESC LIMIT 1").fetchone()
+    if no and (synced or "") < no["at"] and not conn.execute(
+            "SELECT 1 FROM event_log WHERE id > ? AND kind = 'fetch.placed' LIMIT 1", (no["id"],)).fetchone():
+        return "login", "Login was rejected"
+    return ("ok", "Ready") if synced or row else (None, "Not used yet")
+
+
+def _card(conn: sqlite3.Connection) -> dict | None:
+    """The card seen last. `plugged` as the Mac helper reports it: from plugging in until its sync ends (card/session.py)."""
+    from cadence.card.session import STALE_S
+    c = conn.execute("SELECT uuid, label, CAST((julianday('now') - julianday(last_seen)) * 86400 AS INTEGER) AS seen_s "
+                     "FROM card ORDER BY last_seen DESC LIMIT 1").fetchone()
+    now = conn.execute("SELECT state, strftime('%s', 'now') - strftime('%s', updated_at) AS age FROM card_session "
+                       "ORDER BY updated_at DESC LIMIT 1").fetchone()
+    st = now["state"] if now and now["age"] <= STALE_S and now["state"] in ("waiting", "requested", "ready", "copying") else None
+    if not c and not st:
+        return None
+    words = "Copying" if st == "copying" else "Plugged in" if st else f"Seen {ago(c['seen_s'])}" if c["seen_s"] is not None else "Not seen yet"
+    return {"label": c["label"] if c else None, "seen_s": c["seen_s"] if c else None, "plugged": bool(st), "words": words}
+
+
 def status(conn: sqlite3.Connection | None) -> dict:
-    """The little status block in the rail. Unknown stays unknown: the UI never invents a state."""
-    out = {"tidal": None, "vpn": None, "card": None}
+    """What Settings says about Tidal and the player card. Unknown stays unknown: the UI never invents a state."""
+    out = {"tidal": None, "tidal_words": "Unknown", "card": None}
     if conn is None:
         return out
     try:
-        row = conn.execute("SELECT kind, message FROM event_log WHERE kind LIKE 'gate.%' ORDER BY id DESC LIMIT 1"
-                           ).fetchone()
-        if row:
-            out["tidal"] = "cooling" if row["kind"] == "gate.pause" else "ok"
-        card = conn.execute("SELECT label, CAST((julianday('now') - julianday(last_seen)) * 86400 AS INTEGER) AS seen_s "
-                            "FROM card ORDER BY last_seen DESC LIMIT 1").fetchone()
-        # Cadence cannot tell whether a card is plugged in, only when it last saw one, so that is what the rail says
-        out["card"] = {"label": card["label"], "seen_s": card["seen_s"]} if card else None
+        out["tidal"], out["tidal_words"] = _tidal(conn)
+        out["card"] = _card(conn)
     except sqlite3.Error:
         pass
     return out
@@ -607,7 +642,7 @@ def live_status(conn: sqlite3.Connection | None) -> dict:
     """Small JSON for the pages' background check: tab-title count, rail LEDs, and whether fetches are running."""
     st = status(conn)
     box = inbox(conn)
-    return {"tidal": st["tidal"], "card": st["card"], "attention": len(box["cards"]),
+    return {"tidal": st["tidal"], "tidal_words": st["tidal_words"], "card": st["card"], "attention": len(box["cards"]),
             "running": box.get("totals", {}).get("running", 0), "queued": box.get("totals", {}).get("queued", 0)}
 
 

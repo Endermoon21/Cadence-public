@@ -1,5 +1,5 @@
 // Cadence UX layer: command palette, keyboard shortcuts, remembered "Later" cards, copy buttons, release filters,
-// pond preferences (sound, quiet pond) and a couple of easter eggs. Progressive enhancement: pages work without it.
+// preferences (sound, less motion) and a couple of easter eggs. Progressive enhancement: pages work without it.
 (function () {
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return [].slice.call((r || document).querySelectorAll(s)); };
@@ -11,8 +11,8 @@
     return t;
   }
 
-  // ---- preferences: sound (off by default) and quiet pond ----------------------------------------------------
-  var audio = null;
+  // ---- preferences: sound (off by default) and less motion ----------------------------------------------------
+  var audio = null, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   function soundOn() { return store('cadence.sound') === '1'; }
   window.CadenceUX = {
     // A soft synthesized "plip": a short sine glide with a quick envelope. Only plays when sound is switched on.
@@ -28,9 +28,11 @@
       } catch (e) {}
     }
   };
+  function still() { return calm || store('cadence.quiet') === '1'; }
   function syncPrefs() {
     $$('[data-pref]').forEach(function (b) {
       var on = store('cadence.' + b.dataset.pref) === '1';
+      if (calm && b.dataset.pref === 'quiet') { on = true; b.disabled = true; $('[data-quiet-say]').textContent = 'On, because this device asks for it'; }
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
   }
@@ -45,13 +47,13 @@
   var askedAt = 0;
   function askSoulseek() {
     var el = $('[data-led="slskd"]'); if (!el || Date.now() - askedAt < 60000) return;
-    askedAt = Date.now(); el.textContent = 'asking'; el.className = 'led off';
+    askedAt = Date.now(); el.textContent = 'Asking'; el.className = 'led off';
     fetch('/api/slskd', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return {}; }).then(function (d) {
-      var w = { ready: ['ok', 'Connected'], not_ready: ['warn', 'not connected'], not_set_up: ['off', 'not set up'] }[d.state] || ['off', 'unknown'];
-      el.className = 'led ' + w[0]; el.textContent = w[1];
+      el.className = 'led ' + (d.lamp || 'off'); el.textContent = d.words || 'Unknown';
     });
   }
   syncPrefs();
+  if (/Mac|iPhone|iPad/.test(navigator.platform || '')) $$('[data-ctrl]').forEach(function (k) { k.textContent = k.textContent.replace('Ctrl', '\u2318'); });
 
   // ---- greeting by the viewer's clock --------------------------------------------------------------------------
   $$('[data-greet]').forEach(function (el) {
@@ -185,7 +187,7 @@
 
   // ---- easter eggs: Konami code or five quick clicks on the logo make it rain koi --------------------------------
   function koiRain() {
-    var tpl = $('#koi-tpl'); if (!tpl || matchMedia('(prefers-reduced-motion: reduce)').matches) { toast('The koi would like a quiet pond today.'); return; }
+    var tpl = $('#koi-tpl'); if (!tpl || still()) { toast('The koi would like a quiet pond today.'); return; }
     toast('Koi rain!');
     for (var i = 0; i < 18; i++) {
       var el = document.createElement('div'); el.className = 'rain'; el.setAttribute('aria-hidden', 'true');

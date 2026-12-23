@@ -18,13 +18,13 @@
 <details class="menu{{ ' ' ~ side if side }}"><summary class="{{ cls }} notch">{{ label }}</summary><div class="menu-in">{{ caller() }}</div></details>
 {% endmacro %}
 
-{# What Cadence knows about the things it depends on. qol.js keeps the Tidal line current. #}
+{# What Cadence knows about the things it depends on, in data.status()'s words. ux.js asks about Soulseek when Settings opens;
+   qol.js keeps the other two current. #}
 {% macro statuslines(status) %}
-<div class="statusbox" role="group" aria-label="Status">
-  {% set t = status.tidal %}
-  <span class="row js-only" hidden><span>Soulseek</span><span data-led="slskd" class="led off">—</span></span>
-  <span class="row"><span>Tidal</span><span data-led="tidal" class="led {{ 'ok' if t == 'ok' else 'warn' if t == 'cooling' else 'off' }}">{{ 'OK' if t == 'ok' else 'COOLING' if t == 'cooling' else '—' }}</span></span>
-  <span class="row"><span>Player card</span>{% if status.card %}<span class="led off" title="{{ status.card.label or 'Card' }}: Cadence can tell when it last saw the card, not whether it is plugged in">{{ 'SEEN ' ~ (status.card.seen_s|short_ago) if status.card.seen_s is not none else 'ON FILE' }}</span>{% else %}<span class="led off">—</span>{% endif %}</span>
+<div class="statusbox" role="group" aria-label="Right now">
+  <span class="row js-only" hidden><span>Soulseek</span><span data-led="slskd" class="led off">Not asked yet</span></span>
+  <span class="row"><span>Tidal</span><span data-led="tidal" class="led {{ {'ok': 'ok', none: 'off'}.get(status.tidal, 'warn') }}">{{ status.tidal_words }}</span></span>
+  <span class="row"><span>Player card</span><span data-led="card"{% if status.card and status.card.label %} title="{{ status.card.label }}"{% endif %} class="led {{ 'ok' if status.card and status.card.plugged else 'off' }}">{{ status.card.words if status.card else 'Never plugged in' if status.tidal_words != 'Unknown' else 'Unknown' }}</span></span>
 </div>
 {% endmacro %}
 

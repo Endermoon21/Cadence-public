@@ -101,7 +101,8 @@
     fetch('/api/status', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (s) {
       if (!s) return;
       document.title = (s.attention ? '(' + s.attention + ') ' : '') + baseTitle;
-      $$('[data-led="tidal"]').forEach(function (el) { led(el, s.tidal === 'ok' ? 'ok' : s.tidal === 'cooling' ? 'warn' : 'off', s.tidal === 'ok' ? 'OK' : s.tidal === 'cooling' ? 'COOLING' : '—'); });
+      led($('[data-led="tidal"]'), s.tidal === 'ok' ? 'ok' : s.tidal ? 'warn' : 'off', s.tidal_words);
+      if (s.card) led($('[data-led="card"]'), s.card.plugged ? 'ok' : 'off', s.card.words);
       if (last && notifyOn()) {
         if (last.running > 0 && s.running === 0) notify('Downloads finished.', 'cadence-fetch');
         if (last.tidal === 'cooling' && s.tidal === 'ok') notify('Tidal is accepting requests again.', 'cadence-tidal');
@@ -112,7 +113,11 @@
   poll(); setInterval(poll, 20000); document.addEventListener('visibilitychange', poll);
   function syncNotify() {
     $$('[data-notify]').forEach(function (b) {
-      if (!window.Notification) { b.hidden = true; return; }
+      if (!window.Notification) { (b.closest('.pref') || b).hidden = true; return; }
+      if (b.matches('.sw')) {
+        var no = window.isSecureContext === false ? 'Needs the https address, not plain http' : Notification.permission === 'denied' ? 'Blocked in this browser\u2019s settings for the site' : '';
+        b.disabled = !!no; b.setAttribute('aria-pressed', notifyOn() ? 'true' : 'false'); if (no) $('[data-notify-say]').textContent = no; return;
+      }
       var on = notifyOn(); b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.textContent = on ? 'Notifications on' : 'Notify me when downloads finish';
     });
   }
@@ -227,7 +232,7 @@
   });
   drawViews(); document.addEventListener('cadence:view', drawViews);   // the wall of covers changes the address without a reload
   // ---- back to top: a pill that appears once you have scrolled a screen or so --------------------------------------
-  var topBtn = document.createElement('button'), reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var topBtn = document.createElement('button'), reduce = window.matchMedia && (matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.quiet === '1');
   topBtn.type = 'button'; topBtn.className = 'totop notch'; topBtn.hidden = true; topBtn.setAttribute('aria-label', 'Back to top'); topBtn.textContent = '\u2191 Top';
   document.body.appendChild(topBtn);
   var tick = false;
@@ -258,7 +263,7 @@
   document.addEventListener('keydown', function (e) {
     var typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || '') || e.target.isContentEditable;
     if (typing || e.ctrlKey || e.metaKey || e.altKey || $('dialog[open]') || e.key !== 'f') return;
-    e.preventDefault(); openFind();
+    e.preventDefault(); if ($(FIND)) openFind(); else toast('There is no list to filter on this page.');
   });
   document.body.addEventListener('htmx:afterSwap', applyFind);
 })();

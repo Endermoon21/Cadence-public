@@ -75,20 +75,6 @@ def day(date) -> str:
     return f"{d.day} {d:%b %Y}"
 
 
-def short_ago(seconds) -> str:
-    """'NOW', '12M AGO', '3H AGO', '2D AGO' for the status rail; '?' when unknown."""
-    if seconds is None:
-        return "?"
-    s = max(0, int(seconds))
-    if s < 60:
-        return "NOW"
-    if s < 3600:
-        return f"{s // 60}M AGO"
-    if s < 86400:
-        return f"{s // 3600}H AGO"
-    return f"{s // 86400}D AGO"
-
-
 _FROM_ENV = object()
 
 
@@ -111,7 +97,6 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
     templates.env.filters["cover"] = cover
     templates.env.filters["ago"] = ago
     templates.env.filters["shq"] = data.shq
-    templates.env.filters["short_ago"] = short_ago
     templates.env.filters["day"] = day
     templates.env.filters["source_words"] = lambda s: data.SOURCE_WORDS.get(s, s or "an unknown source")
     templates.env.globals["asset_v"] = asset_version()
@@ -241,7 +226,8 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
 
     @app.get("/api/slskd")
     def api_slskd():
-        """Whether Soulseek works right now, as `cadence serve` sees it: {"state": ready | not_ready | not_set_up | unknown}."""
+        """Whether Soulseek works right now, as `cadence serve` sees it: {"state": ready | not_ready | not_set_up | unknown,
+        "lamp": ok | warn | off, "words": what Settings and Diagnostics say}."""
         state = "unknown"
         if link is not None:
             try:
@@ -252,7 +238,10 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
                     state = row["state"]
             except ServeError:
                 pass
-        return JSONResponse({"state": state}, headers={"Cache-Control": "no-store"})
+        words = {"ready": "Connected", "not_ready": "Not connected", "not_set_up": "Not set up"}.get(
+            state, "Not set up for this page" if link is None else "No answer from cadence serve")
+        lamp = {"ready": "ok", "not_set_up": "off"}.get(state, "off" if link is None else "warn")
+        return JSONResponse({"state": state, "lamp": lamp, "words": words}, headers={"Cache-Control": "no-store"})
 
     @app.get("/library.csv")
     def library_csv(q: str = "", filter: str = "", sort: str = "name"):

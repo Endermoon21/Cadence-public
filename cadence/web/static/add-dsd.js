@@ -108,7 +108,7 @@
       });
     });
     acts.appendChild(go); acts.appendChild(no); acts.appendChild(count); d.appendChild(acts);
-    conf.appendChild(d); go.focus({ preventScroll: true }); d.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    conf.appendChild(d); go.focus({ preventScroll: true }); d.scrollIntoView({ block: 'nearest', behavior: document.documentElement.dataset.quiet ? 'auto' : 'smooth' });
   }
 
   function watch(row, label) {
