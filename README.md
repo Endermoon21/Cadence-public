@@ -16,6 +16,8 @@
 </p>
 
 <p align="center">
+  <a href="https://cadence.endershare.org/">Docs site</a> ·
+  <a href="https://cadence.endershare.org/map">Map</a> ·
   <a href="docs/INSTALL.md">Install</a> ·
   <a href="docs/PROJECT.md">Full reference</a>
 </p>

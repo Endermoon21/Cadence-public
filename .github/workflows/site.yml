@@ -1,5 +1,5 @@
 # The docs site: Quartz + the map, built from the repository (site/README.md). This only checks that it builds, so a
-# note that points at a renamed module fails the pull request. Publishing is Cloudflare's job (wrangler.jsonc).
+# note that points at a renamed module fails the pull request. Publishing is a Docker host (site/compose.yaml).
 name: site
 on:
   push:
