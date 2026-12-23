@@ -183,7 +183,7 @@ def test_activity_stages_held_page_and_helpers(tmp_path):
     c.commit()
     c.close()
     cl = TestClient(create_app(path))
-    act = cl.get("/activity").text
+    act = cl.get("/activity?view=list").text
     assert 'class="steps"' in act and "Copy retry" in act and 'data-copy="cadence fetch --artist &#39;Bo&#39;"' in act
     assert "--execute" not in act
     held = cl.get("/lossy")
@@ -220,7 +220,7 @@ def test_new_feed_dots_and_missing_reports(tmp_path):
     m = cl.get("/missing.csv")
     assert m.headers["content-type"].startswith("text/csv") and m.text.splitlines()[0].startswith("artist")
     assert cl.get("/activity.csv").text.splitlines()[0]
-    act = cl.get("/activity").text
+    act = cl.get("/activity?view=list").text
     assert "Copy retry for all failed" in act and "--execute" not in act
     for url in ("/new", "/missing.csv", "/activity.csv", "/diagnostics", "/diagnostics.txt"):
         assert cl.post(url).status_code == 405, url

@@ -23,7 +23,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from cadence.web import artwork, cardsync, data, diagnostics, wall
+from cadence.web import artwork, cardsync, data, diagnostics, feed, wall
 from cadence.web.serve_link import ServeError, ServeLink
 from cadence.web.covers import cover
 
@@ -605,9 +605,30 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         return with_conn(go)
 
     @app.get("/activity", response_class=HTMLResponse)
-    def activity(request: Request):
-        return with_conn(lambda c: render(request, "activity.html", c, "activity", act=data.activity(c),
-                                          cs=data.card_session(c), ctx="activity"))
+    def activity(request: Request, view: str = ""):
+        """The wall of flaps (drawn by flaps.js from /api/activity), or the same downloads and the whole log as lists (view=list)."""
+        def go(c):
+            if c is None or view == "list":
+                return render(request, "activity.html", c, "activity", act=data.activity(c), cs=data.card_session(c), ctx="activity")
+            return render(request, "flaps.html", c, "activity", feed=feed.activity(c, feeds))
+        return with_conn(go)
+
+    feeds: dict = {}                               # which release each name and folder is, kept between answers
+
+    @app.get("/api/activity")
+    def api_activity(request: Request):
+        """What the Activity wall shows, asked again while the page is open (see feed.activity)."""
+        body = json.dumps(with_conn(lambda c: feed.activity(c, feeds)), ensure_ascii=False, separators=(",", ":")).encode()
+        etag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
+        headers = {"Cache-Control": "no-cache", "ETag": etag}
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        return Response(body, media_type="application/json", headers=headers)
+
+    @app.get("/api/activity/log")
+    def api_activity_log(job: int = 0, folder: str = ""):
+        """The log lines about one download or one album folder: "What happened"."""
+        return JSONResponse(with_conn(lambda c: feed.log(c, job, folder)), headers={"Cache-Control": "no-store"})
 
     @app.get("/activity/live", response_class=HTMLResponse)
     def activity_live(request: Request):

@@ -312,7 +312,7 @@
       if (r.status === 401) { signInToast(); b.disabled = false; return; }
       if (r.status === 404) { toast('That download has already finished.'); return; }
       if (!r.ok) { toast('Could not cancel (HTTP ' + r.status + ').'); b.disabled = false; return; }
-      b.textContent = 'Cancelling\u2026'; toast('Cancelling. Tracks already placed stay in your library.');
+      b.textContent = 'Cancelling\u2026'; toast('Cancelling. Tracks already placed stay in your library.'); document.dispatchEvent(new Event('cadence:queue'));
     }).catch(function () { toast('Could not reach Cadence. Is it running?'); b.disabled = false; });
   });
   // "Clear queue": drops every download that is still waiting in line (POST /jobs/clear-queue); the one running goes on
@@ -324,6 +324,8 @@
       if (!r.ok) { toast('Could not clear the queue (HTTP ' + r.status + ').'); b.disabled = false; return; }
       return r.json().catch(function () { return {}; }).then(function (j) {
         toast(j.cleared ? 'Cleared ' + j.cleared + ' from the queue.' : 'Nothing was waiting in line.');
+        document.dispatchEvent(new Event('cadence:queue'));   // the Activity wall asks again by itself
+        if (!document.getElementById('live')) return;
         if (window.htmx && window.htmx.ajax) window.htmx.ajax('GET', '/activity/live', { target: '#live', swap: 'outerHTML' });
         else location.reload();
       });

@@ -441,7 +441,7 @@ _AGE = "CAST((julianday('now') - julianday({c})) * 86400 AS INTEGER)"
 
 
 _QUEUE_PLACE = re.compile(r"#(\d+)")  # a queued download's stage: "waiting in line (#3)"
-_STAGE_COUNT = re.compile(r"(\d+)\s*(?:/|of)\s*(\d+)")  # "downloading 3/12 - file": a manual download says how far it is
+_STAGE_COUNT = re.compile(r"(?<!peer )\b(\d+)\s*(?:/|of)\s*(\d+)")  # "downloading 3/12 - file": a manual download says how far it is ("peer 2 of 3" is not that)
 
 
 def _job_extras(j: dict) -> dict:

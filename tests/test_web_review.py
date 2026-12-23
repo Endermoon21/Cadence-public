@@ -58,7 +58,7 @@ def test_copied_commands_pass_the_artist_name_through_a_shell_literally(tmp_path
     path = _ledger(tmp_path, name)
     cl = TestClient(create_app(path))
     cmds = []
-    for url in ("/artist/1", "/lossy", "/activity"):
+    for url in ("/artist/1", "/lossy", "/activity?view=list"):
         r = cl.get(url)
         assert r.status_code == 200, url
         cmds += [c for c in _commands(r.text) if "--artist" in c]

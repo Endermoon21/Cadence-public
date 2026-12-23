@@ -4,6 +4,7 @@
 {% block body %}
 <div class="content">
   <header class="pagehead"><h1>Activity</h1>
+    {% if ledger %}<a class="chip notch" href="/activity">Show the wall</a>{% endif %}
     <button class="chip notch js-only" type="button" data-notify aria-pressed="false" hidden>Notify me when downloads finish</button></header>
   <script src="/static/card-session.js?v={{ asset_v }}" defer></script>
   {% set ctx = 'activity' %}{% include "_card_session.html" %}
