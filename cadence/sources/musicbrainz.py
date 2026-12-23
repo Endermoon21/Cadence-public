@@ -225,9 +225,31 @@ class MusicBrainz:
             out.append({"mbid": r["id"], "title": r.get("title") or "", "date": r.get("date") or "",
                         "artist": "".join((c.get("name") or "") + (c.get("joinphrase") or "") for c in credit),
                         "artists": [(c.get("artist") or {}).get("name") or c.get("name") or "" for c in credit],
+                        "artist_ids": [str((c.get("artist") or {}).get("id") or "") for c in credit],
                         "type": (r.get("release-group") or {}).get("primary-type") or "", "group": (r.get("release-group") or {}).get("id") or "",
                         "score": int(r.get("score", 0)), "track_count": r.get("track-count")})
         if out:
+            self._store(key, out)
+        return out
+
+    def release_group(self, mbid: str) -> dict:
+        """{mbid, title, primary_type, first_release_date, artist_ids, genres: [{name, count}]} of one release group (the lookup
+        with inc=genres+artist-credits). `genres` are MusicBrainz's community-voted genres, most votes first; it is empty for
+        a group nobody has voted on. An answer without a title is not cached."""
+        if not _MBID.fullmatch(mbid or ""):
+            raise ValueError("not a MusicBrainz release group id")
+        key = f"mb:rginfo:{mbid}"
+        if hit := self._cached(key):
+            return hit
+        data = self._get(f"release-group/{mbid}", {"inc": "genres+artist-credits"})
+        genres = [{"name": g["name"].strip(), "count": int(g.get("count") or 0)}
+                  for g in data.get("genres") or [] if isinstance(g, dict) and isinstance(g.get("name"), str) and g["name"].strip()]
+        out = {"mbid": mbid, "title": data.get("title") or "", "primary_type": data.get("primary-type") or "",
+               "first_release_date": data.get("first-release-date") or "",
+               "artist_ids": [str((c.get("artist") or {}).get("id") or "") for c in data.get("artist-credit") or []
+                              if isinstance(c, dict)],
+               "genres": sorted(genres, key=lambda g: (-g["count"], g["name"].casefold()))}
+        if out["title"]:
             self._store(key, out)
         return out
 

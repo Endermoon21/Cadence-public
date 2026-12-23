@@ -12,6 +12,7 @@ import signal
 import sqlite3
 import sys
 import threading
+from collections import Counter
 from pathlib import Path
 
 from cadence import report
@@ -729,6 +730,113 @@ def cmd_mb_gaps(args, conn) -> int:
             print(f"mb-gaps: {args.csv} already exists; not overwriting it", file=sys.stderr)
             return 2
     return 1 if any(r["error"] for r in results) else 0
+
+
+def cmd_metadata_audit(args, conn) -> int:
+    """`metadata audit`: how many artists, releases, files and folders lack ids, dates, genres or covers (read-only)."""
+    from cadence.catalog import metadata
+    res = metadata.audit(conn)
+    disk = rows = None
+    library = args.library or os.environ.get("CADENCE_LIBRARY")
+    if library:
+        if not Path(library).is_dir():
+            print(f"metadata audit: {library} is not a folder", file=sys.stderr)
+            return 2
+        rows = metadata.audit_folders(conn, Path(library), args.artist)
+        disk = metadata.summarize_folders(rows)
+    print(metadata.format_audit(res, disk))
+    if args.csv:
+        if rows is None:
+            print("metadata audit: --csv needs the library (set CADENCE_LIBRARY or pass --library DIR)", file=sys.stderr)
+            return 2
+        try:
+            metadata.write_csv(rows, Path(args.csv))
+        except FileExistsError:
+            print(f"metadata audit: {args.csv} already exists; not overwriting it", file=sys.stderr)
+            return 2
+        print(f"metadata audit: report written to {args.csv}")
+    return 0
+
+
+def cmd_metadata_fill(args, conn) -> int:
+    """`metadata fill`: covers from the Cover Art Archive, and with --tags / --embed year, genre and pictures in the files,
+    for albums that lack them. Dry run unless --execute (which backs up the ledger first)."""
+    import urllib.error
+    from cadence.catalog import metadata
+    from cadence.sources.coverart import CoverArt
+    library = args.library or os.environ.get("CADENCE_LIBRARY")
+    if not library or not Path(library).is_dir():
+        print("metadata fill: set CADENCE_LIBRARY or pass --library DIR", file=sys.stderr)
+        return 2
+    lib = Path(library)
+    opts = metadata.Options(covers=not args.no_covers, tags=args.tags, embed=args.embed)
+    if not (opts.covers or opts.tags or opts.embed):
+        print("metadata fill: nothing to do (--no-covers without --tags or --embed)", file=sys.stderr)
+        return 2
+    todo = [f for f in metadata.folders(conn, args.artist) if not f.skip
+            and (not args.album or norm_artist(args.album) in norm_artist(f.title or ""))]
+    if args.limit:
+        todo = todo[:args.limit]
+    backup_dir = Path(os.environ.get("CADENCE_BACKUP_DIR") or Path(_db_path()).expanduser().parent / "backups")
+    journal = None
+    if args.execute:
+        from cadence.catalog import ytm_match
+        try:
+            path = ytm_match.make_backup(conn, backup_dir, prefix="metadata-fill")
+            journal, jpath = metadata.journal_writer(backup_dir)
+        except (OSError, RuntimeError, sqlite3.Error) as exc:
+            print(f"metadata fill: cannot back up the ledger first ({exc}); nothing changed", file=sys.stderr)
+            return 1
+        print(f"metadata fill: ledger backed up to {path}; every change is logged in {jpath}")
+    # a dry run builds the MusicBrainz client without the ledger, so not even its response cache is written
+    mb = MusicBrainz(conn if args.execute else None)
+    caa = CoverArt()
+    tally: Counter = Counter()
+    print(f"metadata fill{'' if args.execute else ' (dry run)'}: {len(todo)} folder(s) to look at "
+          f"(covers {'on' if opts.covers else 'off'}, tags {'on' if opts.tags else 'off'}, embed {'on' if opts.embed else 'off'}); "
+          "about one MusicBrainz request a second", flush=True)
+    stopped = None
+    try:
+        for i, f in enumerate(todo, 1):
+            tag = f"[{i}/{len(todo)}] {f.artist} / {f.title}:"
+            try:
+                p = metadata.plan_folder(conn, lib, f, opts, mb, caa)
+            except (urllib.error.URLError, OSError, ValueError) as exc:
+                tally["error"] += 1
+                print(f"{tag} error: {type(exc).__name__}: {str(exc)[:120]}", flush=True)
+                if isinstance(exc, urllib.error.URLError) and not isinstance(exc, urllib.error.HTTPError):
+                    stopped = "network"
+                    break
+                continue
+            tally[p.status] += 1
+            acts = p.actions()
+            if not acts:
+                if p.status not in ("complete", "skipped"):
+                    print(f"{tag} {p.status}: {p.note}", flush=True)
+                continue
+            if args.execute:
+                from cadence.fetch import lock
+                with lock.held(conn, wait=True, on_wait=lambda: print("    waiting for another fetch to finish", flush=True)):
+                    res = metadata.apply_folder(conn, lib, p, journal)
+                tally["covers written"] += 1 if res["cover"] else 0
+                tally["files changed"] += len(res["files"])
+                tally["ledger changes"] += len(res["ledger"])
+                db.log_event(conn, "metadata.fill", f.artist, f"{f.title}: " + "; ".join(acts),
+                             {"dir": f.dir, "group": p.group, "files": len(res["files"]), "cover": res["cover"],
+                              "ledger": res["ledger"]})
+                conn.commit()
+                print(f"{tag} " + "; ".join(acts) + (f" (errors: {'; '.join(res['errors'][:2])})" if res["errors"] else ""), flush=True)
+            else:
+                tally["covers found"] += 1 if p.cover and "cover" in p.need else 0
+                print(f"{tag} would " + "; ".join(acts), flush=True)
+    finally:
+        if journal:
+            journal.close()
+    summary = ", ".join(f"{k} {v}" for k, v in sorted(tally.items()) if v)
+    print(f"metadata fill{'' if args.execute else ' (dry run)'}: {summary or 'nothing to do'}"
+          + (f"; stopped early ({stopped}); run it again to carry on" if stopped else "")
+          + ("" if args.execute else "; add --execute to write"))
+    return 1 if stopped else 0
 
 
 def _ytm_client(conn):
@@ -3519,6 +3627,26 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--mbid", help="MusicBrainz artist id (single --artist only)")
     s.add_argument("--csv", metavar="FILE", help="write a report; refuses to replace an existing file")
     s.set_defaults(fn=cmd_mb_gaps)
+
+    meta = sub.add_parser("metadata", help="gaps in artist / album metadata and covers: audit, then fill"
+                          ).add_subparsers(dest="sub", required=True)
+    s = meta.add_parser("audit", help="count artists, releases, files and folders lacking ids, dates, genres or covers "
+                        "(read-only; no network)")
+    s.add_argument("--library", metavar="DIR", help="also read one file per folder; default: $CADENCE_LIBRARY if set")
+    s.add_argument("--artist", metavar="NAME", help="only this artist's folders (with a library)")
+    s.add_argument("--csv", metavar="FILE", help="write one row per folder (needs the library); refuses to replace a file")
+    s.set_defaults(fn=cmd_metadata_audit)
+    s = meta.add_parser("fill", help="fill the gaps from MusicBrainz and the Cover Art Archive (network; dry run unless "
+                        "--execute). Never changes a tag, picture or date that is already there")
+    s.add_argument("--library", metavar="DIR", help="default: $CADENCE_LIBRARY")
+    s.add_argument("--artist", metavar="NAME", help="only this artist")
+    s.add_argument("--album", metavar="TEXT", help="only albums whose title contains TEXT")
+    s.add_argument("--limit", type=_at_least_one, metavar="N", help="look at most N folders")
+    s.add_argument("--no-covers", action="store_true", help="do not fetch covers")
+    s.add_argument("--tags", action="store_true", help="also write a missing year and genre tag into the files")
+    s.add_argument("--embed", action="store_true", help="also embed the cover into files that carry no picture")
+    s.add_argument("--execute", action="store_true", help="write (backs up the ledger first, logs every change)")
+    s.set_defaults(fn=cmd_metadata_fill)
 
     s = sub.add_parser("ytm-match", help="recognise unmatched library files by their album on YouTube Music "
                        "(network, read-only metadata; dry run unless --execute; --undo reverses a batch)")
