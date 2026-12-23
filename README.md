@@ -17,7 +17,7 @@
 
 <p align="center">
   <a href="https://endermoon21.github.io/cadence/">Docs site</a> ·
-  <a href="https://endermoon21.github.io/cadence/map">Pond map</a> ·
+  <a href="https://endermoon21.github.io/cadence/map">Map</a> ·
   <a href="docs/INSTALL.md">Install</a> ·
   <a href="docs/PROJECT.md">Full reference</a>
 </p>
@@ -57,9 +57,9 @@ flowchart LR
   L --> D[card/] --> M[Mac helper<br/>rsync to the card]
 ```
 
-The **pond map** is an interactive version of this, built from the code itself: follow one album from search to the card, or explore how every module depends on the others.
+The **map** is an interactive version of this, built from the code itself: follow one album from search to the card, or explore how every module depends on the others.
 
-![The pond map: search, download, library and card as lily pads](docs/img/pond-map.png)
+![The map: search, download, library and card as sleeves on a turning record](docs/img/map.png)
 
 ## Quick start
 
@@ -114,7 +114,7 @@ python -m cadence.web                     # the web UI
 | [`tests/`](tests/) | the test suite, all with fakes: no live network |
 | [`deploy/`](deploy/) | `install.sh` and `docker/` (new-server install, with `compose.yaml` and `Dockerfile` at the top), Unraid scripts (`cadence/`, `slskd/`), the Mac card-sync agent (`mac/`) |
 | [`docs/`](docs/) | [PROJECT](docs/PROJECT.md), [INSTALL](docs/INSTALL.md), [DEPLOY](docs/DEPLOY.md), [PRODUCTION](docs/PRODUCTION.md), [FALLBACK_SPEC](docs/FALLBACK_SPEC.md), [HOME_ASSISTANT](docs/HOME_ASSISTANT.md), [FIIO](docs/FIIO.md), [HIBY](docs/HIBY.md), [LOCAL_MODEL](docs/LOCAL_MODEL.md) |
-| [`site/`](site/) | the docs site (Quartz) and the pond map |
+| [`site/`](site/) | the docs site (Quartz) and the map |
 | [`brand/`](brand/) | the logo (gold, with teal and black alternates) and icons |
 | `m1/`, `spikes/` | the library-scan script and early experiments |
 | [`DESIGN.md`](DESIGN.md) | the original design document (partly historical) |

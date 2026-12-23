@@ -4,7 +4,7 @@ description: The life of one album through Cadence, with the module behind each 
 tags: [overview]
 ---
 
-The [[map|pond map]] animates this page. Each step names the modules that do it.
+The [[map|map]] walks through this page. Each step names the modules that do it.
 
 ## 1. Search
 

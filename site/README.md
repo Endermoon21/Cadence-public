@@ -1,15 +1,15 @@
 # The docs site
 
 A [Quartz 5](https://quartz.jzhao.xyz) site (Obsidian-style: wikilinks, backlinks, a graph, search) plus an interactive
-"pond map" of the code. It is built from the repository and published to GitHub Pages by
+map of the code. It is built from the repository and published to GitHub Pages by
 [`.github/workflows/site.yml`](../.github/workflows/site.yml).
 
 | Path | What |
 |---|---|
 | `build_site.py` | reads `cadence/`, `tests/` and `docs/` and writes the vault Quartz renders (in the temp folder, or `--out DIR`) and the map's data. Standard library only |
 | `notes/` | the hand-written pages. `{{mod:fetch.run}}` links to a module page and fails the build if that module is renamed or removed |
-| `quartz.config.yaml` | Quartz configuration: teal and gold koi palette, local fonts |
-| `quartz/styles/custom.scss` | the koi look for Quartz |
+| `quartz.config.yaml` | Quartz configuration: the app's night palette, local fonts |
+| `quartz/styles/custom.scss` | the app's look for Quartz |
 | `quartz/static/` | fonts (SIL OFL), the map (`visualizer/`) and generated copies of `brand/` |
 | `../brand/` | the logo files; replace them there and the site picks them up |
 

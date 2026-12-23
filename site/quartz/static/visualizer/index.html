@@ -3,45 +3,53 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cadence pond map</title>
+<title>Cadence map</title>
 <link rel="stylesheet" href="map.css">
 </head>
-<body>
-<header class="bar">
-  <a class="brand" href="../../index.html" target="_top" aria-label="Cadence docs home"><img src="../brand/favicon.svg" alt="" width="32" height="32"><span>Cadence</span></a>
-  <div class="tabs" role="tablist" aria-label="Views">
-    <button role="tab" id="tab-journey" aria-controls="view-journey" aria-selected="true">Journey</button>
-    <button role="tab" id="tab-modules" aria-controls="view-modules" aria-selected="false">Modules</button>
+<body class="drawn">
+<canvas class="sky" aria-hidden="true"></canvas>
+<header class="top">
+  <a class="logo" href="../../index.html" target="_top"><img src="../brand/favicon.svg" alt="" width="32" height="32"><span>Cadence</span></a>
+  <div class="nav" role="tablist" aria-label="Views">
+    <button class="navlink" role="tab" id="tab-journey" aria-controls="view-journey" aria-selected="true">Journey</button>
+    <button class="navlink" role="tab" id="tab-modules" aria-controls="view-modules" aria-selected="false">Modules</button>
   </div>
-  <p class="numbers" id="numbers" aria-label="Counted from the code"></p>
+  <a class="navlink docs" href="../../index.html" target="_top">Docs</a>
 </header>
 
 <main>
   <section id="view-journey" role="tabpanel" aria-labelledby="tab-journey">
-    <div class="pond" id="pond"></div>
-    <div class="journey-ctl">
-      <button id="play" class="btn" aria-pressed="true">Pause</button>
-      <span class="hint">One album, from search to the player card. Click a lily pad to stop on it.</span>
+    <div class="home" id="home">
+      <div class="home-words" aria-live="polite"><p id="h-k"></p><h1 id="h-t">Journey</h1><p class="who" id="h-a"></p></div>
+      <div class="home-acts" id="h-acts">
+        <button class="btn ghost" id="h-prev" type="button">&lsaquo; Back</button>
+        <button class="btn" id="h-go" type="button">See its modules</button>
+        <button class="btn ghost" id="h-next" type="button">Next &rsaquo;</button>
+      </div>
+      <div class="home-stage" id="h-stage"><div class="sleeves" id="sleeves"></div></div>
+      <canvas class="rim" id="rim" aria-hidden="true"></canvas>
+      <div id="rimtabs" role="tablist" aria-label="Stages"></div>
+      <p class="home-foot" id="h-foot"></p>
     </div>
-    <div class="journey-detail">
-      <div class="stage" id="stage"></div>
-      <aside class="card" id="card-journey" aria-live="polite"></aside>
-    </div>
+    <div class="steps" id="steps"></div>
   </section>
 
   <section id="view-modules" role="tabpanel" aria-labelledby="tab-modules" hidden>
-    <div class="mod-tools">
-      <input id="find" type="search" placeholder="Find a module" aria-label="Find a module" autocomplete="off">
-      <label class="toggle"><input type="checkbox" id="cli"> Show the CLI's links</label>
-      <div class="chips" id="chips" role="group" aria-label="Filter by package"></div>
-    </div>
-    <div class="mod-body">
-      <div class="graph-wrap"><svg id="graph" role="img" aria-label="Module dependency graph"></svg>
-        <p class="legend">Square size = lines of code. A line is an import. Drag a square; click one to read about it.</p></div>
-      <aside class="card" id="card-modules" aria-live="polite"></aside>
+    <div class="wall">
+      <div class="wall-main">
+        <div class="wall-stage" id="mosaic"><canvas id="mosaic-cv" aria-hidden="true"></canvas><div id="tiles"></div><div class="tip" id="tip" hidden></div></div>
+        <p class="wall-foot" id="wall-foot"></p>
+      </div>
+      <aside class="wall-side">
+        <input id="find" type="search" placeholder="Find a module" aria-label="Find a module" autocomplete="off">
+        <select id="pkg" aria-label="Show one package"></select>
+        <div class="plate" id="plate" aria-live="polite"></div>
+        <ul class="plate plate-rows" id="rows"></ul>
+      </aside>
     </div>
   </section>
 </main>
+<script src="look.js"></script>
 <script src="graph.js"></script>
 <script src="map.js"></script>
 </body>

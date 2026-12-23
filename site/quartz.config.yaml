@@ -15,27 +15,28 @@ configuration:
       header: Pixelify Sans
       body: Atkinson Hyperlegible
       code: ui-monospace
+    # the app is always night, so both of Quartz's sets are the same and the light/dark switch is off
     colors:
       lightMode:
-        light: "#F2F8F5"
-        lightgray: "#CFE3DD"
-        gray: "#5E8982"
-        darkgray: "#27505B"
-        dark: "#0B1F26"
-        secondary: "#177564"
-        tertiary: "#B86F14"
-        highlight: rgba(79, 224, 193, 0.18)
-        textHighlight: "#F4A64066"
-      darkMode:
-        light: "#0F2B33"
-        lightgray: "#1F5560"
-        gray: "#8FB8B0"
-        darkgray: "#B9D8D1"
-        dark: "#DDF3EC"
+        light: "#060D14"
+        lightgray: "#263645"
+        gray: "#8FA3AF"
+        darkgray: "#D5DEE2"
+        dark: "#FFFFFF"
         secondary: "#4FE0C1"
-        tertiary: "#F4A640"
-        highlight: rgba(79, 224, 193, 0.12)
-        textHighlight: "#F4A64055"
+        tertiary: "#9FF2DF"
+        highlight: rgba(255, 255, 255, 0.09)
+        textHighlight: "#FFC65355"
+      darkMode:
+        light: "#060D14"
+        lightgray: "#263645"
+        gray: "#8FA3AF"
+        darkgray: "#D5DEE2"
+        dark: "#FFFFFF"
+        secondary: "#4FE0C1"
+        tertiary: "#9FF2DF"
+        highlight: rgba(255, 255, 255, 0.09)
+        textHighlight: "#FFC65355"
 plugins:
   # dates: the generated pages are not in git, so read them from front matter or the file system
   - source: "@quartz-community/created-modified-date"
@@ -62,9 +63,11 @@ plugins:
       links:
         Source on GitHub: https://github.com/Endermoon21/cadence
         Install: docs/INSTALL
-        The pond map: map
+        The map: map
     layout:
       position: footer
       priority: 50
   - source: "@quartz-community/comments"
+    enabled: false
+  - source: "@quartz-community/darkmode"
     enabled: false

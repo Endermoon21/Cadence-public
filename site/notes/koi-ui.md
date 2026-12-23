@@ -14,6 +14,8 @@ The web UI is a pixel-art koi pond: dark water, teal for owned and for the one m
 - **Player card** is a sea where every album is land as big as the space it takes ({{mod:web.isles}}).
 - **New releases** come into focus as their day gets closer ({{mod:web.news}}); **Podcasts** are a wave ({{mod:web.pods}}).
 
+The rebuilt pages sit on a night sky dithered in the colours of what you are looking at, with words on dark plates, white for what is selected, and a brighter gold (`#FFC653`) for what needs you.
+
 ## Colour
 
 | Token | Hex | Used for |
@@ -41,4 +43,4 @@ The web UI is a pixel-art koi pond: dark water, teal for owned and for the one m
 - Real album art when there is some, a deterministic pixel sprite when there is not ({{mod:web.artwork}}, {{mod:web.covers}}).
 - Smooth motion, never animating content on scroll, and `prefers-reduced-motion` is respected.
 
-This site borrows the same tokens.
+This site and its map follow the same look.

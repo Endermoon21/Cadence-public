@@ -1,6 +1,7 @@
 @use "./variables.scss" as *;
 
-// The koi look (tokens from the web UI), applied to Quartz. Fonts are bundled under static/fonts (SIL OFL).
+// The look of the web UI (cadence/web/static/app.css), applied to Quartz: a dithered night sky, dark plates for the
+// words, pixel type for names, one teal for links and the main button, white for "selected". Fonts are bundled under static/fonts (SIL OFL).
 @font-face { font-family: "Pixelify Sans"; font-weight: 400 700; font-display: swap; src: url("static/fonts/pixelify-sans-latin-wght.woff2") format("woff2"); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
 @font-face { font-family: "Pixelify Sans"; font-weight: 400 700; font-display: swap; src: url("static/fonts/pixelify-sans-latin-ext-wght.woff2") format("woff2"); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0; }
 @font-face { font-family: "Silkscreen"; font-weight: 400; font-display: swap; src: url("static/fonts/silkscreen-latin-400.woff2") format("woff2"); }
@@ -9,12 +10,56 @@
 @font-face { font-family: "Atkinson Hyperlegible"; font-weight: 400; font-display: swap; src: url("static/fonts/atkinson-hyperlegible-latin-ext-400.woff2") format("woff2"); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0; }
 @font-face { font-family: "Atkinson Hyperlegible"; font-weight: 700; font-display: swap; src: url("static/fonts/atkinson-hyperlegible-latin-ext-700.woff2") format("woff2"); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0; }
 
+// Pixelify Sans draws 2 and 5 like S, 7 like 1, B like 8, C like O and G like 6: those come from Silkscreen (as in the app).
+@font-face { font-family: "Pond"; font-weight: 400 700; font-display: swap; src: url("static/fonts/pixelify-sans-latin-wght.woff2") format("woff2"); unicode-range: U+0020-002F,U+003A-0041,U+0044-0046,U+0048-00FF,U+2000-206F,U+2122,U+2191,U+2193; }
+@font-face { font-family: "Pond"; font-weight: 400 700; font-display: swap; src: url("static/fonts/silkscreen-latin-400.woff2") format("woff2"); unicode-range: U+0030-0039,U+0042-0043,U+0047; }
+
+:root:root {
+  --headerFont: "Pond", "Pixelify Sans", monospace;
+  --titleFont: "Pond", "Pixelify Sans", monospace;
+  --codeFont: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+
+$plate: rgba(5, 10, 16, 0.88);
+$ink: #08131c;
+$teal: #4fe0c1;
+// the app's pixel frame: four hard shadows leave the corner pixel out
+@mixin frame($edge) { border: 0; border-radius: 0; box-shadow: 0 -2px 0 $edge, 0 2px 0 $edge, -2px 0 0 $edge, 2px 0 0 $edge; }
+
+// The sky: rings rising from under the page, dithered, like the ground of the app's Home.
+html { background: #060d14; }
+body {
+  background:
+    repeating-conic-gradient(rgba(159, 242, 223, 0.04) 0 25%, transparent 0 50%) 0 0 / 4px 4px,
+    radial-gradient(120% 75% at 50% 112%, rgba(79, 224, 193, 0.3), rgba(127, 180, 255, 0.12) 45%, transparent 72%),
+    repeating-radial-gradient(circle at 50% 135%, rgba(127, 180, 255, 0.06) 0 46px, transparent 46px 92px),
+    #060d14;
+  background-attachment: fixed;
+}
+
+// The words sit on one dark plate; the side columns stay on the sky.
+.page > #quartz-body > .center {
+  box-sizing: border-box;
+  min-width: 0;
+  background: $plate;
+  padding: 0 1.6rem 1.6rem;
+  margin-top: 1.2rem;
+  margin-bottom: 1.2rem;
+}
+.page > #quartz-body .page-header { margin-top: 1.4rem; }
+@media (max-width: 800px) {
+  .page > #quartz-body > .center { padding: 0 0.8rem 1rem; }
+}
+
 // The logo lives in brand/ (copied to static/brand/ by site/build_site.py). The small-size drawing sits by the title.
 .page-title {
   display: flex;
   align-items: center;
   gap: 0.6rem;
   font-family: var(--headerFont);
+  text-shadow: 3px 3px 0 #06141a;
+  a { color: #fff; }
   &::before {
     content: "";
     width: 2.1rem;
@@ -25,36 +70,54 @@
   }
 }
 
-// Pixel type for headings, but keep it readable: slightly tracked, never bold-synthesised.
-h1, h2, h3, h4, h5, h6 {
+// Pixel type for names and headings; sentences stay Atkinson Hyperlegible.
+h1, h2, h3, h4, h5, h6, .article-title {
   font-family: var(--headerFont);
   font-weight: 600;
-  letter-spacing: 0.01em;
+  letter-spacing: 0;
+  font-variant-ligatures: none; // Pixelify's "fi" ligature reads as "A"
 }
-h1 { font-size: 2.1rem; }
-.article-title { font-family: var(--headerFont); }
+h1, .article-title { font-size: 2.3rem; text-shadow: 3px 3px 0 #06141a; }
 
-// A 2-step pixel corner on boxes, as in the web UI.
-$notch: polygon(0 4px, 2px 4px, 2px 2px, 4px 2px, 4px 0, calc(100% - 4px) 0, calc(100% - 4px) 2px, calc(100% - 2px) 2px,
-  calc(100% - 2px) 4px, 100% 4px, 100% calc(100% - 4px), calc(100% - 2px) calc(100% - 4px), calc(100% - 2px) calc(100% - 2px),
-  calc(100% - 4px) calc(100% - 2px), calc(100% - 4px) 100%, 4px 100%, 4px calc(100% - 2px), 2px calc(100% - 2px),
-  2px calc(100% - 4px), 0 calc(100% - 4px));
+// Links are teal words, not highlighted boxes.
+article a.internal, article a.internal:hover { background: none; padding: 0; }
+a.internal:hover, a.external:hover { color: var(--tertiary); }
 
-.callout {
-  clip-path: $notch;
-  border-radius: 0;
-}
-
-// Water dither on the page ground, very faint.
-body {
-  background-image: repeating-conic-gradient(rgba(79, 224, 193, 0.035) 0 25%, transparent 0 50%);
-  background-size: 4px 4px;
-}
-:root[saved-theme="light"] body {
-  background-image: repeating-conic-gradient(rgba(23, 117, 100, 0.04) 0 25%, transparent 0 50%);
+// The main button, one per page.
+article a.btn, article a.btn.internal {
+  @include frame($teal);
+  display: inline-flex;
+  align-items: center;
+  min-height: 46px;
+  padding: 0 20px;
+  background: $teal;
+  color: #0b1f26;
+  font: 600 18px var(--headerFont);
+  box-shadow: 0 -2px 0 $teal, 0 2px 0 $teal, -2px 0 0 $teal, 2px 0 0 $teal, inset 2px 2px 0 rgba(255, 255, 255, 0.4), inset -2px -2px 0 #2e9c88;
+  &:hover { background: #6be8cd; color: #0b1f26; }
 }
 
-// Buttons and chips: flat teal, no soft shadows.
+// Side column: ghost search box, white for where you are.
+.search > .search-button {
+  @include frame(rgba(255, 255, 255, 0.4));
+  background: rgba(6, 11, 18, 0.82);
+  font-family: var(--headerFont);
+}
+.search > .search-container > .search-space {
+  input, .search-layout { border-radius: 0; }
+  input { @include frame(#fff); background: $ink; }
+}
+.explorer { font-family: var(--bodyFont); }
+.explorer h2, .explorer h3, .toc h3, .backlinks > h3, .graph > h3 { font-family: var(--headerFont); font-weight: 600; }
+.explorer a.active, .explorer a.active:hover { background: #fff; color: $ink; opacity: 1; padding: 0 6px; }
+.graph > .graph-outer { @include frame(#263645); background: $plate; }
+.graph > .graph-outer > .global-graph-icon { color: #fff; }
+.global-graph-outer > .global-graph-container { @include frame(#fff); background: $ink; }
+.popover > .popover-inner { @include frame(#fff); background: $ink; }
+
+.callout { border-radius: 0; }
+
+// Tags: Silkscreen chips.
 a.internal.tag-link, .tag-link {
   font-family: "Silkscreen", monospace;
   font-size: 0.7rem;
@@ -64,17 +127,22 @@ a.internal.tag-link, .tag-link {
 
 table { font-size: 0.95rem; }
 th { font-family: var(--headerFont); font-weight: 600; }
+tbody tr:hover { background: rgba(255, 255, 255, 0.09); }
 
-:root { --codeFont: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 code { border-radius: 0; }
+article code { color: #9ff2df; }
+pre > code, pre > code span { color: inherit; }
+figure[data-rehype-pretty-code-figure] pre, article pre { border-radius: 0; background: $ink; border-color: #263645; }
 
 // The embedded map
-iframe.pond-map {
-  width: 100%;
-  height: min(78vh, 760px);
-  border: 2px solid var(--lightgray);
-  background: #0b1f26;
-  clip-path: $notch;
+iframe.map-frame {
+  @include frame(#435264);
+  display: block;
+  width: calc(100% - 4px);
+  height: min(78vh, 720px);
+  min-height: 560px;
+  margin: 1.2rem 2px;
+  background: #060d14;
 }
 
 @media (prefers-reduced-motion: reduce) {

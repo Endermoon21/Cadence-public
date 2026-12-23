@@ -5,6 +5,7 @@ Writes, all of it generated:
   <--out>/                           the Obsidian-style vault Quartz renders. It defaults to a folder in the system temp
                                      directory and must stay OUTSIDE any git-ignored path: Quartz skips ignored files
   site/quartz/static/visualizer/graph.js   the data behind the architecture map
+  site/quartz/static/visualizer/look.js    a copy of the web UI's drawing kit (cadence/web/static/look.js)
   site/quartz/static/brand/          a copy of brand/ (logo slot)
 The two site/quartz/static/ outputs are git-ignored.
 
@@ -473,6 +474,8 @@ def main() -> None:
     }
     viz = STATIC / "visualizer"
     viz.mkdir(parents=True, exist_ok=True)
+    # the map draws its sky and keeps time with the web UI's own code, so it looks and moves like the app
+    shutil.copy(ROOT / "cadence" / "web" / "static" / "look.js", viz / "look.js")
     (viz / "graph.js").write_text("window.CADENCE_GRAPH = " + json.dumps(graph, ensure_ascii=False) + ";\n", encoding="utf-8")
 
     # brand slot: brand/ is the single place the logo lives (README, site, favicon)
