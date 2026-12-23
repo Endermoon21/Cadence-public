@@ -1,0 +1,73 @@
+# Quartz 5 configuration for the Cadence docs site. Built by .github/workflows/site.yml with quartz-community/action;
+# see site/README.md. Only what differs from Quartz's defaults is written here.
+extends: default
+configuration:
+  pageTitle: Cadence
+  pageTitleSuffix: " · Cadence"
+  baseUrl: endermoon21.github.io/cadence
+  analytics: null
+  enablePopovers: true
+  theme:
+    # fonts ship in site/quartz/static/fonts (SIL OFL), declared in custom.scss: no request to a font CDN
+    fontOrigin: local
+    cdnCaching: false
+    typography:
+      header: Pixelify Sans
+      body: Atkinson Hyperlegible
+      code: ui-monospace
+    # the app is always night, so both of Quartz's sets are the same and the light/dark switch is off
+    colors:
+      lightMode:
+        light: "#060D14"
+        lightgray: "#263645"
+        gray: "#8FA3AF"
+        darkgray: "#D5DEE2"
+        dark: "#FFFFFF"
+        secondary: "#4FE0C1"
+        tertiary: "#9FF2DF"
+        highlight: rgba(255, 255, 255, 0.09)
+        textHighlight: "#FFC65355"
+      darkMode:
+        light: "#060D14"
+        lightgray: "#263645"
+        gray: "#8FA3AF"
+        darkgray: "#D5DEE2"
+        dark: "#FFFFFF"
+        secondary: "#4FE0C1"
+        tertiary: "#9FF2DF"
+        highlight: rgba(255, 255, 255, 0.09)
+        textHighlight: "#FFC65355"
+plugins:
+  # dates: the generated pages are not in git, so read them from front matter or the file system
+  - source: "@quartz-community/created-modified-date"
+    enabled: true
+    options:
+      defaultDateType: modified
+      priority: [frontmatter, filesystem]
+    order: 10
+  # show tags, not the description, in the properties box (the description is already the lead paragraph)
+  - source: "@quartz-community/note-properties"
+    enabled: true
+    options:
+      includeAll: false
+      includedProperties: [tags]
+      hidePropertiesView: false
+    order: 5
+    layout:
+      position: beforeBody
+      priority: 15
+      display: all
+  - source: "@quartz-community/footer"
+    enabled: true
+    options:
+      links:
+        Source on GitHub: https://github.com/Endermoon21/cadence
+        Install: docs/INSTALL
+        The map: map
+    layout:
+      position: footer
+      priority: 50
+  - source: "@quartz-community/comments"
+    enabled: false
+  - source: "@quartz-community/darkmode"
+    enabled: false

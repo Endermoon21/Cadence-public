@@ -1,0 +1,114 @@
+/* The map, in the look of the web UI (cadence/web/static/app.css): a sky dithered in the colours of what you are looking
+   at, dark plates for the words, pixel type for names and buttons, one teal button, white for "selected".
+   Fonts are the SIL OFL ones bundled with the site. */
+@font-face { font-family: "Pixelify Sans"; font-weight: 400 700; font-display: swap; src: url(../fonts/pixelify-sans-latin-wght.woff2) format("woff2"); }
+@font-face { font-family: "Silkscreen"; font-weight: 400; font-display: swap; src: url(../fonts/silkscreen-latin-400.woff2) format("woff2"); }
+@font-face { font-family: "Atkinson Hyperlegible"; font-weight: 400; font-display: swap; src: url(../fonts/atkinson-hyperlegible-latin-400.woff2) format("woff2"); }
+@font-face { font-family: "Atkinson Hyperlegible"; font-weight: 700; font-display: swap; src: url(../fonts/atkinson-hyperlegible-latin-700.woff2) format("woff2"); }
+/* Pixelify Sans draws 2 and 5 like S, 7 like 1, B like 8, C like O and G like 6: those come from Silkscreen (as in the app). */
+@font-face { font-family: "Pond"; font-weight: 400 700; font-display: swap; src: url(../fonts/pixelify-sans-latin-wght.woff2) format("woff2"); unicode-range: U+0020-002F,U+003A-0041,U+0044-0046,U+0048-00FF,U+2000-206F; }
+@font-face { font-family: "Pond"; font-weight: 400 700; font-display: swap; src: url(../fonts/silkscreen-latin-400.woff2) format("woff2"); unicode-range: U+0030-0039,U+0042-0043,U+0047; }
+:root { --pix: "Pond", "Pixelify Sans", monospace; --body: "Atkinson Hyperlegible", system-ui, sans-serif; --teal: #4FE0C1; --gold: #FFC653; --ground: #060D14; --ink: #08131C; }
+*, *::before, *::after { box-sizing: border-box; }
+html { color-scheme: dark; }
+body { margin: 0; min-height: 100vh; background: var(--ground); color: #fff; font: 16px/1.5 var(--body); }
+[hidden] { display: none !important; }
+button, input, select { font: inherit; color: inherit; }
+a { color: #fff; text-underline-offset: 4px; }
+:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+.sky { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; image-rendering: pixelated; }
+h1, h2, h3 { font-family: var(--pix); font-weight: 600; margin: 0; line-height: 1.15; overflow-wrap: anywhere; font-variant-ligatures: none; }
+
+.top { position: relative; z-index: 20; height: 60px; display: flex; align-items: center; gap: 4px; padding: 0 20px 0 24px; }
+.logo { display: flex; align-items: center; gap: 8px; margin-right: 18px; text-decoration: none; font: 700 26px var(--pix); text-shadow: 3px 3px 0 #06141A; }
+.logo img { image-rendering: pixelated; }
+.nav { display: flex; }
+.navlink { min-height: 44px; display: flex; align-items: center; padding: 0 12px; border: 0; background: none; cursor: pointer; text-decoration: none; font: 500 17px var(--pix); color: #fff; }
+.navlink:hover { background: rgba(255,255,255,.16); }
+.navlink[aria-selected="true"] { box-shadow: inset 0 -4px 0 #fff; }
+.docs { margin-left: auto; }
+
+/* the pixel frame: four hard shadows leave the corner pixel out */
+.btn, .wall-side input, .wall-side select, .mchip { border: 0; border-radius: 0; box-shadow: 0 -2px 0 var(--edge), 0 2px 0 var(--edge), -2px 0 0 var(--edge), 2px 0 0 var(--edge), inset 2px 2px 0 var(--hi), inset -2px -2px 0 var(--lo); }
+.btn { --edge: var(--teal); --hi: rgba(255,255,255,.4); --lo: #2E9C88; background: var(--teal); color: #0B1F26; min-height: 46px; padding: 0 20px; cursor: pointer; font: 600 18px var(--pix); display: inline-flex; align-items: center; justify-content: center; text-decoration: none; white-space: nowrap; }
+.btn:hover { background: #6BE8CD; --edge: #6BE8CD; }
+.btn:active { transform: translate(2px, 2px); }
+.btn.ghost, .wall-side input, .wall-side select { --edge: rgba(255,255,255,.4); --hi: transparent; --lo: transparent; background: rgba(6,11,18,.82); color: #fff; font-weight: 500; }
+.btn.ghost:hover { background: #fff; color: #08191F; }
+.btn:disabled { opacity: .35; cursor: default; transform: none; }
+.btn.ghost:disabled:hover { background: rgba(6,11,18,.82); color: #fff; }
+.plate { background: rgba(5,10,16,.88); padding: 16px; }
+.plate h2 { font-size: 26px; } .plate p { margin: 3px 0 0; color: #D5DEE2; }
+
+/* ---- the journey: the Home record ---- */
+.home { position: relative; height: calc(100vh - 60px); min-height: 540px; overflow: hidden; }
+.home-words, .home-foot { text-shadow: 0 2px 0 rgba(4,8,14,.75), 2px 0 0 rgba(4,8,14,.75), -2px 0 0 rgba(4,8,14,.75), 0 -2px 0 rgba(4,8,14,.75); }
+.home-words { position: absolute; left: 0; right: 0; margin: 0 auto; max-width: 760px; padding: 0 16px; display: flex; flex-direction: column; justify-content: center; text-align: center; z-index: 12; }
+.home-words p { margin: 0; min-height: 1.4em; font-size: 17px; }
+.home-words h1 { margin: 4px 0 2px; font-weight: 700; font-size: 48px; }
+.home-words .who { font-size: 17px; line-height: 1.35; }
+.home-acts { position: absolute; left: 0; right: 0; z-index: 13; display: flex; justify-content: center; gap: 20px; }
+.home-stage { position: absolute; left: 0; right: 0; overflow: hidden; cursor: grab; touch-action: pan-y; user-select: none; }
+.sleeves { position: absolute; left: 0; right: 0; }
+.arm { position: absolute; left: var(--x); top: var(--y); width: var(--s); height: var(--s); transform-origin: var(--o); transition: transform .55s cubic-bezier(.3,.9,.3,1), opacity .3s; }
+.arm button { position: relative; display: block; width: 100%; height: 100%; padding: 0; border: 0; background: #0B1420; cursor: pointer; transform-origin: 50% 100%; transition: transform .45s cubic-bezier(.3,.9,.3,1), filter .3s; box-shadow: 0 0 0 4px rgba(5,9,14,.85); }
+.arm button.side { transform: scale(.7); filter: brightness(.8); } .arm button.side:hover { filter: none; }
+.arm button:focus-visible { outline: 4px solid #fff; outline-offset: 4px; }
+.arm canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+.rim { position: absolute; left: 0; z-index: 10; pointer-events: none; image-rendering: pixelated; }
+#rimtabs button { position: absolute; z-index: 12; min-height: 52px; border: 0; background: none; cursor: pointer; text-align: center; padding: 4px 0 6px; }
+#rimtabs b { display: block; font: 500 18px/1.2 var(--pix); }
+#rimtabs span { display: block; font-size: 15px; line-height: 1.2; color: #C9D6DC; }
+#rimtabs button:hover { background: #2D3947; }
+#rimtabs button[aria-selected="true"] { background: #fff; color: var(--ink); } #rimtabs button[aria-selected="true"] span { color: #33434E; }
+.home-foot { position: absolute; left: 16px; right: 16px; margin: 0; z-index: 12; text-align: center; font-size: 15px; color: #C9D6DC; pointer-events: none; }
+
+.steps { position: relative; z-index: 2; background: var(--ground); padding: 24px 36px 48px; display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; max-width: 1400px; margin: 0 auto; }
+.steps .plate { background: #0B121B; box-shadow: 0 0 0 2px #435264; }
+.steps h3 { font-size: 19px; margin-bottom: 10px; }
+.steps ul { list-style: none; margin: 0; padding: 0; }
+
+/* rows like the Library's side list */
+.mchip, .plate-rows button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 3px 10px; background: none; color: #fff; text-align: left; cursor: pointer; border: 0; box-shadow: none; }
+.mchip:hover, .plate-rows button:hover { background: rgba(255,255,255,.18); }
+.mchip i, .plate-rows i { width: 18px; height: 18px; flex: none; }
+.mchip b, .plate-rows b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mchip span, .plate-rows span { font-size: 14px; color: #A9B8C2; white-space: nowrap; }
+
+/* ---- the modules: the Library mosaic ---- */
+.wall { display: flex; gap: 30px; max-width: 1720px; margin: 0 auto; padding: 16px 36px 24px; }
+.wall-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.wall-stage { position: relative; height: calc(100vh - 156px); min-height: 440px; }
+.wall-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+#tiles button { position: absolute; padding: 0; border: 0; background: none; cursor: pointer; }
+#tiles button:focus-visible { outline: 4px solid #fff; outline-offset: -4px; z-index: 3; }
+.tip { position: absolute; z-index: 6; padding: 4px 10px; background: rgba(5,10,16,.94); box-shadow: 0 0 0 2px #fff; font: 500 16px var(--pix); white-space: nowrap; pointer-events: none; }
+.wall-foot { margin: 0; font-size: 15px; color: #C9D6DC; }
+.wall-side { width: 300px; flex: none; display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - 100px); }
+.wall-side input, .wall-side select { min-height: 44px; padding: 0 12px; width: 100%; }
+.wall-side select { font-family: var(--pix); }
+.wall-side .plate .btn { width: 100%; margin-top: 12px; }
+.wall-side .plate .src { display: block; text-align: center; margin-top: 8px; font-size: 16px; }
+.wall-side .plate .gold { color: var(--gold); }
+.plate-rows { list-style: none; margin: 0; padding: 6px 0; overflow-y: auto; flex: 0 1 auto; min-height: 0; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.4) transparent; }
+.plate-rows .head { padding: 8px 10px 2px; font: 500 15px var(--pix); color: #C9D6DC; }
+
+.embedded .logo, .embedded .docs { display: none; }
+.embedded .top { padding-left: 8px; }
+
+@media (max-width: 860px) {
+  .wall { flex-direction: column; padding: 8px 14px 24px; gap: 14px; }
+  .wall-stage { height: 62vh; min-height: 380px; }
+  .wall-side { width: auto; max-height: none; }
+  .plate-rows { overflow: visible; }
+}
+@media (max-width: 640px) {
+  .top { padding: 0 8px 0 12px; height: 56px; } .logo { margin-right: auto; font-size: 22px; } .logo span { display: none; } .logo { margin-right: 4px; } .navlink { font-size: 15px; padding: 0 8px; }
+  .home { min-height: 520px; height: calc(100vh - 56px); }
+  .home-words h1 { font-size: 34px; } .home-words p, .home-words .who { font-size: 15px; }
+  .home-acts { gap: 14px; } .home-acts .btn { padding: 0 12px; font-size: 16px; }
+  #rimtabs b { font-size: 15px; } #rimtabs span { font-size: 12px; }
+  .home-foot { display: none; }
+  .steps { padding: 16px 14px 40px; }
+}
+@media (prefers-reduced-motion: reduce) { .arm, .arm button { transition: none; } }
