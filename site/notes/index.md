@@ -9,6 +9,8 @@ It started as a replacement for a Lidarr-style stack on a home server. Since the
 
 The quickest way to get it is to follow one album from search to the card, right below. You can also [[map|open the map]] and see how all {{stat:modules}} modules depend on each other. None of it is drawn by hand, it's read from the code.
 
+If you want the whole web of notes at once, press **Ctrl + G** (**Cmd + G** on a Mac), or click the little icon on the graph. Each colour is one package, so you can see which ones lean on each other.
+
 <iframe src="static/visualizer/index.html#journey" title="Cadence map: search, download, library, card" class="map-frame" loading="lazy"></iframe>
 
 ## Where to go
