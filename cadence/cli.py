@@ -1146,13 +1146,14 @@ def cmd_artist_match(args, conn) -> int:
         parts = []
         if tidal is not None and not have["tidal"]:
             try:
-                exact = [c for c in tidal.search_artists(r["name"]) if norm_artist(c.name) == r["norm_name"]]
-                parts.append("Tidal: " + (", ".join(f"{c.id} '{c.name}'" for c in exact[:4]) or "no exact name")
-                             + (" (would be linked)" if len(exact) == 1 else " (needs a choice)" if exact else ""))
+                state, tid, cands = artistids.tidal_evidence(conn, tidal, r)
+                parts.append(f"Tidal: {state}" + (f" {tid}" if tid else "")
+                             + (" " + str([(c["id"], c["name"], c["overlap"]) for c in cands]) if cands else "")
+                             + (" (would be linked)" if state == "auto" else " (needs a choice)" if state == "ambiguous" else ""))
             except Exception as exc:
                 parts.append(f"Tidal: error {type(exc).__name__}")
         if ytm is not None and not have["ytm"]:
-            p = discography.ytm_pin(ytm, r, artistids._own_bases(conn, r["id"]))
+            p = artistids.ytm_evidence(conn, ytm, r)
             parts.append(f"YouTube Music: {p.state}" + (f" {p.id} ({p.how}, {p.overlap} shared)" if p.id else "")
                          + (f" {[(c['id'], c['name'], c['overlap']) for c in p.candidates]}" if p.candidates else "")
                          + (f" {p.error}" if p.error else ""))

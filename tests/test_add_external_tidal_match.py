@@ -4,21 +4,28 @@ from datetime import datetime, timezone
 
 from cadence.catalog import addalbum
 from cadence.gate.bucket import GatePaused
-from cadence.sources.base import ArtistRef
+from cadence.sources.base import ArtistRef, ReleaseDTO
 from tests.fetch_fakes import add_artist, ledger
 
 TRACKS = [{"title": "Whole Lotta Love", "seconds": 333, "number": 1, "disc": 1}]
 
 
 class Tidal:
-    def __init__(self, found=(), error=None):
-        self.found, self.error, self.asked = list(found), error, []
+    """`found`: ArtistRefs; `albums`: {tidal artist id: [album titles]} (the default gives every artist the album added)."""
+
+    def __init__(self, found=(), error=None, albums=None):
+        self.found, self.error, self.asked, self.albums = list(found), error, [], albums
 
     def search_artists(self, name):
         self.asked.append(name)
         if self.error:
             raise self.error
         return self.found
+
+    def artist_releases(self, tid):
+        titles = ["Led Zeppelin II", "Houses of the Holy"] if self.albums is None else self.albums.get(tid, [])
+        return [ReleaseDTO(tidal_id=1000 + i, title=t, type="album", release_date="1969-01-01", num_tracks=9, upc=None, version=None, explicit=None, available=True,
+                           artists=(ArtistRef(tid, "x"),)) for i, t in enumerate(titles)]
 
 
 def add(conn, tidal, artist="Led Zeppelin", ref="ytm-1"):
@@ -38,10 +45,25 @@ def test_a_new_artist_with_one_exact_tidal_match_is_matched():
     assert conn.execute("SELECT available FROM release").fetchone()[0] == 0
 
 
-def test_two_exact_matches_wait_for_the_owner_and_say_so():
+def test_two_exact_matches_both_with_the_album_wait_for_the_owner_and_say_so():
     conn = ledger()
     res = add(conn, Tidal([ArtistRef(41, "Led Zeppelin"), ArtistRef(43, "Led Zeppelin")]))
-    assert row(conn)["tidal_match"] == "ambiguous" and "several artists" in res["warnings"][0]
+    a = row(conn)
+    assert (a["tidal_match"], a["tidal_id"]) == ("ambiguous", None) and "none can be shown" in res["warnings"][0]
+
+
+def test_two_exact_matches_only_one_with_the_album_is_matched():
+    conn = ledger()
+    add(conn, Tidal([ArtistRef(41, "Led Zeppelin"), ArtistRef(43, "Led Zeppelin")], albums={41: ["Led Zeppelin II"], 43: ["Other"]}))
+    assert (row(conn)["tidal_id"], row(conn)["tidal_match"]) == (41, "auto")
+
+
+def test_a_lone_exact_namesake_with_none_of_our_albums_is_not_linked():
+    """HOME: the only Tidal artist called Home has no album we own, so it is another act."""
+    conn = ledger()
+    res = add(conn, Tidal([ArtistRef(41, "Led Zeppelin")], albums={41: ["Unrelated Album"]}))
+    a = row(conn)
+    assert (a["tidal_match"], a["tidal_id"]) == ("ambiguous", None) and "none can be shown" in res["warnings"][0]
 
 
 def test_no_tidal_artist_is_a_note_and_a_none():
@@ -92,7 +114,8 @@ class Ytm:
 def test_a_single_exact_ytm_channel_is_recorded_and_the_rest_are_not_guessed():
     conn = ledger()
     res = addalbum.add_external_album(conn, "ytm", "ytm-1", "Led Zeppelin II", "Led Zeppelin", "1969", "album", TRACKS,
-                                      ytm=Ytm([{"channelId": "UC1", "name": "Led Zeppelin"}]))
+                                      ytm=Ytm([{"channelId": "UC1", "name": "Led Zeppelin"}],
+                                              albums={"UC1": [{"title": "Led Zeppelin II"}]}))
     a = row(conn)
     assert a["ytm_channel_id"] == "UC1" and res["warnings"] == []
     assert conn.execute("SELECT state, external_id FROM artist_source WHERE provider = 'ytm'").fetchone()[:] == ("ok", "UC1")
@@ -102,6 +125,13 @@ def test_a_single_exact_ytm_channel_is_recorded_and_the_rest_are_not_guessed():
                                                {"channelId": "UC2", "name": "Led Zeppelin"}]))
     assert not row(conn)["ytm_channel_id"] and "several channels" in res["warnings"][0]
     assert conn.execute("SELECT state FROM artist_source WHERE provider = 'ytm'").fetchone()[0] == "ambiguous"
+
+
+def test_a_lone_ytm_namesake_sharing_no_album_is_not_linked():
+    conn = ledger()
+    res = addalbum.add_external_album(conn, "ytm", "ytm-1", "Led Zeppelin II", "Led Zeppelin", "1969", "album", TRACKS,
+                                      ytm=Ytm([{"channelId": "UC9", "name": "Led Zeppelin"}], albums={"UC9": [{"title": "Nope"}]}))
+    assert not row(conn)["ytm_channel_id"] and "several channels" in res["warnings"][0]
 
 
 def test_ytm_down_is_a_warning_and_records_nothing():
@@ -120,7 +150,8 @@ def test_artist_match_command_dry_run_shows_and_execute_records(monkeypatch, cap
     add_artist(conn, "Woob", tidal_id=None, match="none")
     conn.execute("INSERT INTO release(artist_id, role, title, norm_title, type) VALUES (1, 'own', 'Hum', 'hum', 'album')")
     conn.commit()
-    monkeypatch.setattr("cadence.sources.ytm.YtmClient", lambda conn=None: Ytm([{"channelId": "UCw", "name": "Woob"}]))
+    monkeypatch.setattr("cadence.sources.ytm.YtmClient",
+                        lambda conn=None: Ytm([{"channelId": "UCw", "name": "Woob"}], albums={"UCw": [{"title": "Hum"}]}))
     args = argparse.Namespace(artist="Woob", limit=None, providers=["ytm"], execute=False, max_calls=1, interval=1.0, burst=1)
     assert cli.cmd_artist_match(args, conn) == 0
     out = capsys.readouterr().out
