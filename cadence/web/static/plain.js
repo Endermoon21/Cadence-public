@@ -30,7 +30,7 @@
   const lamp = $('[data-lamp="slskd"]'), sum = $('[data-diag-sum]');
   if (sum && +sum.dataset.bad) to = WORRY;
   if (lamp) fetch('/api/slskd', { cache: 'no-store' }).then(r => r.json()).catch(() => ({})).then(d => {
-    const [state, words] = { ready: ['ok', 'Connected'], not_ready: ['warn', 'Not connected'], not_set_up: ['off', 'Not set up'] }[d.state] || ['warn', 'No answer from cadence serve'];
+    const state = d.lamp || 'warn', words = d.words || 'Unknown';
     lamp.dataset.state = state; $('dd', lamp).textContent = words;
     if (state === 'warn' && sum) { const n = +sum.dataset.bad + 1; sum.dataset.bad = n; sum.textContent = n + (n === 1 ? ' thing needs a look.' : ' things need a look.'); to = WORRY; again(); }
   });

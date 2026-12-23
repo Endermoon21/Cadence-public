@@ -64,13 +64,14 @@
 </dialog>
 <dialog id="settings" class="sheet" aria-labelledby="set-h">
   <form method="dialog" class="sheet-in">
-    <div class="row-between"><h2 id="set-h">Settings</h2></div>
+    <div><h2 id="set-h">Settings</h2><p class="fine">Kept in this browser. Other devices have their own.</p></div>
     <div class="prefs">
       <div class="pref"><span id="pf-text">Text size</span><div class="tri" role="group" aria-labelledby="pf-text"><button type="button" data-text-size="normal" aria-pressed="true">Normal</button><button type="button" data-text-size="large" aria-pressed="false">Large</button><button type="button" data-text-size="larger" aria-pressed="false">Larger</button></div></div>
-      <div class="pref"><span id="pf-quiet">Quiet pond<small>Stops every animation</small></span><button class="sw" type="button" data-pref="quiet" aria-pressed="false" aria-labelledby="pf-quiet"></button></div>
-      <div class="pref"><span id="pf-sound">Pond sounds<small>A soft plip when you press a button</small></span><button class="sw" type="button" data-pref="sound" aria-pressed="false" aria-labelledby="pf-sound"></button></div>
+      <div class="pref"><span id="pf-quiet">Less motion<small data-quiet-say>Pages change without moving</small></span><button class="sw" type="button" data-pref="quiet" aria-pressed="false" aria-labelledby="pf-quiet"></button></div>
+      <div class="pref"><span id="pf-sound">Sounds<small>A soft plip when you press a button</small></span><button class="sw" type="button" data-pref="sound" aria-pressed="false" aria-labelledby="pf-sound"></button></div>
+      <div class="pref js-only" hidden><span id="pf-tell">Tell me when downloads finish<small data-notify-say>While Cadence is open, also in another tab</small></span><button class="sw" type="button" data-notify aria-pressed="false" aria-labelledby="pf-tell"></button></div>
       <button class="pref go" type="button" data-open="shelf"><span>Command shelf<small>Commands you set aside to run yourself</small></span><b data-shelf-count>0</b></button>
-      <button class="pref go" type="button" data-open="help"><span>Keyboard shortcuts</span></button>
+      <button class="pref go keys-only" type="button" data-open="help"><span>Keyboard shortcuts</span></button>
       <a class="pref go" href="/diagnostics"><span>Diagnostics<small>What works right now, recent problems, a report to share</small></span></a>
     </div>
     {{ statuslines(status) }}
@@ -90,7 +91,7 @@
   <form method="dialog" class="sheet-in">
     <div class="row-between"><h2>Keyboard shortcuts</h2></div>
     <dl class="keys">
-      <dt><kbd>Ctrl K</kbd> or <kbd>/</kbd></dt><dd>Search: a page, an artist or an album</dd>
+      <dt><kbd data-ctrl>Ctrl K</kbd> or <kbd>/</kbd></dt><dd>Search: a page, an artist or an album</dd>
       <dt><kbd>b</kbd></dt><dd>What needs you</dd>
       <dt><kbd>g</kbd> then <kbd>i</kbd></dt><dd>Home</dd>
       <dt><kbd>g</kbd> then <kbd>l</kbd></dt><dd>Library</dd>
@@ -101,11 +102,14 @@
       <dt><kbd>g</kbd> then <kbd>h</kbd></dt><dd>Held as lossy</dd>
       <dt><kbd>g</kbd> then <kbd>n</kbd></dt><dd>New releases</dd>
       <dt><kbd>g</kbd> then <kbd>d</kbd></dt><dd>Diagnostics</dd>
-      <dt><kbd>j</kbd> / <kbd>k</kbd></dt><dd>Next or previous item in a list; <kbd>Enter</kbd> opens it</dd>
-      <dt><kbd>x</kbd></dt><dd>Select the focused library row</dd>
-      <dt><kbd>f</kbd></dt><dd>Filter everything on the page by typing; <kbd>Esc</kbd> clears</dd>
+      <dt><kbd>&larr;</kbd> <kbd>&uarr;</kbd> <kbd>&darr;</kbd> <kbd>&rarr;</kbd></dt><dd>Move around the page you are on</dd>
+      <dt><kbd>Esc</kbd></dt><dd>Close, or go back a step</dd>
+      <dt><kbd data-ctrl>Ctrl Z</kbd></dt><dd>On Player card: undo the last pick</dd>
+      <dt><kbd>j</kbd> / <kbd>k</kbd></dt><dd>In a list: next or previous; <kbd>Enter</kbd> opens it</dd>
+      <dt><kbd>f</kbd></dt><dd>In a list: filter it by typing</dd>
+      <dt><kbd>x</kbd></dt><dd>In the library shown as a list: select the row</dd>
       <dt><kbd>s</kbd></dt><dd>Open the command shelf</dd>
-      <dt><kbd>n</kbd></dt><dd>Cast a net: a random artist with something missing</dd>
+      <dt><kbd>n</kbd></dt><dd>Surprise me: a random artist with something missing</dd>
       <dt><kbd>?</kbd></dt><dd>This list</dd>
       <dt><kbd>&uarr;&uarr;&darr;&darr;&larr;&rarr;&larr;&rarr;BA</kbd></dt><dd>Try it</dd>
     </dl>

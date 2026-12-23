@@ -298,13 +298,13 @@
         if (rj[0] && rj[0].status === 202) {
           c.box.textContent = ''; busyGet = true; c.btn.disabled = true;
           cards.forEach(function (x) { x.btn.disabled = true; });
-          watch(rj[1].job, 1500); window.scrollTo({ top: 0, behavior: 'smooth' });
+          watch(rj[1].job, 1500); window.scrollTo({ top: 0, behavior: document.documentElement.dataset.quiet ? 'auto' : 'smooth' });
         } else { go.disabled = !pv.can_execute; c.box.insertBefore(el('p', rj[1].error || 'The download could not start.', 'note gold notch'), d); }
       });
     });
     acts.appendChild(go); acts.appendChild(no); d.appendChild(acts);
     c.box.appendChild(d);
-    go.focus({ preventScroll: true }); d.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    go.focus({ preventScroll: true }); d.scrollIntoView({ block: 'nearest', behavior: document.documentElement.dataset.quiet ? 'auto' : 'smooth' });
   }
 
   // ---------------------------------------------------------------- preview and confirm
@@ -366,13 +366,13 @@
         if (rj[0] && rj[0].status === 202) {
           c.box.textContent = ''; busyGet = true;
           cards.forEach(function (x) { x.btn.disabled = true; });
-          watch(rj[1].job, 1500); window.scrollTo({ top: 0, behavior: 'smooth' });
+          watch(rj[1].job, 1500); window.scrollTo({ top: 0, behavior: document.documentElement.dataset.quiet ? 'auto' : 'smooth' });
         } else { go.disabled = !pv.can_execute; c.box.insertBefore(el('p', rj[1].error || 'The download could not start.', 'note gold notch'), d); }
       });
     });
     acts.appendChild(go); acts.appendChild(no); d.appendChild(acts);
     c.box.appendChild(d);
-    go.focus({ preventScroll: true }); d.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    go.focus({ preventScroll: true }); d.scrollIntoView({ block: 'nearest', behavior: document.documentElement.dataset.quiet ? 'auto' : 'smooth' });
   }
 
   // ---------------------------------------------------------------- the download's progress

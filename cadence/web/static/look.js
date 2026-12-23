@@ -1,6 +1,6 @@
 // The drawing kit behind the two drawn pages (the Library wall and the Home record): real album art turned into pixel art,
 // and the sky, a field of light dithered in the colours of the album you are pointing at.
-// Everything eases by elapsed time, so it moves the same on a 60 and a 120 Hz screen. "Quiet pond" and the system's
+// Everything eases by elapsed time, so it moves the same on a 60 and a 120 Hz screen. "Less motion" and the system's
 // reduced-motion setting stop the movement: then each change is drawn once.
 (function () {
   const N = 120;   // a cover is N x N art pixels

@@ -240,7 +240,7 @@ def test_a_title_cannot_break_out_of_the_home_data(tmp_path):
 def test_home_asks_whether_slskd_is_up(tmp_path, monkeypatch):
     monkeypatch.delenv("CADENCE_SERVE_URL", raising=False)
     monkeypatch.delenv("CADENCE_API_KEY", raising=False)
-    assert TestClient(create_app(_ledger(tmp_path))).get("/api/slskd").json() == {"state": "unknown"}
+    assert TestClient(create_app(_ledger(tmp_path))).get("/api/slskd").json()["state"] == "unknown"
 
 
 def test_what_needs_you_is_in_the_bell_on_every_page(tmp_path):
@@ -294,12 +294,12 @@ def test_lossy_wording_follows_the_sources_and_staging(tmp_path):
     lossy = cl.get("/lossy?view=list").text
     assert "4 lossy files in your library: 3 from your old library and 1 from Tidal" in lossy
     assert "Tidal also served 2 tracks as AAC" in lossy and "from your old library</span>" in lossy and "asked for lossless" not in lossy
-    assert "AWAY" not in home and "SEEN 2D AGO" in home and 'class="led warn">AWAY' not in home
+    assert "AWAY" not in home and "Seen 2 days ago" in home and 'class="led warn">AWAY' not in home
 
 
 def test_status_age_labels():
-    from cadence.web.app import short_ago
-    assert [short_ago(s) for s in (None, 5, 600, 7200, 3 * 86400)] == ["?", "NOW", "10M AGO", "2H AGO", "3D AGO"]
+    from cadence.web.data import ago
+    assert [ago(s) for s in (-3, 5, 600, 3700, 7200, 3 * 86400)] == ["just now", "just now", "10 min ago", "1 hour ago", "2 hours ago", "3 days ago"]
 
 
 def test_fonts_ship_with_the_app_and_the_worker_caches_them(tmp_path):

@@ -166,8 +166,7 @@ def health(d: dict, status: dict, linked: bool) -> list[dict]:
         out.append({"key": "", "name": f"{f['label']} folder", "state": {"ok": "ok", "unset": "off"}.get(f["state"], "warn"), "words": words + free})
     out.append({"key": "slskd" if linked else "", "name": "Soulseek", "state": "off", "words": "Asking" if linked else "Not set up for this page"})
     t = status.get("tidal")
-    out.append({"key": "", "name": "Tidal", "state": "ok" if t == "ok" else "warn" if t == "cooling" else "off",
-                "words": "Working" if t == "ok" else "Asked for a pause, Cadence is waiting" if t == "cooling" else "Not used yet"})
+    out.append({"key": "", "name": "Tidal", "state": {"ok": "ok", None: "off"}.get(t, "warn"), "words": status.get("tidal_words") or "Unknown"})
     return out
 
 

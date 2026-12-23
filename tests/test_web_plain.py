@@ -94,13 +94,13 @@ def test_the_last_two_weeks_count_events_and_failed_jobs(path):
 def test_the_lamps_say_what_works():
     d = {"ledger": [("Ledger size", "2.0 MB")], "ledger_ok": True, "folders": [
         {"label": "Library", "state": "ok", "free_gb": 1234.5}, {"label": "Staging", "state": "unreachable"}, {"label": "Card", "state": "unset"}]}
-    lamp = {h["name"]: h for h in diagnostics.health(d, {"tidal": "cooling"}, True)}
+    lamp = {h["name"]: h for h in diagnostics.health(d, {"tidal": "cooling", "tidal_words": "Paused, 12 min left"}, True)}
     assert (lamp["Library database"]["state"], lamp["Library database"]["words"]) == ("ok", "Working, 2.0 MB")
     assert lamp["Library folder"]["words"] == "Reachable, 1,234 GB free"
     assert (lamp["Staging folder"]["state"], lamp["Card folder"]["state"], lamp["Tidal"]["state"]) == ("warn", "off", "warn")
     assert (lamp["Soulseek"]["key"], lamp["Soulseek"]["words"]) == ("slskd", "Asking")
     lost = diagnostics.health({"ledger": [("Ledger", "not found or unreadable")], "ledger_ok": False, "folders": []}, {}, False)
-    assert lost[0]["state"] == "warn" and lost[1]["key"] == "" and lost[2]["words"] == "Not used yet"
+    assert lost[0]["state"] == "warn" and lost[1]["key"] == "" and (lost[2]["state"], lost[2]["words"]) == ("off", "Unknown")
 
 
 def test_diagnostics_draws_the_days_and_counts_what_needs_a_look(path, tmp_path, monkeypatch):
@@ -136,6 +136,51 @@ def test_the_search_list_names_a_cover_for_each_artist(path):
 def test_settings_are_switches_and_rows_and_the_offline_page_keeps_its_drawing(path):
     page = TestClient(create_app(path)).get("/").text
     box = page[page.index('id="settings"'):page.index("</dialog>", page.index('id="settings"'))]
-    assert box.count('class="sw"') == 2 and box.count("data-text-size=") == 3 and "data-cycle" not in page
+    assert box.count('class="sw"') == 3 and box.count("data-text-size=") == 3 and "data-cycle" not in page
     assert 'data-led="slskd"' in box and 'href="/diagnostics"' in box
     assert "'/static/plain.js'" in (WEB / "static/sw.js").read_text() and "'/static/look.js'" in (WEB / "static/sw.js").read_text()
+
+
+def _set(path, *sql):
+    c = sqlite3.connect(path)
+    for q in sql:
+        c.execute(q)
+    c.commit(), c.close()
+    return data.status(data.open_ro(path))
+
+
+def test_tidal_is_paused_only_while_the_gate_is(path):
+    assert (data.status(None)["tidal"], data.status(None)["tidal_words"]) == (None, "Unknown")
+    assert _set(path)["tidal_words"] == "Not used yet"
+    # the log line of an old pause says nothing about now: it used to read as cooling for ever
+    st = _set(path, "INSERT INTO event_log(at, kind, message) VALUES (datetime('now', '-9 days'), 'gate.pause', 'x')",
+              "INSERT INTO setting(key, value) VALUES ('gate.tidal.paused_until', strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now', '-9 days'))")
+    assert (st["tidal"], st["tidal_words"]) == ("ok", "Ready")
+    st = _set(path, "UPDATE setting SET value = strftime('%Y-%m-%dT%H:%M:%S.123456+00:00', 'now', '+14 minutes', '-20 seconds') WHERE key = 'gate.tidal.paused_until'")
+    assert (st["tidal"], st["tidal_words"]) == ("cooling", "Paused, 14 min left")
+    st = _set(path, "UPDATE setting SET value = strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now', '+4 hours') WHERE key = 'gate.tidal.paused_until'")
+    assert st["tidal_words"] == "Paused, 4 hours left"
+
+
+def test_a_rejected_tidal_login_shows_until_something_works_again(path):
+    st = _set(path, "UPDATE artist SET catalog_synced_at = datetime('now', '-1 day')",
+              "INSERT INTO event_log(kind, message) VALUES ('fetch.error', 'Tidal rejected our login: 401')")
+    assert (st["tidal"], st["tidal_words"]) == ("login", "Login was rejected")
+    assert _set(path, "INSERT INTO event_log(kind, message) VALUES ('fetch.placed', 'x')")["tidal"] == "ok"
+
+
+def test_the_card_is_plugged_in_while_the_helper_says_so(path):
+    assert _set(path)["card"] is None
+    assert "Never plugged in" in TestClient(create_app(path)).get("/").text
+    st = _set(path, "INSERT INTO card(uuid, label, last_seen) VALUES ('u', 'Echo', datetime('now', '-3 hours'))")
+    assert (st["card"]["words"], st["card"]["plugged"]) == ("Seen 3 hours ago", False)
+    st = _set(path, "INSERT INTO card_session(card_uuid, state, wait_until, updated_at) VALUES ('u', 'waiting', datetime('now', '+9 minutes'), datetime('now'))")
+    assert (st["card"]["words"], st["card"]["plugged"]) == ("Plugged in", True)
+    assert _set(path, "UPDATE card_session SET state = 'copying'")["card"]["words"] == "Copying"
+    assert _set(path, "UPDATE card_session SET updated_at = datetime('now', '-4 hours')")["card"]["plugged"] is False      # the helper went quiet
+    live = TestClient(create_app(path)).get("/api/status").json()
+    assert live["card"]["words"] == "Seen 3 hours ago" and live["tidal_words"] == "Not used yet"
+
+
+def test_soulseek_says_why_it_is_unknown(path):
+    assert TestClient(create_app(path)).get("/api/slskd").json() == {"state": "unknown", "lamp": "off", "words": "Not set up for this page"}
