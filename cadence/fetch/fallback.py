@@ -36,6 +36,36 @@ SPEED_BUCKET = 650 * 1024  # upload speeds are compared in steps of this many by
 PEER_MAX_FAILURES = 2      # a peer that failed this many times in a run is no longer a candidate in it
 HTTP_TIMEOUT = (10, 30)
 SEARCH_CAP_S = 60
+
+
+MAX_QUERY_TRIES = 4  # searches per question when the network keeps answering nothing (each takes up to the search timeout)
+RESPONSE_LIMIT = 250     # peers kept per search: 100 filled up with singles and loose tracks on a popular album before its folders came
+_BRACKETED = re.compile(r"\([^)]*\)|\[[^\]]*\]|\{[^}]*\}")
+_CREDIT = re.compile(r"\b(?:feat|ft|featuring)\b\.?.*$", re.I)
+_EDITION = re.compile(r"\b(?:(?:super\s+)?deluxe|expanded|remaster(?:ed)?|anniversary|bonus\s+tracks?|special|limited|collector'?s?)"
+                      r"(?:\s+(?:edition|version))?\b|\b(?:edition|version)\b", re.I)
+
+
+def _fold_accents(text: str) -> str:
+    return "".join(ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch))
+
+
+def query_variants(text: str) -> list[str]:
+    """Other ways to ask Soulseek for `text`, tried in this order when the question itself finds nothing: (1) the words only
+    (bracketed tags, "feat." credits, edition words and every punctuation mark dropped: "Artist - Album (Deluxe Edition)" ->
+    "Artist Album"), (2) the same without accents ("Beyonce"), (3) with its first word dropped (the artist's first name: see
+    search_text_fb), (4) that one without accents. Duplicates and variants of fewer than 2 words are left out."""
+    base = _CREDIT.sub(" ", _BRACKETED.sub(" ", unicodedata.normalize("NFKC", text or "")))
+    words = re.sub(r"[^\w\s]|_", " ", _EDITION.sub(" ", base)).split()
+    cands = [" ".join(words), _fold_accents(" ".join(words)), " ".join(words[1:]), _fold_accents(" ".join(words[1:]))]
+    if len(text.split()) >= 3:  # as before: the plain question minus its first word
+        cands.append(" ".join(text.split()[1:]))
+    out: list[str] = []
+    for c in cands:
+        c = c.strip()
+        if len(c.split()) >= 2 and c.casefold() != text.strip().casefold() and c.casefold() not in {o.casefold() for o in out}:
+            out.append(c)
+    return out
 LOCATE_CAP_S = 30
 POLL_S = 2
 # Variant words: normalize's own list plus the ones that mark a different recording of the same song. Each matches with
@@ -574,20 +604,23 @@ class SoulseekFallback:
     last_search_fallback: str | None = None
 
     def search_text_fb(self, text: str, cancel=None) -> list[dict]:
-        """search_text, and when the Soulseek network answers NOTHING for a query of three or more words, once more without
-        the first word. Live case (2026-11-11): every query containing "agnes" got 0 responses ("agnes obel aventine"),
-        while "obel aventine" got 205. Results of the wider search are judged by the same artist/album/title checks later,
-        so noise from other artists is filtered. `last_search_fallback` is the text of the retry that was used, or None."""
+        """search_text, and when the Soulseek network answers NOTHING, again with `query_variants(text)` in turn, until one of
+        them gets an answer (at most MAX_QUERY_TRIES searches in all). Live cases: (2026-11-11) every query containing "agnes"
+        got 0 responses ("agnes obel aventine"), while "obel aventine" got 205; and Soulseek matches WORDS, so a catalogue
+        title with punctuation, a bracketed edition tag ("(Remastered 2011)", "[Deluxe]"), a "feat." credit, an "&" or an
+        accent the peers' file names lack finds nothing though the album is there. Results of the wider searches are judged by
+        the same artist/album/title checks later, so noise from other artists is filtered. `last_search_fallback` is the text
+        of the retry that was used, or None."""
         self.last_search_fallback = None
         found = self.search_text(text, cancel=cancel)
-        words = text.split()
-        if found or len(words) < 3:
+        if found:
             return found
-        retry = " ".join(words[1:])
-        again = self.search_text(retry, cancel=cancel)
-        if again:
-            self.last_search_fallback = retry
-        return again or found
+        for retry in query_variants(text)[:MAX_QUERY_TRIES - 1]:
+            again = self.search_text(retry, cancel=cancel)
+            if again:
+                self.last_search_fallback = retry
+                return again
+        return found
 
     def search_text(self, text: str, cancel=None) -> list[dict]:
         """slskd's responses for one search (each: username, files, hasFreeUploadSlot, queueLength, uploadSpeed).
@@ -596,7 +629,7 @@ class SoulseekFallback:
         check(cancel)
         sid = str(uuid.uuid4())
         self._call("post", "/searches", json={"id": sid, "searchText": text,
-                                              "searchTimeout": 15000, "filterResponses": True, "responseLimit": 100,
+                                              "searchTimeout": 15000, "filterResponses": True, "responseLimit": RESPONSE_LIMIT,
                                               "fileLimit": 10000})
         complete = False
         self.last_search_capped = False
