@@ -6,7 +6,7 @@
 (function () {
   const root = document.querySelector('[data-orbit]'); if (!root || !window.Look) return;
   const { N, BAYER, clamp, still } = Look, $ = s => root.querySelector(s), el = {};
-  for (const k of ['stage', 'ask', 'say', 'tabs', 'back', 'plate', 't', 'k', 'a', 'why', 'warn', 'which', 'tick', 'copies', 'go', 'more', 'dsd', 'no', 'stop', 'open', 'list', 'jobs', 'note', 'foot', 'aslist']) el[k] = $('[data-' + k + ']');
+  for (const k of ['stage', 'ask', 'say', 'tabs', 'back', 'plate', 't', 'k', 'a', 'why', 'warn', 'which', 'songs', 'large', 'tick', 'copies', 'go', 'more', 'dsd', 'no', 'stop', 'open', 'list', 'jobs', 'note', 'foot', 'aslist']) el[k] = $('[data-' + k + ']');
   const input = $('#q'), fg = $('.orb-fg'), phone = matchMedia('(max-width: 760px)'), TAU = Math.PI * 2, FONT = '"Atkinson Hyperlegible", sans-serif';
   const SRC = { tidal: 'Tidal', musicbrainz: 'MusicBrainz', ytm: 'YouTube Music' }, SERVE = root.dataset.serve === '1';
   const ease = k => k < .5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2, lerp = (a, b, k) => a + (b - a) * k, hash = s => { let h = 7; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 999983; return h + 1; };
@@ -47,7 +47,7 @@
     strips.clear(); rings.clear(); labels.clear(); air.W = 0; air.size(); for (const p of stack) for (const b of p.all.values()) b.s = 0;
     const h = small ? 0 : clamp(G.R[0][0].r - 66, 96, 140), st = el.ask.style; if (small) st.cssText = ''; else st.cssText = `left:${W / 2 - h}px;top:${G.C[0][1] - 50}px;width:${2 * h}px`;      // clear of the names on the inner ring
     el.say.style.cssText = small ? '' : `left:${W / 2 - h * .9}px;top:${G.C[0][1] + 12}px;width:${h * 1.8}px`;
-    el.plate.style.cssText = small ? '' : `width:${side() - 28}px;top:${clamp(H * .12, 66, 150)}px;max-height:${H - clamp(H * .12, 66, 150) - 96}px`; return true;
+    el.plate.style.cssText = small ? '' : `width:${side() - 28}px;top:${clamp(H * .12, 66, 150)}px;--room:${H - clamp(H * .12, 66, 150)}px`; return true;
   }
   const side = () => G.side || 300;
 
@@ -136,14 +136,14 @@
     it.al = it.al || []; S.asking = ['tidal']; words();
     await ask({ kind: 'releases', q: it.n, ref: it.tidal_id || '' }, on, rows => { merge(it.al, rows); if (!it.id) it.al.sort((a, b) => (a.year || '9') < (b.year || '9') ? -1 : 1); arrange(p, shelf(it)); }); if (on()) { it.done = !S.silent.length && !S.error; words(); }
   }
-  async function addArtist(it) {
-    const job = it.job = { text: 'Asking Tidal who that is', busy: true }; words(); let id = it.tidal_id;
-    const fail = (text, link) => { it.job = { text, bad: true, link }; words(); };
+  async function addArtist(it, as) {
+    const job = it.job = { text: 'Asking Tidal who that is', busy: true }; words(); let id = as || it.tidal_id;
+    const fail = (text, names) => { it.job = { text, bad: true, names }; words(); };
     for (let n = 0, j, code; ; n++) {                       // the server only adds an artist it has just been shown
       [code, j] = await call('/add/artist/find', { q: it.n }); if (code === 429 && n < 4) { await wait(2100); continue; }
       if (code !== 200) return fail(j.error || 'Tidal did not answer. Try again in a moment.');
       const same = j.results.filter(r => id ? r.tidal_id === id : r.name.toLowerCase() === it.n.toLowerCase());
-      if (same.length !== 1) return fail(same.length ? 'Tidal knows several artists by that name.' : 'Tidal does not list them, and that is where Cadence starts.', same.length > 1);
+      if (same.length !== 1) return fail(same.length ? 'Tidal knows several artists by that name. Choose the right one.' : 'Tidal does not list them, and that is where Cadence starts.', same.length > 1 ? same : null);
       id = same[0].tidal_id; if (same[0].artist_id && !same[0].needs_sync) { const [, k] = await call(url('/api/orbit/artist', { name: it.n })); if (k.artist) thing(k.artist); it.job = null; words(); return; } break;
     }
     const body = { tidal_id: id }; if (S.all) { body.discography = true; body.types = ['album', 'ep']; } const [code, j] = await call('/add/artist/start', body); if (code !== 202) return fail(j.error || 'They could not be added.');
@@ -189,21 +189,26 @@
       const why = unusable(f, sl); if (why) { F.bad.push(why); return null; } const s = new Array(f.total).fill(0); f.links.forEach(x => { if (x[1] < s.length) s[x[1]] = 1; });
       const c = old.get(f.peer + f.folder) || { who: f.peer, f: f.folder }; return Object.assign(c, { i, s, n: f.matched, t: f.total, hi: f.bit_depth > 16 || f.sample_rate > 48000 ? 1 : 0, bits: f.bit_depth, rate: f.sample_rate, sp: f.speed / 1e6, w: f.free_slot ? 0 : f.queue || 1, cand: f.candidate });
     }).filter(Boolean), best = l.findIndex(c => c.n === c.t); if (best > 0) l.unshift(...l.splice(best, 1));
-    F.copies = l; F.i = Math.max(0, l.indexOf(was)); F.off = sl.state !== 'ok' && final ? sl.message || 'Soulseek is off right now.' : ''; F.partial = sl.partial;
+    F.copies = l; F.i = Math.max(0, l.indexOf(was)); F.off = sl.state !== 'ok' && final ? sl.message || 'Soulseek is off right now.' : ''; F.partial = sl.partial; F.cat = final ? cat.candidates : [];
     if (final) { const t = (cat.eligible || []).map(i => cat.candidates[i]).filter(c => c && c.source === 'tidal' && c.dto && c.tracks.length).sort((a, b) => b.score - a.score)[0]; F.tidal = !l.length && t ? { idx: t.idx, t: t.tracks.length } : null; }
     const c = l[F.i] || null, k = c && cat.candidates[c.cand]; if (k && !it.id) it.songs = k.tracks.length; else if (F.tidal && !it.id) it.songs = F.tidal.t;
   }
   // what getting this copy would do, asked before the button works: where it goes, how big it is, and anything odd about it
   async function check(it, F, cand) {
     const c = F.copies[F.i]; if (c && c.dsd) { words(); return; } const n = F.seq = (F.seq || 0) + 1; F.pv = null; F.pvErr = ''; words();
-    const [code, j] = await (c ? call('/add/find/preview', { job: F.job, folder: c.i, candidate: cand == null ? null : cand, override: false }) : call('/add/find/tidal-preview', { job: F.job, candidate: cand == null ? F.tidal.idx : cand })); if (F.seq !== n) return;
+    const [code, j] = await (c ? call('/add/find/preview', { job: F.job, folder: c.i, candidate: cand == null ? null : cand, override: !!F.over }) : call('/add/find/tidal-preview', { job: F.job, candidate: cand == null ? F.tidal.idx : cand })); if (F.seq !== n) return;
     if (code === 200) F.pv = j; else F.pvErr = j.error || 'Could not check this copy.'; words();
   }
-  const pick = i => { const p = top(), F = p.it && p.it.find; if (!F || !F.copies[i]) return; F.i = i; if (F.done) check(p.it, F); words(); };
+  const pick = i => { const p = top(), F = p.it && p.it.find; if (!F || !F.copies[i]) return; F.i = i; F.over = false; if (F.done) check(p.it, F); words(); };
+  // the copies held against another release than the one Cadence thought of: how many of its songs does each have?
+  async function compare(it, F, idx) {
+    F.seq = (F.seq || 0) + 1; F.pv = null; F.pvErr = ''; F.pin = true; words(); const [c, j] = await call('/add/find/candidate', { job: F.job, candidate: idx }); if (it.find !== F) return; F.pin = false;
+    if (c !== 200) { F.pvErr = j.error || 'Could not compare with that release.'; words(); return; } F.pinned = idx; read(it, F, j.result, true); if (F.copies.length || F.tidal) check(it, F, F.copies.length || F.cat[idx].source === 'tidal' ? idx : null); else words();
+  }
   async function get(it) {
     const F = it.find, c = F.copies[F.i]; F.going = true; words();
     if (c && c.dsd) { const [code, j] = await call('/add/grab/' + c.dsd.id, {}); F.going = false; if (code === 202) { it.dsd = 'The DSD copy joined the download line. It goes to the DSD folder for the HiBy, next to your library.'; F.copies = F.copies.filter(k => !k.dsd); F.i = 0; feed(); } else it.dsd = j.error || 'The download could not start.'; words(); return; }
-    const who = F.pv.identity.idx, [code, j] = await (c ? call('/add/find/get', { job: F.job, folder: c.i, candidate: who, override: false, confirm: true }) : call('/add/find/tidal-get', { job: F.job, candidate: who, confirm: true })); F.going = false;
+    const who = F.pv.identity.idx, [code, j] = await (c ? call('/add/find/get', { job: F.job, folder: c.i, candidate: who, override: !!F.over, confirm: true }) : call('/add/find/tidal-get', { job: F.job, candidate: who, confirm: true })); F.going = false;
     if (code !== 202) { F.pvErr = j.error || 'The download could not start.'; words(); return; }
     const need = F.pv.tracks.map((t, i) => t.status === 'download' ? i : -1).filter(i => i >= 0); it.get = { id: j.job, need, t: F.pv.tracks.length, got: 0, row: 0, st: 'queued', c: c || { who: '', hi: 0, sp: 1.4, tidal: true, s: new Array(F.pv.tracks.length).fill(1), t: F.pv.tracks.length } }; S.gets.push(it); words(); follow(it); feed();
   }
@@ -256,45 +261,59 @@
       else { a = h && !G.small ? h.n : ''; b = w ? 'Still asking ' + SRC[w] : G.small ? 'Tap anything to go there.' : 'Press Enter to go there.'; }
     }
     put(el.say.firstElementChild, a); put(el.say.lastElementChild, b);
-    let t = '', k = '', go = '', dis = false, warn = '', open = '', openText = '', detail = ''; a = ''; const j = it && p.d === 2 ? jobOf(it) : null;
+    let t = '', k = '', go = '', dis = false, warn = '', open = '', openText = ''; a = ''; const j = it && p.d === 2 ? jobOf(it) : null;
     if (p.d === 1) {
       const l = shelf(it), J = it.job, miss = it.total - it.owned; t = it.n; k = it.id ? 'Artist, in your library' : 'Artist, new to you'; if (it.id) { open = '/artist/' + it.id; openText = 'Open artist page'; }
       const ys = l.map(x => x.year).filter(Boolean).sort(), span = ys.length > 1 && ys[0] !== ys[ys.length - 1] ? ', ' + ys[0] + ' to ' + ys[ys.length - 1] : '';
       a = J ? J.text : it.id ? (it.owned ? 'You have ' + it.owned + ' of ' + some(it.total, 'song') + '.' : some(l.length, 'album') + ', none of them yours yet.') + (S.asking.length ? ' Asking ' + SRC[S.asking[0]] + ' what else they made.' : '') : S.asking.length ? 'Asking ' + SRC[S.asking[0]] + ' what they made' : l.length ? some(l.length, 'album') + span + '.' : S.off ? '' : 'No albums found.';
-      if (J && J.bad) { warn = J.text; a = ''; } if (J && J.busy) { go = 'One moment'; dis = true; } else if (S.off) go = ''; else if (it.id) go = J && J.ok ? '' : J && J.sure ? 'Get ' + some(J.sure, 'song') : miss && it.done ? 'Get what is missing' : ''; else go = 'Add ' + (it.n.length > 16 ? 'this artist' : it.n); if (J && J.link) detail = url('/add/artist', { q: it.n });
+      if (J && J.bad) { warn = J.text; a = ''; } if (J && J.busy) { go = 'One moment'; dis = true; } else if (S.off) go = ''; else if (it.id) go = J && J.ok ? '' : J && J.sure ? 'Get ' + some(J.sure, 'song') : miss && it.done ? 'Get what is missing' : ''; else go = J && J.names ? '' : 'Add ' + (it.n.length > 16 ? 'this artist' : it.n); 
     } else if (p.d === 2) {
-      const F = it.find, c = F && F.copies[F.i], g = it.get, s = state(it); t = it.n; k = it.a + (it.year ? ', ' + it.year : ''); if (it.id) { open = '/album/' + it.id; openText = 'Open album page'; } detail = url('/add/album', { artist: it.a, album: it.n });
+      const F = it.find, c = F && F.copies[F.i], g = it.get, s = state(it); t = it.n; k = it.a + (it.year ? ', ' + it.year : ''); if (it.id) { open = '/album/' + it.id; openText = 'Open album page'; }
       if (j) {
-        detail = ''; const wt = j.st === 'wait' || j.st === 'queued'; if (g && !g.end) { const got = Math.max(g.got, 0); a = wt ? g.ahead > 0 ? 'Waiting for ' + some(g.ahead, 'download') + ' before it.' : 'It starts in a moment.' : got ? got + ' of ' + some(g.need.length, 'song') + ' here.' : 'Waiting for the first song.'; }
+        const wt = j.st === 'wait' || j.st === 'queued'; if (g && !g.end) { const got = Math.max(g.got, 0); a = wt ? g.ahead > 0 ? 'Waiting for ' + some(g.ahead, 'download') + ' before it.' : 'It starts in a moment.' : got ? got + ' of ' + some(g.need.length, 'song') + ' here.' : 'Waiting for the first song.'; }
         else a = wt ? 'It is in the download line.' : j.total ? (j.done || 0) + ' of ' + some(j.total, 'song') + ' here.' : 'It is on its way.'; go = 'Add something else';
-      } else if (s === 0) { a = g && g.end === 'ok' ? (g.need.length === 1 ? 'The song is' : 'All ' + g.need.length + ' songs are') + ' in your library.' : 'You have all ' + some(it.total, 'song') + '.'; go = 'Add something else'; detail = ''; }
-      else if (S.off) { a = it.owned ? 'You have ' + it.owned + ' of ' + it.total + '.' : ''; detail = ''; }
+      } else if (s === 0) { a = g && g.end === 'ok' ? (g.need.length === 1 ? 'The song is' : 'All ' + g.need.length + ' songs are') + ' in your library.' : 'You have all ' + some(it.total, 'song') + '.'; go = 'Add something else'; }
+      else if (S.off) { a = it.owned ? 'You have ' + it.owned + ' of ' + it.total + '.' : ''; }
       else if (!F) { warn = g && g.text || ''; a = it.owned ? 'You have ' + it.owned + ' of ' + it.total + '.' : ''; go = 'Look for copies'; }
       else if (!F.done) { a = F.wait; go = 'Looking'; dis = true; }
       else if (F.error) { warn = F.error; go = 'Ask again'; }
       else if (c && c.dsd) { a = 'A DSD copy with ' + (c.n >= c.t ? 'every song' : c.n + ' of ' + c.t + ' songs') + '. It goes to the DSD folder for the HiBy, not your library.'; go = 'Get the DSD copy'; dis = F.going; }
       else if (c || F.tidal) {
         const pv = F.pv, get = pv ? pv.tracks.filter(x => x.status === 'download').length : 0; a = c ? (it.owned ? 'You have ' + it.owned + ' of ' + it.total + '. ' : '') + (c.n === c.t ? 'This copy has every song' : 'This copy has ' + c.n + ' of ' + c.t + ' songs') + (c.w ? ', with ' + (c.w === 1 ? '1 person' : c.w + ' people') + ' ahead of you.' : ' and is ready now.') : (F.off ? 'Soulseek is off right now, but Tidal has it.' : F.bad.length ? 'No copy on Soulseek can be used, but Tidal has it.' : 'Nobody on Soulseek has it right now, but Tidal does.');
-        if (pv) { a += ' ' + some(get, 'song') + ', ' + size(pv.size) + ', into ' + pv.destination + '.'; warn = pv.refusals.concat(pv.warnings).slice(0, 3).join(' '); } if (F.pvErr) warn = F.pvErr;
+        if (pv) { a += ' ' + some(get, 'song') + ', ' + size(pv.size) + ', into ' + pv.destination + '.'; warn = pv.refusals.concat(pv.warnings).slice(0, 3).join(' ').replace(/: confirm the override to take it anyway/, ''); } if (F.pvErr) warn = F.pvErr; if (F.pin) a = 'Comparing the copies with that release.';
         go = F.going ? 'One moment' : F.pvErr ? 'Check again' : !pv ? 'Checking' : !pv.can_execute ? '' : !c ? 'Get it from Tidal' : it.owned && get < c.t ? 'Get the ' + (get === 1 ? 'missing song' : get + ' missing') : get < c.t ? 'Get these ' + some(get, 'song') : 'Get this copy'; dis = F.going || !F.pvErr && !pv;
-      } else { a = F.off || (F.bad.length ? some(F.bad.length, 'copy').replace('copys', 'copies') + ' turned up, but none can be used: ' + and([...new Set(F.bad)]) + '.' : 'Nobody on Soulseek has it right now.'); go = 'Ask again'; }
+      } else { a = F.pin ? 'Comparing the copies with that release.' : F.off || (F.bad.length ? some(F.bad.length, 'copy').replace('copys', 'copies') + ' turned up, but none can be used: ' + and([...new Set(F.bad)]) + '.' : 'Nobody on Soulseek has it right now.'); go = 'Ask again'; }
     }
-    el.plate.hidden = !p.d; put(el.t, t); el.t.title = t; put(el.k, k); put(el.a, a); put(el.warn, warn); el.warn.hidden = !warn; el.go.hidden = !go; el.go.disabled = !!dis; put(el.go, go);
+    el.plate.hidden = !p.d; put(el.t, t); el.t.title = t; put(el.k, k); put(el.a, a); put(el.warn, warn && warn[0].toUpperCase() + warn.slice(1)); el.warn.hidden = !warn; el.go.hidden = !go; el.go.disabled = !!dis; put(el.go, go);
     el.tick.hidden = !(p.d === 1 && !it.id && !it.job && shelf(it).length && !S.off); if (p.d === 1) put(el.tick.lastElementChild, 'Get ' + (shelf(it).length === 1 ? 'their album' : 'their ' + shelf(it).length + ' albums') + ' too');
     const pk = it && it.pick && !it.id | (it && it.pick && !mine(it)) && !j; el.why.hidden = !(pk && it.why); if (pk && it.why) put(el.why, 'Because you play ' + and(it.why.slice(0, 2)) + '.' + (it.start && p.d === 1 ? ' Start with ' + it.start + '.' : '')); el.no.hidden = !pk;
-    el.open.hidden = !open; if (open) { el.open.href = open; put(el.open, openText); } el.list.hidden = !detail; if (detail) { el.list.href = detail; put(el.list, p.d === 1 ? 'Pick the right one' : 'More details'); }
-    const F = it && p.d === 2 && it.find, cs = !!(F && !j && state(it) && F.copies.length && !S.off); el.copies.hidden = !cs; el.stop.hidden = !(j && (it.get && !it.get.end ? it.get.row : j.can_cancel)); el.stop.disabled = !!(j && j.stopping); put(el.stop, j && j.stopping ? 'Stopping' : 'Cancel download');
+    el.open.hidden = !open; if (open) { el.open.href = open; put(el.open, openText); } songs(p, it, j);
+    const F = it && p.d === 2 && it.find, cs = !!(F && !j && state(it) && F.copies.length && !S.off); const names = p.d === 1 && it.job && it.job.names || null; el.copies.hidden = !cs && !names; el.copies.setAttribute('aria-label', names ? 'Artists' : 'Copies'); el.stop.hidden = !(j && (it.get && !it.get.end ? it.get.row : j.can_cancel)); el.stop.disabled = !!(j && j.stopping); put(el.stop, j && j.stopping ? 'Stopping' : 'Cancel download');
     el.dsd.hidden = !(p.d === 2 && it.id && !S.off && !j && !(F && !F.done) && !(F && F.copies.some(c => c.dsd))); put(el.dsd, it && it.dsd || 'Look for a DSD copy for the HiBy'); el.dsd.disabled = !!(it && it.dsd);
-    const key = cs ? it.key + F.copies.map(c => c.who + c.f + c.n + c.w).join('|') : ''; if (key !== listedKey || (cs && listed !== F)) {
-      listedKey = key; listed = F; el.copies.replaceChildren(...(cs ? F.copies : []).map((c, i) => { const e = document.createElement('button'), [x, y, z] = ['b', 'span', 'span'].map(q => document.createElement(q)); e.type = 'button'; x.textContent = c.who; y.textContent = c.dsd ? 'DSD' : c.w ? c.w + ' ahead of you' : c.sp >= .1 ? c.sp.toFixed(1) + ' MB/s' : 'Slow'; z.textContent = quality(c) + ', ' + (c.n >= c.t ? 'all ' + c.t : c.n + ' of ' + c.t); e.append(x, y, z); e.title = c.f; e.addEventListener('click', () => pick(i)); e.addEventListener('pointerenter', () => { S.co = i; kick(); }); e.addEventListener('pointerleave', () => { S.co = -1; kick(); }); return e; }));
+    const key = names ? 'who' + names.map(r => r.tidal_id).join() : cs ? it.key + F.copies.map(c => c.who + c.f + c.n + c.w).join('|') : ''; if (key !== listedKey || (cs && listed !== F)) {
+      listedKey = key; listed = F; if (names) el.copies.replaceChildren(...names.map(r => who(it, r))); else el.copies.replaceChildren(...(cs ? F.copies : []).map((c, i) => { const e = document.createElement('button'), [x, y, z] = ['b', 'span', 'span'].map(q => document.createElement(q)); e.type = 'button'; x.textContent = c.who; y.textContent = c.dsd ? 'DSD' : c.w ? c.w + ' ahead of you' : c.sp >= .1 ? c.sp.toFixed(1) + ' MB/s' : 'Slow'; z.textContent = quality(c) + ', ' + (c.n >= c.t ? 'all ' + c.t : c.n + ' of ' + c.t); e.append(x, y, z); e.title = c.f; e.addEventListener('click', () => pick(i)); e.addEventListener('pointerenter', () => { S.co = i; kick(); }); e.addEventListener('pointerleave', () => { S.co = -1; kick(); }); return e; }));
     }
     if (cs) [...el.copies.children].forEach((e, i) => e.setAttribute('aria-pressed', i === F.i));
-    const pv = F && F.pv, ids = pv && !j && state(it) && pv.identities.length > 1 && F.copies.length + (F.tidal ? 1 : 0) ? pv.identities : null; el.which.hidden = !ids; if (ids) { const s = el.which.lastElementChild, q = JSON.stringify(ids); if (s.dataset.q !== q) { s.dataset.q = q; s.replaceChildren(...ids.map(x => new Option(x.title + (x.year ? ' (' + x.year + ')' : '') + ', ' + some(x.tracks, 'song'), x.idx))); } s.value = pv.identity.idx; }
+    const pv = F && F.pv, live = F && F.done && !j && state(it) && !S.off, ids = live && pv ? pv.identities : [], rest = live && (p.list || !F.copies.length && !F.tidal) ? F.cat.filter(k => !ids.some(x => x.idx === k.idx)) : [], opts = [...ids.map(x => [x.idx, x, x.tracks]), ...rest.map(x => ['c' + x.idx, x, x.tracks.length])];
+    el.which.hidden = opts.length < (ids.length ? 2 : 1); if (!el.which.hidden) {
+      const s = el.which.lastElementChild, l = opts.map(([v, x, n]) => [x.title + (x.year ? ' (' + x.year + ')' : '') + (n ? ', ' + some(n, 'song') : ''), v]), q = JSON.stringify(l); if (s.dataset.q !== q) { s.dataset.q = q; s.replaceChildren(...(ids.length ? [] : [new Option('Compare with a release', '')]), ...l.map(([t, v]) => new Option(t, v))); } s.value = pv ? pv.identity.idx : F.pinned == null ? '' : 'c' + F.pinned; s.disabled = !!F.pin;
+    }
     const u = stack[stack.indexOf(p) - 1]; el.back.hidden = !p.d; put(el.back, '< ' + (!u || !u.d ? S.q ? 'All results' : 'Back' : u.it.n)); el.tabs.hidden = !!p.d || !!S.q; for (const e of el.tabs.children) e.setAttribute('aria-pressed', e.dataset.tab === S.tab);
     if (G.small && p.d === 2) G.mid = clamp(el.plate.offsetTop / 2, 118, G.H * .4);      // the album sits in the middle of what the panel leaves free
     const more = p.d < 2 && p.n.some((v, r) => ringsOf(p)[r] && v > ringsOf(p)[r].cap);
     put(el.foot.firstElementChild, p.d === 2 ? j ? 'Each song that lands leaves the ring.' : cs ? 'Each ring is a copy, best on the inside. Thick is higher quality, a gap is a song they lack.' : '' : !p.d && !n ? '' : S.you && !p.d ? 'Inside is what you play most. The lines show what led to what.' : 'Inside is yours. Outside is new to you.' + (more ? ' Scroll or drag to turn the rings.' : ''));
     notes(p); jobs(p); kick();
+  }
+  // the songs of the chosen copy, one by one: which come in, which you have, which this person lacks
+  function songs(p, it, j) {
+    const F = p.d === 2 && it.find, pv = F && !j && state(it) && F.done && F.pv; el.list.hidden = !pv; put(el.list, p.list ? 'Hide the songs' : 'Show the songs'); el.list.setAttribute('aria-expanded', !!p.list); el.songs.hidden = !(pv && p.list);
+    const big = !!F && !j && F.done && (!!F.over || !!(pv && pv.refusals.some(r => /override/.test(r)))); el.large.hidden = !big; el.large.firstElementChild.checked = !!(F && F.over); if (!pv || !p.list || el.songs._pv === pv) return; el.songs._pv = pv; const discs = pv.tracks.some(t => t.disc > 1);
+    el.songs.replaceChildren(...pv.tracks.map(t => { const li = document.createElement('li'), [n, b, s] = ['i', 'b', 'span'].map(k => document.createElement(k)); n.textContent = (discs ? t.disc + '-' : '') + t.number; b.textContent = t.title; s.textContent = { download: 'Comes in', exists: 'Yours', owned: 'Yours', missing: 'Not in this copy' }[t.status] || t.status; li.dataset.st = t.status; if (t.file) li.title = t.file; li.append(n, b, s); return li; }));
+    const more = (pv.unmatched_files || []).length; if (more) { const li = document.createElement('li'); li.className = 'orb-rest'; li.textContent = some(more, 'other file') + ' in this folder ' + (more === 1 ? 'stays' : 'stay') + ' behind.'; li.title = pv.unmatched_files.join('\n'); el.songs.append(li); }
+  }
+  function who(it, r) {                                     // one of several artists with the same name
+    const e = document.createElement('div'), b = document.createElement('button'), n = document.createElement('b'), a = document.createElement('a'); e.className = 'orb-who'; b.type = 'button'; n.textContent = r.name; b.append(n); if (r.artist_id) { const s = document.createElement('span'); s.textContent = 'Yours'; b.append(s); } b.addEventListener('click', () => addArtist(it, r.tidal_id));
+    a.href = 'https://tidal.com/artist/' + r.tidal_id; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = 'See them on Tidal'; e.append(b, a); return e;
   }
   function notes(p) {                                       // at most one thing to say about the state of things
     const st = S.start, e = el.note, btn = e.lastElementChild; let m = null; if (S.gone && !p.d) m = ['You won\u2019t see ' + S.gone.label + ' again.', '', 'Undo', undo, 1];
@@ -325,7 +344,7 @@
   }
   input.addEventListener('input', () => { S.gone = null; const v = input.value.replace(/\s+/g, ' ').trim(); if (v !== S.q) search(v); }); el.ask.addEventListener('submit', e => { e.preventDefault(); const v = input.value.trim(); if (S.res.length) go(); else if (v) search(v, true); });
   el.go.addEventListener('click', go); el.back.addEventListener('click', leave); el.dsd.addEventListener('click', () => dsd(top().it)); el.no.addEventListener('click', no); el.stop.addEventListener('click', () => stop(top().it)); el.tick.firstElementChild.addEventListener('change', e => { S.all = e.target.checked; });
-  el.which.lastElementChild.addEventListener('change', e => check(top().it, top().it.find, Number(e.target.value))); for (const b of el.tabs.children) b.addEventListener('click', () => tab(b.dataset.tab));
+  el.which.lastElementChild.addEventListener('change', e => { const v = e.target.value, it = top().it; if (v[0] === 'c') compare(it, it.find, +v.slice(1)); else if (v) check(it, it.find, +v); }); el.list.addEventListener('click', () => { const p = top(); p.list = !p.list; words(); if (p.list) el.songs.scrollIntoView({ block: 'start', behavior: still ? 'auto' : 'smooth' }); }); el.large.firstElementChild.addEventListener('change', e => { const it = top().it, F = it.find; F.over = e.target.checked; check(it, F, F.pv ? F.pv.identity.idx : null); }); for (const b of el.tabs.children) b.addEventListener('click', () => tab(b.dataset.tab));
   el.jobs.addEventListener('click', e => { const j = S.jobs[0], it = j && [...things.values()].find(t => t.kind === 'album' && t.id && t.id === j.release); if (it) { e.preventDefault(); enter(it); } });
   let held = -1e9;
   document.addEventListener('keydown', e => {

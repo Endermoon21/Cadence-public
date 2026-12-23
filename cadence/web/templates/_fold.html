@@ -16,7 +16,7 @@
           <button class="btn ghost" type="button" data-f="follow" aria-pressed="false" hidden>Follow</button>
           {% call menu('<span class="fold-more">More</span><span class="fold-dots" aria-hidden="true">...</span>'|safe, 'btn ghost') %}
             <a class="chip" data-m="another" href="#">Find another copy</a>
-            <a class="chip" data-m="hand" data-grab href="#" target="_blank" rel="noopener">Pick a copy by hand</a>
+            <button class="chip" type="button" data-m="hand">Pick a copy by hand</button>
             <button class="chip" type="button" data-m="copy">Copy the missing list</button>
             <a class="chip" data-m="csv" href="#" download>Save the missing list (CSV)</a>
             <a class="chip" data-m="list" href="#">Show as a plain list</a>
@@ -29,6 +29,10 @@
       </div>
     </header>
     <ol class="fold-list" data-f="list"></ol>
+    <section class="plate fold-copies" data-f="copies" aria-labelledby="fold-copies-t" tabindex="-1" hidden>
+      <h2 id="fold-copies-t"></h2><p role="status"></p><ul aria-label="Copies"></ul><p class="fold-odd" hidden></p>
+      <div class="fold-row"><button class="btn" type="button" data-f="take"></button><button class="btn ghost" type="button" data-f="leave">Cancel</button><button class="fold-link" type="button" data-f="look">Look again</button></div>
+    </section>
     <section class="plate fold-card" data-f="ask" aria-label="What to get" hidden>
       <h2>What should come in?</h2>
       <label class="tick"><input type="checkbox" data-kind="album" checked><span>Albums</span><b></b></label>

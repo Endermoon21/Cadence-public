@@ -6,6 +6,7 @@ file is and which files a Delete would move. The counting rules are the wall's a
 cluster on the artist's own, visible releases, and it is yours when any file is linked to it."""
 from __future__ import annotations
 
+import json
 import sqlite3
 
 from cadence import report
@@ -52,15 +53,20 @@ def artist(conn: sqlite3.Connection | None, artist_id: int, release_id: int = 0)
 
 
 def _jobs(conn: sqlite3.Connection, name: str) -> list[dict]:
-    """This artist's downloads, the running one first: {title, running, done, total, place}. An empty title is a whole
-    discography, which names its artist only."""
+    """This artist's downloads, the running one first: {title, running, done, total, place, songs}. An empty title is a whole
+    discography, which names its artist only. `songs` are the recording clusters of a download that is for certain songs, else None."""
     out = []
     for j in data.activity(conn, limit=60)["jobs"]:
         if j["kind"] != "fetch" or not data.fold_eq(j["artist"], name):
             continue
+        try:                                      # a hand-picked copy keeps what it was asked for in its row
+            only = json.loads(conn.execute("SELECT payload FROM job WHERE id = ?", (j["id"],)).fetchone()[0] or "{}").get("only")
+        except (sqlite3.Error, ValueError, AttributeError):
+            only = None
         title = j["target"].split(" - ", 1)[-1].strip()
         out.append({"title": "" if title.startswith("discography") else title, "running": j["state"] == "running",
-                    "done": j["done"], "total": j["total"], "place": j["place"]})
+                    "done": j["done"], "total": j["total"], "place": j["place"],
+                    "songs": only if isinstance(only, list) else None})
     return out
 
 

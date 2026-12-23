@@ -20,8 +20,8 @@
   const PER_S = 115e3;                                                      // a second of FLAC, for "about 300 MB"
 
   // S.al: the album that is open, or null for the artist; S.over: the release that is unfolded (or pointed at, in an album);
-  // S.song: the song pointed at; S.open: the song whose row is open
-  const S = { A: null, al: null, over: null, song: null, open: null, show: 'all', ask: null, who: false, note: null, busy: '' };
+  // S.song: the song pointed at; S.open: the song whose row is open; S.pick: choosing a copy, { k: one song or 0 for what is missing, i: which copy }
+  const S = { A: null, al: null, over: null, song: null, open: null, show: 'all', ask: null, who: false, pick: null, note: null, busy: '' };
   let AL = [], on = false, leaving = 0, wake = 1, born = 1, lit = null, detail = null, detailFor = 0;
   const P = new Map();                                                      // release -> where it is (r), how fast it moves (v), where it belongs (t), its place in the small strip (m), how much of it is cut into strips (q)
 
@@ -45,7 +45,7 @@
     for (const a of AL) { const b = was.get(a.id); if (!same || !b) continue; const old = new Map(b.s.map(s => [s.k, s])); for (const s of a.s) { const o = old.get(s.k); if (o) { s.v = o.v; s.y = o.y; s.h = o.h; s.o = o.o; } } }
     const places = new Map(P); P.clear(); for (const a of AL) { const b = was.get(a.id); P.set(a, same && b && places.get(b) || {}); }
     S.al = at ? AL.find(a => a.id === at) || null : null; S.over = AL.find(a => a.id === over) || null; S.song = null;
-    S.open = S.al && open ? S.al.s.find(s => s.k === open) || null : null; if (!same) { S.show = 'all'; S.ask = null; S.who = false; S.note = null; S.busy = ''; }
+    S.open = S.al && open ? S.al.s.find(s => s.k === open) || null : null; if (!same) { S.show = 'all'; S.ask = null; S.who = false; S.pick = null; S.note = null; S.busy = ''; }
   }
   // the newest one with songs, and one you have if there is any
   const newest = l => { const r = l.slice().reverse(); return r.find(a => own(a)) || r.find(a => a.s.length) || r[0] || null; };
@@ -56,10 +56,10 @@
   const G0 = { row: 31, more: 58, pull: 26, k: 13, fold: .4 }, G1 = { row: 46, more: 100, pull: 10, k: 14, fold: .5 };
   const zoom = () => root.offsetWidth ? root.getBoundingClientRect().width / root.offsetWidth : 1;
   // a strip is as tall as its song is long, but never too small to read or to tap
-  function strips(big) {
-    const a = S.al, n = a.s.length, T = a.s.reduce((t, s) => t + secs(s), 0), mean = T / n; TH = Math.max(big, Math.round(n * G.row * 1.12)); ROW = [];
-    const free = TH - n * G.row, extra = a.s.map(s => Math.max(0, secs(s) - mean * .45)), E = extra.reduce((p, q) => p + q, 0) || 1, exact = a.s.every(s => secs(s) / T * TH >= G.row); let y = 0;
-    a.s.forEach((s, i) => { const h = exact ? secs(s) / T * TH : G.row + extra[i] / E * free, gap = i && s.disc !== a.s[i - 1].disc ? 22 : 0; y += gap; ROW.push({ y, h: S.open === s ? Math.max(h, G.row + G.more + (tall(s) ? 48 : 0)) : h, b: h }); y += ROW[i].h; }); TH = y;
+  function strips(big, slim) {
+    const a = S.al, n = a.s.length, T = a.s.reduce((t, s) => t + secs(s), 0), mean = T / n; const row = slim ? Math.min(G.row, big / n) : G.row; TH = Math.max(big, Math.round(n * row * (slim ? 1 : 1.12))); ROW = [];
+    const free = TH - n * row, extra = a.s.map(s => Math.max(0, secs(s) - mean * .45)), E = extra.reduce((p, q) => p + q, 0) || 1, exact = a.s.every(s => secs(s) / T * TH >= row); let y = 0;
+    a.s.forEach((s, i) => { const h = exact ? secs(s) / T * TH : row + extra[i] / E * free, gap = i && s.disc !== a.s[i - 1].disc ? 22 : 0; y += gap; ROW.push({ y, h: S.open === s ? Math.max(h, G.row + G.more + (tall(s) ? 48 : 0)) : h, b: h }); y += ROW[i].h; }); TH = y;
   }
   const tall = s => PH && s.st > 0 && detail && (detail.songs[s.k] || {}).lossy && detail.songs[s.k].lossy.length > 0;
   // every release side by side in one small strip, to jump between them
@@ -69,10 +69,10 @@
     root.style.setProperty('--mx', MX + 'px'); const A = S.al, y0 = head.offsetTop + head.offsetHeight; Y0 = Math.round(y0 + (PH ? 14 : 16)); const bar = root.querySelector('.fold-btns'), low = bar.offsetHeight ? bar.getBoundingClientRect().bottom - head.getBoundingClientRect().top : 0, bare = !AL.length; for (const e of [f('ask'), f('who')]) { e.style.top = (bare ? Y0 + (PH ? 0 : 30) : head.offsetTop + Math.round(low / zoom()) + 14) + 'px'; e.style.left = bare ? MX + 'px' : ''; e.style.right = bare && !PH ? 'auto' : ''; }
     const vis = AL.filter(shown);
     if (A) {
-      const n = A.s.length; BW = PH ? Math.min(200, Math.round(IN * .36)) : Math.round(clamp(Math.min(n ? n * 72 : 420, IN * .42, VH - Y0 - 100), 240, 640)); const big = PH ? clamp(n * 72, 140, 440) : BW;
-      root.style.setProperty('--bw', BW + 'px'); if (n) strips(big); else { TH = big; ROW = []; }
+      const n = A.s.length, K = f('copies'), pick = S.pick; BW = PH ? pick ? 60 : Math.min(200, Math.round(IN * .36)) : Math.round(clamp(Math.min(n ? n * 72 : 420, IN * .42, VH - Y0 - 100), 240, 640)); root.style.setProperty('--bw', BW + 'px'); const tall = pick ? K.offsetHeight : 0, big = PH ? pick ? Math.max(tall, 300) : clamp(n * 72, 140, 440) : Math.max(BW, tall);
+      if (n) strips(big, pick); else { TH = big; ROW = []; }
       const y = PH ? Y0 + 58 : Y0; MY = PH ? Y0 : Y0 + TH + 26; small(MX, MY, IN, MINI); for (const a of AL) { const p = P.get(a); p.t = a === A ? [MX, y, BW, TH] : p.m; }
-      CH = PH ? y + TH + 90 : MY + MINI + 48; const b = f('blank'); b.style.left = MX + BW + 30 + 'px'; b.style.top = y + (PH ? 0 : Math.max(0, TH / 2 - 90)) + 'px';
+      CH = PH ? y + TH + 90 : MY + MINI + 48; K.style.top = y + 'px'; const b = f('blank'); b.style.left = MX + BW + 30 + 'px'; b.style.top = y + (PH ? 0 : Math.max(0, TH / 2 - 90)) + 'px';
     } else if (PH) {
       BW = Math.min(200, Math.round(IN * .36)); root.style.setProperty('--bw', BW + 'px'); let y = Y0;
       for (const a of AL.slice().reverse()) { const v = shown(a), h = v ? Math.max(50, Math.round(weight(a) * 4.9)) : 3; P.get(a).t = [MX, y, BW, h]; y += h + (v ? 5 : 2); } CH = y + 30;
@@ -109,14 +109,14 @@
     const extra = !a && A.total > n && !miss ? A.total - A.owned : 0;
     put(f('a'), S.busy || (S.note ? S.note.text : job ? (a || !job.title ? about(job) : job.title + ': ' + about(job).toLowerCase()) : !AL.length ? '' : a && soon(a) ? 'Out on ' + day(a.date) + '.' + (a.wait ? ' Cadence gets it that day.' : '') : tally(n, have, lossy, a ? 'Not yours yet' : 'None of the ' + songs(n) + ' are yours yet') + (extra ? ' Other editions have ' + extra + ' more.' : '')));
     const act = S.note && S.note.act; f('undo').hidden = !act || !!S.busy; if (act) put(f('undo'), act[0]);
-    const go = f('go'), which = f('which'); which.hidden = !unsure() || !!a || !AL.length; go.hidden = !which.hidden || !miss || !!job || !!S.ask || !!(S.note && S.note.act) || (!a && !A.linked); const early = !!a && soon(a) && (miss || !n) && !job; if (early) go.hidden = !!(S.note && S.note.act) || !!S.busy; go.classList.toggle('ghost', early && a.wait);
+    const go = f('go'), which = f('which'); which.hidden = !unsure() || !!a || !AL.length; go.hidden = !which.hidden || !miss || !!job || !!S.ask || !!S.pick || !!(S.note && S.note.act) || (!a && !A.linked); const early = !!a && soon(a) && (miss || !n) && !job; if (early) go.hidden = !!(S.note && S.note.act) || !!S.busy; go.classList.toggle('ghost', early && a.wait);
     put(go, have ? 'Get the missing ' + (miss === 1 ? 'song' : miss) : a ? 'Get this ' + ({ ep: 'EP', single: 'single' }[a.type] || 'album') : PH ? 'Get it all' : 'Get everything'); go.href = find(a); go.role = early ? 'button' : null; if (early) { put(go, a.wait ? 'Do not get it' : 'Get it that day'); go.href = '/new#' + a.id; }
     f('follow').hidden = !!a; put(f('follow'), A.followed ? 'Following' : 'Follow'); f('follow').setAttribute('aria-pressed', A.followed);
     const count = { all: AL.length, album: 0, ep: 0, miss: 0 }; for (const r of AL) { count[kindOf(r)]++; if (own(r) < r.s.length || !r.s.length) count.miss++; }
     for (const b of f('show').children) { const k = b.dataset.show; b.setAttribute('aria-pressed', S.show === k); b.hidden = k !== 'all' && (!count[k] || count[k] === count.all); put(b.lastChild, count[k]); } f('show').hidden = !!a || !!S.ask || AL.length < 2 || [...f('show').children].every(b => b.hidden || b.dataset.show === 'all');
-    m('another').hidden = !a || !have; m('another').href = find(a); m('hand').hidden = !a || !a.s.length; if (a) m('hand').href = HOST + '/search/' + a.id + '?popup=1';
+    m('another').hidden = !a || !have; m('another').href = find(a); m('hand').hidden = !a || !a.s.length || have - lossy === n || soon(a) || !!S.pick;
     m('copy').hidden = m('csv').hidden = !!a || !miss; m('csv').href = '/missing.csv?artist=' + A.id; m('list').href = (a ? '/album/' + a.id : '/artist/' + A.id) + '?view=list'; m('delete').hidden = m('line').hidden = !a || !have;
-    put(m('delete'), 'Delete this ' + (a ? { ep: 'EP', single: 'single' }[a.type] || 'album' : 'album')); f('ask').hidden = !S.ask; if (S.ask) prices(); f('who').hidden = !S.who; which.setAttribute('aria-expanded', S.who); nothing();
+    put(m('delete'), 'Delete this ' + (a ? { ep: 'EP', single: 'single' }[a.type] || 'album' : 'album')); f('ask').hidden = !S.ask; if (S.ask) prices(); L.hidden = !!S.pick; f('copies').hidden = !S.pick; if (S.pick) choose(); f('who').hidden = !S.who; which.setAttribute('aria-expanded', S.who); nothing();
   }
   // an album without songs, or an artist without albums: why, and what to do about it
   function nothing() {
@@ -137,33 +137,32 @@
       const e = el('li'), b = el('button', 'fold-row1', 'button'); e._o = o; e.append(b);
       if (!A) { b.append(el('b'), el('span')); put(b.firstChild, o.n); b.onclick = () => open(o); b.onfocus = () => { if (!PH && b.matches(':focus-visible')) point(o); }; }
       else {
-        const get = el('a', 'fold-get'), d = el('div', 'fold-det'); b.append(el('i'), el('b'), el('span'), el('em')); const [no, name, , len] = b.children; put(no, (A.discs ? o.disc + '-' : '') + o.no); put(name, o.n); put(len, mmss(o.d));
-        put(get, 'Get'); get.setAttribute('aria-label', 'Get ' + o.n); grab(get, o); b.setAttribute('aria-expanded', false); b.onclick = () => { S.open = S.open === o ? null : o; mark(); lay(); }; e.append(get, d);
+        const get = el('button', 'fold-get', 'button'), d = el('div', 'fold-det'); b.append(el('i'), el('b'), el('span'), el('em')); const [no, name, , len] = b.children; put(no, (A.discs ? o.disc + '-' : '') + o.no); put(name, o.n); put(len, mmss(o.d));
+        put(get, 'Get'); get.setAttribute('aria-label', 'Get ' + o.n); get.onclick = () => pick(o); b.setAttribute('aria-expanded', false); b.onclick = () => { S.open = S.open === o ? null : o; mark(); lay(); }; e.append(get, d);
       }
       e.onpointerenter = v => { if (v.pointerType === 'touch') return; if (A) S.song = o; else if (PH) S.over = o; mark(); }; e.onpointerleave = () => { if (A && S.song === o) { S.song = null; mark(); } }; return e;
     });
     L.replaceChildren(...LI); mark();
   }
-  const grab = (e, s) => { e.href = HOST + '/search/' + s.al.id + '?track=' + s.k + '&popup=1'; e.target = '_blank'; e.rel = 'noopener'; e.dataset.grab = ''; };
   function mark() {
-    stir(); const A = S.al, job = A && jobOf(A);
+    stir(); const A = S.al, busy = A && jobOf(A);
     for (const e of LI) {
       const o = e._o, b = e.firstChild;
       if (!A) { const h = own(o), n = o.s.length, t = (o.date ? year(o) + ', ' : '') + (!n ? 'no track list yet' : h === n ? n === 1 ? '1 song, yours' : 'all ' + songs(n) : h ? h + ' of ' + songs(n) : n === 1 ? '1 song, not yours' : songs(n) + ', none yours'); if (PH) put(b.children[1], t); else { b.setAttribute('aria-label', o.n + ', ' + t); b.tabIndex = o === S.over ? 0 : -1; } e.dataset.st = h ? 2 : 0; e.inert = !shown(o); continue; }
-      const op = S.open === o, [, get, d] = e.children; put(b.children[2], o.st === 1 ? 'Lossy' : !o.st && job ? job.running ? 'Coming in' : 'In line' : ''); e.dataset.st = o.st; get.hidden = !!o.st || op || !!job; e.toggleAttribute('data-on', S.song === o && !op); e.toggleAttribute('data-open', op); b.setAttribute('aria-expanded', op); d.hidden = !op; if (op) tell(o, d);
+      const op = S.open === o, job = comes(busy, o) && busy, [, get, d] = e.children; put(b.children[2], o.st === 1 ? 'Lossy' : !o.st && job ? job.running ? 'Coming in' : 'In line' : ''); e.dataset.st = o.st; get.hidden = !!o.st || op || !!job; e.toggleAttribute('data-coming', !o.st && !!job); e.toggleAttribute('data-on', S.song === o && !op); e.toggleAttribute('data-open', op); b.setAttribute('aria-expanded', op); d.hidden = !op; if (op) tell(o, d);
     }
   }
   // what a song's open row says and does
+  const comes = (j, s) => !!j && (!j.songs || j.songs.includes(s.k));       // is this download for this song, too?
   function tell(s, d) {
-    const i = detail && detail.songs[s.k], p = el('p'), acts = [], job = jobOf(s.al), button = (t, go) => { const b = el('button', 'btn ghost', 'button'); put(b, t); b.onclick = go; acts.push(b); };
-    const link = t => { const a = el('a', 'btn ghost'); put(a, t); grab(a, s); acts.push(a); };
-    if (!s.st) { put(p, job ? about(job) : "You don't have this one yet."); if (!job) link('Get it'); }
+    const i = detail && detail.songs[s.k], p = el('p'), acts = [], busy = jobOf(s.al), job = comes(busy, s) && busy, button = (t, go) => { const b = el('button', 'btn ghost', 'button'); put(b, t); b.onclick = go; acts.push(b); };
+    if (!s.st) { put(p, job ? about(job) : "You don't have this one yet."); if (!job) button('Get it', () => pick(s)); }
     else if (!i) put(p, 'Looking it up.');
     else {
-      put(p, [i.q, i.size ? size(i.size) : ''].filter(Boolean).join(', ') + '. ' + (i.where.length ? 'Yours as part of ' + i.where.join(', ') + '.' : i.card ? 'On the server and the player card.' : 'On the server.')); if (s.st === 1) link('Get lossless');
+      put(p, [i.q, i.size ? size(i.size) : ''].filter(Boolean).join(', ') + '. ' + (i.where.length ? 'Yours as part of ' + i.where.join(', ') + '.' : i.card ? 'On the server and the player card.' : 'On the server.')); if (s.st === 1) button(job ? 'On its way' : 'Get lossless', () => { if (!job) pick(s); });
       if (i.lossy.length) button('Delete the lossy copy', () => trash(i.lossy, 'The lossy copy of ' + s.n)); if (i.ids.length) button('Delete', () => trash(i.ids, s.n));
     }
-    const key = p.textContent + acts.length + (S.busy ? 1 : 0); if (d._key === key) return; d._key = key; acts.forEach(b => { if (S.busy && b.type) b.disabled = true; }); d.replaceChildren(p, ...acts);
+    const key = p.textContent + acts.length + (S.busy ? 1 : 0); if (d._key === key) return; d._key = key; acts.forEach(b => { if (S.busy) b.disabled = true; }); d.replaceChildren(p, ...acts);
   }
   function look() { const id = S.al && S.al.id; if (!id) return; if (detailFor !== id) { detail = null; detailFor = id; } fetch('/api/fold/album/' + id).then(r => r.ok ? r.json() : null).then(d => { if (!d || detailFor !== id) return; detail = d; if (S.al) { mark(); lay(); } }).catch(() => {}); }
 
@@ -201,7 +200,7 @@
   }
   // "Get the missing 23": which kinds, how many, and about how big, from the same plan the download makes
   function askWhat() {
-    S.who = false; const boxes = [...f('ask').querySelectorAll('[data-kind]')], miss = k => AL.some(a => kindOf(a) === k && own(a) < a.s.length); S.ask = { album: miss('album'), ep: !miss('album'), plan: null, why: '' }; boxes.forEach(b => { b.checked = S.ask[b.dataset.kind]; });
+    S.who = false; S.pick = null; const boxes = [...f('ask').querySelectorAll('[data-kind]')], miss = k => AL.some(a => kindOf(a) === k && own(a) < a.s.length); S.ask = { album: miss('album'), ep: !miss('album'), plan: null, why: '' }; boxes.forEach(b => { b.checked = S.ask[b.dataset.kind]; });
     words(); mark(); lay(); const mine = S.ask;
     post('/add/artist/preview', { artist_id: S.A.id, types: ['album', 'ep', 'single', 'compilation'] }).then(({ ok, j }) => {
       if (S.ask !== mine) return; if (!ok) mine.why = j.error || 'Cadence could not work out what is missing.'; else if (j.already_queued) mine.why = 'Their music is already in line.'; else { const t = j.by_type || {}, c = (...k) => k.reduce((n, x) => n + ((t[x] || {}).tracks || 0), 0); mine.plan = { album: c('album', 'compilation'), ep: c('ep', 'single') }; if (!mine.plan.album && mine.plan.ep) { mine.album = false; mine.ep = true; } } prices(); mark(); lay();
@@ -216,7 +215,73 @@
     const q = S.ask, types = [...(q.album && q.plan.album ? ['album', 'compilation'] : []), ...(q.ep && q.plan.ep ? ['ep', 'single'] : [])]; f('yes').disabled = true;
     post('/add/artist/queue', { artist_id: S.A.id, types, confirm: true }).then(({ status, j }) => { if (status !== 202) { if (S.ask === q) { q.why = j.error || 'It could not be put in line.'; prices(); } return; } S.ask = null; say(songs(j.tracks || 0) + (j.position ? ' in line, ' + j.position + ' ahead of them.' : ' coming in.'), ['Watch', () => { location.href = '/activity'; }]); mark(); setTimeout(refresh, 1500); }).catch(() => { q.why = LOST; prices(); });
   }
-  const close = () => { if (!S.ask && !S.who) return false; S.ask = null; S.who = false; words(); mark(); lay(); return true; };
+  const close = () => { if (!S.ask && !S.who && !S.pick) return false; const p = S.pick; S.ask = null; S.who = false; S.pick = null; words(); mark(); lay(); if (p) { const r = LI.find(e => e._o.k === p.k); (p.sent && !r ? root : r ? r.firstChild : f('go').hidden ? root : f('go')).focus({ preventScroll: true }); } return true; };
+
+  // ---- choosing a copy: who has the song, or the songs, that are missing ----------------------------------------------
+  // The copies come from Tidal and Soulseek through `cadence serve`, which keeps what it found; the chosen one fills in its
+  // songs on the cover. Nothing is downloaded before "Get".
+  const asked = new Map(), FRESH = 1800;                                    // release -> { wait, list, gone, why, off, at }
+  const wants = () => { const a = S.al, p = S.pick; if (!a || !p) return []; if (p.k) return a.s.filter(s => s.k === p.k); const l = a.s.filter(s => !s.st); return l.length ? l : a.s.filter(s => s.st === 1); };
+  const locked = r => r.rejections.some(q => /locked/.test(q));
+  const wanted = s => !!S.pick && s.al === S.al && (S.pick.k ? s.k === S.pick.k : wants().includes(s));
+  // the copies that have what is wanted: the most songs first, then the ones that can start now, the better ones and the faster ones
+  function copies() {
+    const c = S.al && asked.get(S.al.id), w = new Set(wants().map(s => s.k)); if (!c || !c.list) return [];
+    return c.list.map(r => { const l = r.tracks.filter(t => w.has(t.id)); return { r, ids: l.map(t => t.id), n: l.length, size: l.every(t => t.size) ? l.reduce((n, t) => n + t.size, 0) : 0 }; }).filter(o => o.n && !o.r.lossy && !o.r.refused)
+      .sort((p, q) => q.n - p.n || locked(p.r) - locked(q.r) || (p.r.queue > 0) - (q.r.queue > 0) || (q.r.source === 'soulseek') - (p.r.source === 'soulseek') || (q.r.bits || 0) - (p.r.bits || 0) || (q.r.speed || 0) - (p.r.speed || 0)).slice(0, 20);
+  }
+  const chosen = () => { const l = S.pick ? copies() : []; return l.find(o => o.r.id === S.pick.i) || l[0] || null; };
+  let filled = new Set(); const fills = s => !!S.pick && filled.has(s);
+  function pick(s) {
+    if (S.busy) return; if (!reach) return say('Nothing new can come in until Cadence\'s download server is connected.');
+    const a = S.al; S.pick = { k: s ? s.k : 0, i: 0 }; S.ask = null; S.who = false; S.open = S.song = S.note = null; root.scrollTop = 0; if (!asked.has(a.id) || Date.now() - asked.get(a.id).at > FRESH * 1000) ask(a); words(); mark(); lay(); f('copies').focus({ preventScroll: true });
+  }
+  async function ask(a, again) {
+    const old = asked.get(a.id); if (old && old.wait) return; const c = { wait: true, list: null, why: '', off: '', at: Date.now() }, over = () => { if (S.pick && S.al && S.al.id === a.id) { choose(); mark(); lay(); } }; asked.set(a.id, c);
+    const get = () => fetch('/add/copies/' + a.id).then(r => r.json().catch(() => ({})).then(j => ({ ok: r.ok, j }))), read = j => { c.list = j.results; c.none = !j.missing; c.at = Date.now() - (j.age || 0) * 1000; };
+    try {
+      const { ok, j } = await get(); if (!ok) throw j.error || 'Cadence could not look this album up.';
+      if (!again && j.age !== null && j.age < FRESH && j.results.length || !j.missing) read(j);
+      else {
+        const r = await post('/add/copies/' + a.id + '/look', {}); if (!r.ok) throw r.j.error || 'The search stopped. Try again in a minute.';
+        const n = await get(); if (!n.ok) throw n.j.error || LOST; read(n.j); c.at = Date.now(); const e = (r.j.errors || []).join(' '); c.off = [/soulseek/i.test(e) ? 'Soulseek' : '', /tidal/i.test(e) ? 'Tidal' : ''].filter(Boolean).join(' and ');
+      }
+    } catch (e) { c.why = typeof e === 'string' ? e : LOST; } c.wait = false; over();
+  }
+  const made = r => r.bits ? r.bits + '-bit' + (r.khz ? ', ' + r.khz + ' kHz' : '') : /HI_?RES/i.test(r.quality) ? 'Better than CD' : 'Lossless', waits = n => n === 1 ? '1 person' : n + ' people';
+  function choose() {                                                       // the panel, from what is known by now
+    const a = S.al, p = S.pick, box = f('copies'), [h, say1, ul, odd] = box.children, c = asked.get(a.id) || { wait: true }, w = wants(), n = w.length, l = copies(), o = chosen(), one = p.k || n === 1 ? w[0] : null, go = f('take'), them = n === 1 ? 'it' : 'them';
+    if (!n || (p.k && w[0].st === 2)) { close(); return; } if (o) p.i = o.r.id; filled = new Set(o && !c.wait ? w.filter(s => o.ids.includes(s.k)) : []);
+    put(h, one ? one.n : 'The ' + songs(n) + (w[0].st ? ' you have as lossy' : own(a) ? ' you miss' : ' of this ' + ({ ep: 'EP', single: 'single' }[a.type] || 'album')));
+    const bad = c.list ? c.list.filter(r => r.lossy && (r.tracks.some(t => w.some(s => s.k === t.id)) || !r.tracks.length)).length : 0, far = c.list ? c.list.filter(r => !r.lossy && !r.refused && r.tracks.length).length : 0;
+    put(say1, c.wait ? 'Asking Tidal and Soulseek who has ' + them + '. This can take a minute.' : c.why ? c.why : l.length ? (l.length === 1 ? 'One copy' : l.length + ' copies') + (one ? '' : '. The cover fills in with what each one has') + '.' : c.none ? 'Cadence has nothing left to get for this album.'
+      : 'Nobody has ' + them + ' right now.' + (bad ? ' ' + (bad === 1 ? 'One copy turned up, but it is' : bad + ' copies turned up, but they are') + ' lossy.' : far && one ? ' ' + (far === 1 ? 'One copy' : far + ' copies') + ' of this album turned up without it.' : ''));
+    const key = c.wait ? '' : l.map(q => q.r.id + ':' + q.n).join(); if (ul._key !== key || ul._at !== a.id + '/' + p.k) {
+      ul._key = key; ul._at = a.id + '/' + p.k; ul.replaceChildren(...(c.wait ? [] : l).map(q => {
+        const li = el('li'), b = el('button', '', 'button'), x = el('b'), y = el('span'), z = el('span'), r = q.r, deep = r.source === 'tidal'; put(x, made(r)); put(y, deep || !r.queue ? 'Ready now' : waits(r.queue) + ' ahead');
+        put(z, [deep ? 'Tidal' + (r.label && r.label !== a.n ? ', ' + r.label : '') : 'Soulseek, ' + r.peer, one ? '' : q.n === n ? 'all ' + n : q.n + ' of ' + n, q.size ? size(q.size) : ''].filter(Boolean).join(', ')); if (r.folder) b.title = r.folder;
+        b.append(x, y, z); b.onclick = () => { p.i = r.id; choose(); mark(); stir(); }; b._i = r.id; li.append(b); return li;
+      }));
+    }
+    for (const li of ul.children) li.firstChild.setAttribute('aria-pressed', !!o && li.firstChild._i === o.r.id); ul.hidden = !ul.children.length;
+    const r = o && o.r, t = c.wait || c.why ? '' : [c.off ? c.off + ' did not answer, so there may be more.' : '', r && locked(r) ? 'Some of these files are only shared with friends, so they may not come.' : ''].filter(Boolean).join(' '); put(odd, t); odd.hidden = !t;
+    go.hidden = !o || !!c.wait || !!c.why; go.disabled = !!p.sent; put(go, p.sent ? 'One moment' : o && (one || o.n > 1) ? one ? 'Get this song' : 'Get ' + (o.n === n ? 'all ' : 'these ') + o.n : 'Get this one'); f('look').hidden = !!c.wait || !!c.none || !!p.sent;
+  }
+  function takeIt() {
+    const a = S.al, p = S.pick, o = chosen(); if (!o || p.sent) return; const w = wants(), name = o.n === 1 ? w.find(s => o.ids.includes(s.k)).n : songs(o.n); p.sent = true; choose();
+    post('/add/grab/' + o.r.id, { tracks: o.ids }).then(({ status, j }) => {
+      if (status !== 202) { p.sent = false; if (S.pick !== p) return; choose(); const odd = f('copies').children[3]; put(odd, j.error || 'It could not be put in line.'); odd.hidden = false; lay(); return; }
+      if (S.pick === p) close(); say(name + (j.position ? ': in line, ' + plural(j.position, 'download') + ' ahead.' : o.n === 1 ? ' is coming in.' : ' are coming in.'), ['Watch', () => { location.href = '/activity'; }]); setTimeout(refresh, 700); if (j.job_row) until(j.job_row, a.id, p.k, name, o.ids);
+    }).catch(() => { p.sent = false; if (S.pick === p) { choose(); const odd = f('copies').children[3]; put(odd, LOST); odd.hidden = false; lay(); } });
+  }
+  async function until(row, id, k, name, ids) {                             // that download, to its end: say how it went if the album is still open
+    for (let miss = 0; miss < 8;) {
+      await wait(2500); let r, j; try { r = await fetch('/add/jobs/' + row); j = await r.json(); } catch (e) { miss++; continue; } if (r.status === 404) return; if (!r.ok) { miss++; continue; } miss = 0; if (j.state === 'queued' || j.state === 'running') continue;
+      asked.delete(id); if (!S.A || !AL.some(a => a.id === id)) return; await refresh(true); const a = S.al; if (!a || a.id !== id || S.pick) return; const left = ids.filter(q => { const s = a.s.find(s => s.k === q); return s && s.st < 2; }).length;
+      if (j.state === 'cancelled') return say('Cancelled.' + (left < ids.length ? ' What was already here stays.' : '')); if (!left) return say(name + (ids.length === 1 ? ' is' : ' are') + ' in your library.');
+      return say((left < ids.length ? ids.length - left + ' of ' + songs(ids.length) + ' came in.' : name + ' did not come in.') + ' Another copy may work.', ['Pick another', () => pick(a.s.find(s => s.k === k) || 0)], 20000);
+    }
+  }
   // two artists with one name: what each of them released, and how much of it you already have
   function choices() {
     if (S.who) return close(); S.who = true; S.ask = null; words(); lay(); const [, p, ul] = f('who').children, id = S.A.id; ul.replaceChildren(); put(p, 'Asking Tidal about each of them.');
@@ -250,7 +315,7 @@
   // not, so the way back is always up: album, artist, Library
   const step = (url, how, up) => { try { history[how + 'State']({ up }, '', url); } catch (e) {} };
   function show(a, moving) {
-    const top = root.scrollTop; S.al = a; S.song = S.open = null; S.ask = null; S.who = false; if (a) S.over = a; words(); rows(); if (a) look(); lay();
+    const top = root.scrollTop; S.al = a; S.song = S.open = null; S.ask = S.pick = null; S.who = false; if (a) S.over = a; words(); rows(); if (a) look(); lay();
     const to = !a && PH ? S.top || 0 : 0; root.scrollTop = to; if (moving) for (const p of P.values()) if (p.r) p.r[1] += root.scrollTop - top; born = still ? 1 : 0; OY = -1; stir();
   }
   function open(a) { if (!a || a === S.al) return; if (!S.al) S.top = root.scrollTop; const st = history.state || {}; if (S.al) step('/album/' + a.id, 'replace', st.up); else step('/album/' + a.id, 'push', 'artist'); show(a, true); }
@@ -273,7 +338,7 @@
     const known = kept.get(id), me = ++want, go = d => {
       if (me !== want) return; const from = window.Fold.from ? window.Fold.from(id) : null;
       if (!d) { location.href = '/library'; return; } S.A = null; take(d); P.forEach(p => { delete p.r; }); on = true; leaving = 0; root.hidden = false; PH = phone.matches; document.body.classList.add('folding'); root.classList.remove('leaving'); root.scrollTop = 0; S.top = 0; S.al = null; S.over = null; OY = -1;
-      const a = album && AL.find(r => r.id === album); if (album && !a) { location.href = '/album/' + album + '?view=list'; return; } S.al = a || null; S.over = a || null; words(); rows(); if (a) look(); const q = !still && from && within(from); if (q) for (const [r, t] of q) { const p = P.get(r); p.r = t; p.v = [0, 0, 0, 0]; p.q = 0; }
+      const a = album && AL.find(r => r.id === album); if (album && !a) { location.href = '/album/' + album + '?view=list'; return; } S.al = a || null; S.over = a || null; words(); rows(); if (a) look(); if (a && !known) { const g = new URLSearchParams(location.search).get('get'); if (g) { step('/album/' + a.id, 'replace', (history.state || {}).up); const s = a.s.find(s => s.k === +g); if (s ? s.st < 2 : g === 'all' && a.s.some(s => s.st < 2)) setTimeout(() => pick(s || 0), 0); } } const q = !still && from && within(from); if (q) for (const [r, t] of q) { const p = P.get(r); p.r = t; p.v = [0, 0, 0, 0]; p.q = 0; }
       born = still ? 1 : 0; fresh = !!q; lay(); root.focus({ preventScroll: true }); if (d.jobs.length) polling = setTimeout(refresh, 6000);
     };
     if (known && (!album || known.releases.some(r => r.id === album))) { go(known); refresh(true); return Promise.resolve(); }
@@ -281,7 +346,7 @@
   }
   function shut() { want++; clearTimeout(polling); on = false; leaving = 0; root.hidden = true; root.classList.remove('leaving'); document.body.classList.remove('folding'); document.title = 'Library · Cadence'; }
   function leave() {                                                        // back to the wall: everything folds up into the tile
-    clearTimeout(polling); const id = S.A.id; S.ask = null; S.who = false; S.note = null; document.body.classList.remove('folding'); const from = window.Fold.host ? window.Fold.host(id, S.A) : null, q = !still && within(from); document.title = 'Library · Cadence';
+    clearTimeout(polling); const id = S.A.id; S.ask = S.pick = null; S.who = false; S.note = null; document.body.classList.remove('folding'); const from = window.Fold.host ? window.Fold.host(id, S.A) : null, q = !still && within(from); document.title = 'Library · Cadence';
     if (!q) { on = false; root.hidden = true; if (window.Fold.left) window.Fold.left(); return; } for (const [a, t] of q) { const p = P.get(a); p.t = t; p.q = Math.min(p.q, .4); } leaving = .34; root.classList.add('leaving'); stir();
   }
 
@@ -313,19 +378,21 @@
     if (!a.s.length) { x.drawImage(pic(a, 2), sx, N / 2 - ch / 2, cw, ch, X, r[1], r[2], r[3]); edge(x, X, Math.round(r[1]), w, Math.round(r[3])); } const B = ROW.reduce((q, o) => q + o.b, 0); let base = 0;
     a.s.forEach((s, i) => {
       const o = ROW[i]; if (!o) return; const y = Math.round(r[1] + (s.y ?? o.y) * k), h = Math.round(r[1] + ((s.y ?? o.y) + (s.h ?? o.h)) * k) - y - 2, ox = Math.round((s.o || 0) * G.pull), mid = (base + o.b / 2) / B * N, H = Math.min(N, (s.h ?? o.h) / B * N), t = clamp(mid - H / 2, 0, N - H); base += o.b; if (h < 1) return;
-      if (s.v < 1) { x.drawImage(pic(a, 2), sx, t, cw, H, X + ox, y, w, h); edge(x, X + ox, y, w, h); } if (s.v > 0) { const q = Math.round(w * s.v); if (q > 0) x.drawImage(pic(a, s.st === 1 ? 1 : 0), sx, t, cw * q / w, H, X + ox, y, q, h); if (s.v < 1) { x.fillStyle = '#fff'; x.fillRect(X + ox + q - 2, y, 3, h); } }
+      if (s.v < 1) { x.drawImage(pic(a, 2), sx, t, cw, H, X + ox, y, w, h); edge(x, X + ox, y, w, h); } if (s.v > 0) { const q = Math.round(w * s.v); if (q > 0) x.drawImage(pic(a, s.st === 1 && !fills(s) ? 1 : 0), sx, t, cw * q / w, H, X + ox, y, q, h); if (s.v < 1) { x.fillStyle = '#fff'; x.fillRect(X + ox + q - 2, y, 3, h); } }
+      if (sweep >= 0 && wanted(s)) { const l = Math.max(0, w * (sweep * 1.3 - .3)), q = Math.min(w, w * sweep * 1.3) - l; if (q > 1) { x.drawImage(pic(a, 0), sx + cw * l / w, t, cw * q / w, H, X + ox + l, y, q, h); x.fillStyle = '#fff'; x.fillRect(Math.round(X + ox + l + q) - 2, y, 2, h); } }
     }); x.globalAlpha = 1;
   }
-  const stir = () => { wake = 1; again(); };
+  const stir = () => { wake = 1; again(); }; let sweep = -1;                // while Cadence asks around, a glimpse of the song passes over its strip
   function spring(dt) {
     let mv = 0; const w = G.k * (leaving ? 1.35 : 1), n = Math.max(1, Math.ceil(dt / .009)), h = dt / n;
     for (const [a, p] of P) {
       if (!p.r) continue; for (let i = 0; i < 4; i++) { if (Math.abs(p.t[i] - p.r[i]) < .05 && Math.abs(p.v[i]) < .5) { p.r[i] = p.t[i]; p.v[i] = 0; continue; } mv = 1; for (let z = 0; z < n; z++) { p.v[i] += ((p.t[i] - p.r[i]) * w * w - 2 * w * p.v[i]) * h; p.r[i] += p.v[i] * h; } }
       const me = a === S.al && !leaving, near = me && Math.abs(p.r[2] - p.t[2]) < p.t[2] * .3 ? 1 : 0; if (p.q !== near) { p.q += (near - p.q) * (1 - Math.exp(-dt * (me ? 9 : 16))); if (Math.abs(near - p.q) < .01) p.q = near; mv = 1; }
     }
-    if (S.al) S.al.s.forEach((s, i) => { const o = ROW[i]; if (!o) return; if (s.y === undefined || still) { s.y = o.y; s.h = o.h; } const e = 1 - Math.exp(-dt * 14); for (const [k, t] of [['y', o.y], ['h', o.h], ['o', S.song === s || S.open === s ? 1 : 0]]) { const c = s[k] || 0; if (Math.abs(t - c) > (k === 'o' ? .004 : .2)) { s[k] = still ? t : c + (t - c) * e; mv = 1; } else s[k] = t; } });
-    for (const a of AL) for (const s of a.s) { const t = s.st ? 1 : 0; if (s.v !== t) { s.v = still || Math.abs(t - s.v) < .01 ? t : s.v + (t - s.v) * (1 - Math.exp(-dt * 7)); mv = 1; } }
-    if (born < 1) { born = Math.min(1, born + dt * 2.6); mv = 1; } return mv;
+    if (S.al) S.al.s.forEach((s, i) => { const o = ROW[i]; if (!o) return; if (s.y === undefined || still) { s.y = o.y; s.h = o.h; } const e = 1 - Math.exp(-dt * 14); for (const [k, t] of [['y', o.y], ['h', o.h], ['o', S.song === s || S.open === s || fills(s) ? 1 : 0]]) { const c = s[k] || 0; if (Math.abs(t - c) > (k === 'o' ? .004 : .2)) { s[k] = still ? t : c + (t - c) * e; mv = 1; } else s[k] = t; } });
+    for (const a of AL) for (const s of a.s) { const t = s.st || fills(s) ? 1 : 0; if (s.v !== t) { s.v = still || Math.abs(t - s.v) < .01 ? t : s.v + (t - s.v) * (1 - Math.exp(-dt * 7)); mv = 1; } }
+    if (born < 1) { born = Math.min(1, born + dt * 2.6); mv = 1; }
+    const c = !still && S.pick && S.al && asked.get(S.al.id); if (c && c.wait) { sweep = Math.max(0, sweep) + dt / 1.7; if (sweep > 1) sweep = 0; mv = 1; } else if (sweep >= 0) { sweep = -1; mv = 1; } return mv;
   }
   const F = (b, z) => (b ? '700 ' : '') + z + 'px "Atkinson Hyperlegible", sans-serif', cuts = new Map(), wraps = new Map();
   const cut = (x, s, w) => { if (x.measureText(s).width <= w) return s; const k = x.font + w + s; if (cuts.has(k)) return cuts.get(k); let r = s; while (r && x.measureText(r + '…').width > w) r = r.slice(0, -1); r = r.trimEnd() + '…'; if (cuts.size > 900) cuts.clear(); cuts.set(k, r); return r; };
@@ -389,8 +456,8 @@
     else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && LI.length && (S.al || PH)) { e.preventDefault(); const i = LI.findIndex(l => l.contains(e.target)); LI[clamp(i + (e.key === 'ArrowDown' ? 1 : -1), 0, LI.length - 1)].firstChild.focus(); }
   });
   L.addEventListener('focusin', e => { const l = e.target.closest('li'); if (l && S.al && e.target.matches(':focus-visible')) { S.song = l._o; mark(); } });
-  f('back').onclick = up; f('follow').onclick = follow; f('which').onclick = choices; f('no').onclick = close; f('yes').onclick = getThem; m('copy').onclick = copyMissing; f('undo').onclick = () => { const a = S.note && S.note.act; if (a) { S.note = null; words(); a[1](); } };
-  f('go').onclick = e => { const a = S.al; if (a && soon(a) && !e.ctrlKey && !e.metaKey) { e.preventDefault(); onTheDay(a); return; } if (a || !reach || e.ctrlKey || e.metaKey) return; e.preventDefault(); askWhat(); };
+  f('back').onclick = up; f('follow').onclick = follow; f('which').onclick = choices; f('no').onclick = close; f('leave').onclick = close; f('take').onclick = takeIt; f('look').onclick = () => { ask(S.al, true); choose(); lay(); }; m('hand').onclick = () => pick(0); f('yes').onclick = getThem; m('copy').onclick = copyMissing; f('undo').onclick = () => { const a = S.note && S.note.act; if (a) { S.note = null; words(); a[1](); } };
+  f('go').onclick = e => { const a = S.al; if (a && soon(a) && !e.ctrlKey && !e.metaKey) { e.preventDefault(); onTheDay(a); return; } if (a && own(a) && a.s.length && reach && !e.ctrlKey && !e.metaKey) { e.preventDefault(); const l = a.s.filter(s => !s.st); pick(l.length === 1 ? l[0] : 0); return; } if (a || !reach || e.ctrlKey || e.metaKey) return; e.preventDefault(); askWhat(); };
   m('delete').onclick = () => { const a = S.al; if (detail && detail.ids.length) trash(detail.ids, a.n); };
   for (const b of f('ask').querySelectorAll('[data-kind]')) b.onchange = () => { S.ask[b.dataset.kind] = b.checked; prices(); mark(); lay(); };
   for (const b of f('show').children) b.onclick = () => { S.show = b.dataset.show; S.over = null; root.scrollTop = 0; words(); lay(); mark(); };

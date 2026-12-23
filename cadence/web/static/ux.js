@@ -235,17 +235,6 @@
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback); else fallback();
   });
 
-  // ---- artist page: "Grab album" opens the cadence serve pop-up; reload when it reports done ---------------------------
-  var grabWin = null;
-  document.addEventListener('click', function (e) {
-    var a = e.target.closest('a[data-grab]'); if (!a) return;
-    var w = window.open(a.href, 'cadence-grab', 'popup,width=960,height=820');
-    if (w) { grabWin = w; e.preventDefault(); }   // pop-up blocked: let the link open a tab instead
-  });
-  window.addEventListener('message', function (e) {
-    if (grabWin && e.source === grabWin && e.data && e.data.type === 'cadence-grab-done') { if (window.Fold && window.Fold.on) window.Fold.refresh(); else location.reload(); }
-  });
-
   // ---- artist page: filter the release grid by state -----------------------------------------------------------------
   $$('.js-only').forEach(function (el) { el.hidden = false; });
   document.addEventListener('click', function (e) {

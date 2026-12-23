@@ -13,6 +13,7 @@ import random
 import re
 import shutil
 from pathlib import Path
+from urllib.parse import urlencode
 
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
@@ -419,13 +420,13 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         """The artist's fold opened at this album, or the album as a table (view=list; also for a release the fold does not
         show, such as a hidden one)."""
         def go(c):
-            held = fold.holds(c, release_id) if view != "list" else None
-            if held and held["own"]:
+            held = fold.holds(c, release_id)
+            if held and held["own"] and view != "list":
                 return render(request, "fold.html", c, "library", who=held, album={"id": release_id, "title": held["title"]}, serve_ok=link is not None)
             d = data.album(c, release_id)
             if d is None:
                 return render(request, "missing.html", c, "library", status_code=404)
-            return render(request, "album.html", c, "library", al=d)
+            return render(request, "album.html", c, "library", al=d, drawn=bool(held and held["own"]))
         return with_conn(go)
 
     def _clip(v: str | None, n: int = 200) -> str:
@@ -617,12 +618,14 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         return JSONResponse({"results": rows, "sources": out.get("sources") or {}}, headers={"Cache-Control": "no-store"})
 
     @app.get("/add/album", response_class=HTMLResponse)
-    def add_album(request: Request, q: str = "", artist: str = "", album: str = ""):
-        """One album: copies on Soulseek scored against the catalogues' tracklists, a confirm panel, then the download's
+    def add_album(request: Request, q: str = "", artist: str = "", album: str = "", view: str = ""):
+        """An album of the orbit, or (view=list) as a page: copies on Soulseek scored against the catalogues' tracklists, a confirm panel, then the download's
         progress (static/add-album.js, through the /add/find/* forwards below). What the ledger already has is on top."""
         q, artist, album = _find_args(q, artist, album)
         if not (artist and album) and not q:
             return RedirectResponse("/add", status_code=303)
+        if view != "list":
+            return RedirectResponse("/add?" + urlencode({"artist": artist, "album": album} if artist and album else {"q": q}), status_code=303)
 
         def go(c):
             have = data.find_releases(c, q, artist, album, limit=3) if artist and album else []
@@ -692,6 +695,19 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         if refused:
             return refused
         return await _forward(f"/search/{release_id}/run", {"dsd": True}, 180)
+
+    @app.get("/add/copies/{release_id:int}")
+    async def add_copies(release_id: int):
+        """The copies serve found last time for the songs one release misses, with the songs each has and how old that is."""
+        return await _forward(f"/search/{release_id}/data?kind=flac", None, 15, method="get")
+
+    @app.post("/add/copies/{release_id:int}/look")
+    async def add_copies_look(request: Request, release_id: int):
+        """Ask Tidal and Soulseek again who has them (serve answers when it is done, up to a minute or two)."""
+        body, refused = await _json_in(request)
+        if refused:
+            return refused
+        return await _forward(f"/search/{release_id}/run", {}, 180)
 
     @app.post("/add/grab/{result_id:int}")
     async def add_grab(request: Request, result_id: int):

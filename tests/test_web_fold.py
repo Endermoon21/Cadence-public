@@ -25,9 +25,10 @@ BO, OTHER = ArtistRef(11, "Bo"), ArtistRef(12, "Bo")
 
 class Serve:
     def __init__(self):
-        self.posts = []
+        self.posts, self.gets = [], []
 
     def get(self, path, params=None, timeout=0):
+        self.gets.append(path)
         return 200, {}
 
     def post(self, path, body, timeout=0):
@@ -228,6 +229,36 @@ def test_the_page_forwards_only_what_serve_knows(path):
     for url in ("/add/tracks/7", "/add/artist/candidates"):
         assert c.post(url, json={}, headers={"origin": "http://evil.example"}).status_code == 403
         assert client(path).post(url, json={}).status_code == 503
+
+
+# ---- choosing a copy of what is missing ----
+
+def test_every_get_stays_in_the_app(path):
+    i, c = ids(path), client(path, Serve())
+    first = c.get(f"/album/{i['First Light']}?view=list").text
+    assert f"/album/{i['First Light']}?get=" in first and f"/album/{i['First Light']}?get=all" in first
+    assert "?get=" not in c.get(f"/album/{i['Junk']}").text and "/add?artist=Bo&amp;album=Junk" in c.get(f"/album/{i['Junk']}").text      # the fold does not show it
+    for html in (first, c.get("/artist/1").text, c.get(f"/album/{i['Later']}").text, c.get("/static/fold.js").text, c.get("/static/ux.js").text):
+        assert "8765/search" not in html and "data-grab" not in html and "/search/'" not in html
+
+
+def test_looking_for_copies_is_forwarded(path):
+    s = Serve()
+    c = client(path, s)
+    assert c.get("/add/copies/7").status_code == 200 and s.gets == ["/search/7/data?kind=flac"]
+    assert c.post("/add/copies/7/look", json={"evil": 1}).json() == {"ok": True} and s.posts == [("/search/7/run", {})]
+    assert c.post("/add/copies/7/look", json={}, headers={"origin": "http://evil.example"}).status_code == 403
+    assert client(path).get("/add/copies/7").status_code == 503 and len(s.posts) == 1
+
+
+def test_a_download_of_certain_songs_says_which(path):
+    c = db.connect(path)
+    for target, payload in (("Bo - First Light", '{"kind": "grab", "rid": 1, "only": [3]}'), ("Bo - Later", '{"kind": "grab", "rid": 2, "only": null}'),
+                            ("Bo - Quay", None), ("Bo - Odd", "not json")):
+        c.execute("INSERT INTO job(kind, target, state, payload) VALUES ('fetch', ?, 'queued', ?)", (target, payload))
+    c.commit()
+    c.close()
+    assert [(j["title"], j["songs"]) for j in client(path).get("/api/fold/1").json()["jobs"]] == [("First Light", [3]), ("Later", None), ("Quay", None), ("Odd", None)]
 
 
 # ---- serve: which artist is it ----
