@@ -154,6 +154,7 @@ Plain SQLite in WAL mode. Migrations are numbered `.sql` files applied in order 
 | 014_manual_search | `manual_search` (stored results of a manual search, grabbed by id) |
 | 013_lossless_wait | `lossless_wait` (tracks with no lossless copy anywhere: tries, last try, kind missing / upgrade) |
 | 015_release_cover | `release.cover` (Tidal image uuid; NULL when unknown). Filled by catalogue syncs and `covers sync`; the web UI turns it into an art URL |
+| 024_for_you | `for_you` (the current picks), `for_you_dismissed` ("Not for me") |
 
 Key rules:
 - **Cluster** = `COALESCE(recording.canon_id, recording.id)`. Ownership and planning are per cluster.
@@ -303,6 +304,9 @@ gate's time, `failed`) and gate calls so far. One add at a time (409 names the r
 module missing from `modules/`). The page is static and puts every Tidal name and reason in with `textContent`.
 Phases 2-4 (per-release "Find files", OrpheusDL as a manual-search result type, artists not on Tidal) are not built.
 
+## 8.14 Music picked from what you play (`catalog/foryou.py`, `catalog/listening.py`, `sources/listenbrainz.py`, migration 024)
+`for-you --refresh` (daily, 05:00 in a compose install) reads the artists played most in the last year from ListenBrainz, Music Assistant (`statistics/top_items`) and Jellyfin (play counts), and takes the **highest** count any of them has, never the sum: the same play is usually in two of them. The top 25, topped up from the library by songs owned, are the seeds. ListenBrainz names the artists played in the same sittings (`lb-radio/artist`, cached for a week); an artist several seeds lead to scores higher, one that everybody plays scores lower, and no seed gives more than two picks. Artists in the library, followed, played already or dismissed are left out. Up to 12 new artists, each with their most played album, and up to 4 albums you own nothing of by artists you play. Each pick keeps the artists it came from, for "Because you play ...". A refresh replaces the picks in one transaction and only when it found some; when ListenBrainz is down, the old ones stay and `setting for_you.status` says why. Cadence sends no plays anywhere; plays on ListenBrainz are public. An artist with no MusicBrainz id is recognised by up to three owned songs.
+
 ## 9. Quality and the Tidal account
 
 - Default quality `HI_RES_LOSSLESS`; lossy results are held for LOSSLESS/HI_RES_LOSSLESS.
@@ -336,6 +340,7 @@ Phases 2-4 (per-release "Find files", OrpheusDL as a manual-search result type, 
 | `digest [--send] [--hours N]` | what happened since the last digest; `--send` posts it to ntfy | ntfy, the local model |
 | `card list [--artist S]` / `card pick\|drop\|clear ARTIST [ALBUM]` / `card budget SIZE\|none` / `card default include\|exclude` / `card plan [--files]` / `card format flac\|mp3` / `card build [--out DIR] [--execute] [--prune]` | choose what goes on the FiiO card and see what fits the budget (ledger only, migration 012) | no |
 | `card seen --uuid U --label L --capacity BYTES --result ok\|failed [--free B] [--copied N] [--removed N] [--left N]` | record that the Mac helper saw the card and how its sync went (the `card` row and a `card.sync` event; never touches the budget) | records only: writes the ledger, no files, not a dry run |
+| `for-you [--refresh] [--dismiss ID] [--restore NAME]` | music picked from what you play (8.14, migration 024); downloads nothing, sends no plays | only with `--refresh`: ListenBrainz, Music Assistant, Jellyfin |
 | `follow NAME...` / `unfollow NAME...` / `follows` | artists the release watch checks | no |
 | `watch [--no-sync] [--recent-days N] [--no-notify]` | sync followed artists, offer each new release as a request to approve | Tidal metadata, ntfy |
 | `upgrade [--artist NAME] [--execute] [--limit N] [--fallback ...] [--ignore-wait]` | look for lossless copies of lossy library files; FLAC goes beside the lossy file | only with `--execute` |
@@ -373,6 +378,8 @@ Phases 2-4 (per-release "Find files", OrpheusDL as a manual-search result type, 
 | `CADENCE_DSD_DIR` | the DSD copy for the HiBy (outside the library); needed for `search --dsd` and DSD grabs. `deploy/cadence/run-cadence-serve.sh` mounts `CADENCE_HOST_DSD` (default `/mnt/user/Movies_TV/Music_DSD`) there when that folder exists |
 | `CADENCE_MA_URL`, `CADENCE_MA_TOKEN` | Music Assistant `music/sync` after placing |
 | `CADENCE_JELLYFIN_URL`, `CADENCE_JELLYFIN_TOKEN`, `CADENCE_JELLYFIN_ROOT` | Jellyfin `Library/Media/Updated` for each placed album folder (root = the library path as Jellyfin sees it, default `/music`) |
+| `CADENCE_LISTENBRAINZ_TOKEN` | your ListenBrainz user token: turns on `for-you` (sent only to ListenBrainz, never logged or stored) |
+| `CADENCE_JELLYFIN_USER` | whose Jellyfin plays count for `for-you`, when Jellyfin has several users |
 | `CADENCE_NAVIDROME_URL`, `CADENCE_NAVIDROME_USER`, `CADENCE_NAVIDROME_PASSWORD` | Navidrome Subsonic `startScan` (salted token; the password is never sent) |
 | `CADENCE_HA_WEBHOOK` | Home Assistant webhook, `{"event": "cadence_placed", "albums": [...]}` |
 | `CADENCE_COVERS` | album-art cache folder of the web UI (default: `covers` beside `CADENCE_DB`) |

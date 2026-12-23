@@ -1767,6 +1767,41 @@ def cmd_hooks(args, conn) -> int:
     return 0
 
 
+def cmd_for_you(args, conn) -> int:
+    from cadence.catalog import foryou
+    from cadence.sources.listenbrainz import ListenBrainz, TokenRefused
+    if args.dismiss is not None:
+        label = foryou.dismiss(conn, args.dismiss)
+        print(f"not for you: {label}" if label else f"no pick {args.dismiss}")
+        return 0 if label else 1
+    if args.restore:
+        n = foryou.restore(conn, args.restore)
+        print(f"{args.restore} can be picked again" if n else f"{args.restore!r} was not dismissed")
+        return 0 if n else 1
+    if args.refresh:
+        lb = ListenBrainz.from_env(conn)
+        if lb is None:
+            print("for-you: set CADENCE_LISTENBRAINZ_TOKEN (your user token from listenbrainz.org/settings)", file=sys.stderr)
+            return 2
+        try:
+            st = foryou.refresh(conn, lb)
+        except TokenRefused as exc:
+            print(f"for-you: {exc}", file=sys.stderr)
+            return 2
+        for place, note in st["sources"].items():
+            print(f"{place}: {note}")
+        if st["error"]:
+            print(f"{st['error']}; keeping the {st['count']} picks there are")
+    got = foryou.current(conn)
+    for p in got["picks"]:
+        who = " and ".join(b["name"] for b in p["because"][:2])
+        verb = "play" if p["because"][0]["plays"] else "have"
+        print(f"{p['id']:>4}  {p['artist']} - {p['album']}{' (' + p['year'] + ')' if p['year'] else ''}: because you {verb} {who}")
+    if not got["picks"]:
+        print("no picks yet" + ("" if args.refresh else " (cadence for-you --refresh)"))
+    return 0
+
+
 @functools.cache
 def _source_named(value: str) -> str:
     """`value` if it names a source, else tidal; cached, so a value that names none warns once per process."""
@@ -3544,6 +3579,15 @@ def build_parser() -> argparse.ArgumentParser:
                        "_PASSWORD), Home Assistant (CADENCE_HA_WEBHOOK). Called after every run that placed files.")
     s.add_argument("--send", metavar="ARTIST/ALBUM", help="announce this library folder to every hook now")
     s.set_defaults(fn=cmd_hooks)
+    s = sub.add_parser("for-you", help="music picked from what you play; --refresh asks ListenBrainz again",
+                       description="Artists you do not have and albums you miss, picked from what you play on ListenBrainz "
+                       "(CADENCE_LISTENBRAINZ_TOKEN), Music Assistant (CADENCE_MA_URL, CADENCE_MA_TOKEN) and Jellyfin "
+                       "(CADENCE_JELLYFIN_URL, CADENCE_JELLYFIN_TOKEN, CADENCE_JELLYFIN_USER). Downloads nothing and sends "
+                       "no plays anywhere.")
+    s.add_argument("--refresh", action="store_true", help="pick again now (network; about a minute the first time)")
+    s.add_argument("--dismiss", type=int, metavar="ID", help="not for me: never pick this again")
+    s.add_argument("--restore", metavar="NAME", help="take a dismissal back")
+    s.set_defaults(fn=cmd_for_you)
     pod = sub.add_parser("podcasts", help="podcast art and custom metadata (see docs/PROJECT.md 8.13)"
                          ).add_subparsers(dest="sub", required=True)
     s = pod.add_parser("import-jellyfin", help="pull a show's titles, dates and art from a Jellyfin database (read-only). "
