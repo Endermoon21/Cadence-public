@@ -1020,7 +1020,7 @@ def _same_person(conn, info: dict, own_id: int) -> list:
     probably exists twice. (`artistid.find_existing` answers None for exactly this case, so it is not used.)"""
     from cadence.catalog import artistid
     found = {r["id"]: r for r in conn.execute("SELECT * FROM artist WHERE mbid = ? AND id != ?", (info["mbid"], own_id))}
-    for name in artistid._names(info):
+    for name in artistid._names(info, hints=False):  # (a "Search hint" is not a name)
         keys = sorted(artistid._keys(name))
         marks = ",".join("?" * len(keys))
         for r in conn.execute(f"SELECT * FROM artist WHERE id != ? AND norm_name IN ({marks}) UNION "
@@ -1071,7 +1071,6 @@ def cmd_artist_identify(args, conn) -> int:
             else:
                 tally["linked"] += 1
                 others = _same_person(conn, info, r["id"])
-                names = [n for n in artistid._names(info) if norm_artist(n) != r["norm_name"]]
                 if args.execute:
                     from cadence.fetch import lock
                     with lock.held(conn, wait=True, on_wait=lambda: print("    waiting for another fetch to finish",
@@ -1080,12 +1079,16 @@ def cmd_artist_identify(args, conn) -> int:
                         db.log_event(conn, "artist.identify", r["name"],
                                      f"'{r['name']}' is MusicBrainz artist {info['mbid']} '{info['name']}': "
                                      f"{len(got['aliases'])} alias(es) added", {"mbid": info["mbid"], "name": info["name"],
-                                                                               **{k: got[k] for k in ("aliases", "collisions")}})
+                                                                               **{k: got[k] for k in ("aliases", "collisions", "taken")}})
                         conn.commit()
-                    note = f"{len(got['aliases'])} alias(es) added" + (f", not taken (another artist's name): "
-                                                                      f"{', '.join(got['collisions'])}" if got["collisions"] else "")
                 else:
-                    note = f"{len(names)} alias(es) would be added"
+                    got = artistid.link_identity(conn, r["id"], info, dry=True)  # writes nothing
+                verb = "added" if args.execute else "would be added"
+                note = f"{len(got['aliases'])} alias(es) {verb}" + (f" ({'; '.join(got['aliases'])})" if got["aliases"] else "")
+                if got["collisions"]:
+                    note += f", not taken (another artist's name): {', '.join(got['collisions'])}"
+                if got["taken"]:
+                    note += f"; {got['taken']} file(s) tagged with those names {'moved' if args.execute else 'would move'} here"
                 print(f"{tag} linked to {info['mbid']} '{info['name']}', {note}", flush=True)
                 for o in others:
                     pairs.add(tuple(sorted((r["id"], o["id"]))))
