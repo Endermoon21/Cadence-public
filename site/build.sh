@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build the whole docs site into site/public. Cloudflare runs this on deploy (wrangler.jsonc) and GitHub runs it on
-# every pull request, so what is checked is what is published. Needs python3, git, and Node 22.22 or newer.
+# Build the whole docs site into site/public. The Docker image (site/Dockerfile) and GitHub's pull request check both
+# run it, so what is checked is what is published. Needs python3, git, and Node 22.22 or newer.
 set -euo pipefail
 
 QUARTZ_VERSION=v5.6.0

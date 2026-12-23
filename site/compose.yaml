@@ -1,0 +1,13 @@
+# The docs site on a Docker host: `docker compose -f site/compose.yaml up -d --build` from the repository root.
+# It listens on this machine only. Put a Cloudflare Tunnel (or another proxy) with a login in front of it.
+name: cadence-docs
+
+services:
+  docs:
+    build:
+      context: ..
+      dockerfile: site/Dockerfile
+    image: cadence-docs:local
+    restart: unless-stopped
+    ports:
+      - "${CADENCE_DOCS_BIND:-127.0.0.1}:${CADENCE_DOCS_PORT:-8088}:8080"

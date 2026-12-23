@@ -1,9 +1,0 @@
-// The docs site on Cloudflare (static files only, no Worker code). Connect this repository under Workers & Pages and
-// every push to main rebuilds it; see site/README.md. "name" has to match the name of the Worker in the dashboard.
-{
-  "$schema": "https://developers.cloudflare.com/schemas/wrangler.json",
-  "name": "cadence",
-  "compatibility_date": "2026-12-01",
-  "build": { "command": "bash site/build.sh" },
-  "assets": { "directory": "./site/public", "not_found_handling": "404-page" }
-}

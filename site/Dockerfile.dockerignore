@@ -1,0 +1,12 @@
+# Only what the site is built from. Everything else, including any .env or ledger, stays out of the image.
+**
+!cadence
+!tests
+!docs
+!brand
+!site
+site/public
+**/__pycache__
+**/*.pyc
+**/*.env
+**/*.db
