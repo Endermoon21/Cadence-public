@@ -1150,6 +1150,9 @@ def cmd_artist_identify(args, conn) -> int:
     else:
         rows = [r for r in conn.execute("SELECT * FROM artist WHERE mbid IS NULL OR mbid = '' ORDER BY id")
                 if not is_various(r["name"])]
+    skip = {str(x).strip().lower() for x in getattr(args, "skip", None) or []}
+    rows = [r for r in rows if str(r["id"]) not in skip and r["norm_name"] not in {norm_artist(x) for x in skip}]
+    skip_aliases = frozenset(norm_artist(x) for x in getattr(args, "skip_alias", None) or [])
     if args.limit:
         rows = rows[:args.limit]
     mb = MusicBrainz(conn)
@@ -1183,16 +1186,18 @@ def cmd_artist_identify(args, conn) -> int:
                     from cadence.fetch import lock
                     with lock.held(conn, wait=True, on_wait=lambda: print("    waiting for another fetch to finish",
                                                                          flush=True)):  # (held only while writing)
-                        got = artistid.link_identity(conn, r["id"], info)
+                        got = artistid.link_identity(conn, r["id"], info, skip_aliases=skip_aliases)
                         db.log_event(conn, "artist.identify", r["name"],
                                      f"'{r['name']}' is MusicBrainz artist {info['mbid']} '{info['name']}': "
                                      f"{len(got['aliases'])} alias(es) added", {"mbid": info["mbid"], "name": info["name"],
-                                                                               **{k: got[k] for k in ("aliases", "collisions", "taken")}})
+                                                                               **{k: got[k] for k in ("aliases", "collisions", "taken", "skipped")}})
                         conn.commit()
                 else:
-                    got = artistid.link_identity(conn, r["id"], info, dry=True)  # writes nothing
+                    got = artistid.link_identity(conn, r["id"], info, dry=True, skip_aliases=skip_aliases)  # writes nothing
                 verb = "added" if args.execute else "would be added"
                 note = f"{len(got['aliases'])} alias(es) {verb}" + (f" ({'; '.join(got['aliases'])})" if got["aliases"] else "")
+                if got["skipped"]:
+                    note += "; left out: " + ", ".join(f"{a} ({why})" for a, why in got["skipped"])
                 if got["collisions"]:
                     note += f", not taken (another artist's name): {', '.join(got['collisions'])}"
                 if got["taken"]:
@@ -3381,6 +3386,10 @@ def build_parser() -> argparse.ArgumentParser:
                                         "every spelling as an alias). Network: MusicBrainz only. Dry run unless --execute")
     s.add_argument("--artist", metavar="NAME", help="only this artist (also when it already has an id)")
     s.add_argument("--limit", type=_at_least_one, metavar="N", help="ask about at most N artists")
+    s.add_argument("--skip", action="append", default=[], metavar="ID_OR_NAME",
+                   help="leave this artist out (repeatable): MusicBrainz named someone else")
+    s.add_argument("--skip-alias", action="append", default=[], metavar="NAME",
+                   help="never record this MusicBrainz name as an alias (repeatable)")
     s.add_argument("--execute", action="store_true", help="record what MusicBrainz says (the default only shows it)")
     s.set_defaults(fn=cmd_artist_identify)
     s = art.add_parser("match", help="record the Tidal, YouTube Music and MusicBrainz ids of artists that lack one, only "
