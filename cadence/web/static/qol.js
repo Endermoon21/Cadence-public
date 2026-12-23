@@ -28,7 +28,8 @@
     $$('time[datetime]').forEach(function (t) {
       var raw = t.getAttribute('datetime'), d = new Date(raw.replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(raw) ? '' : 'Z'));
       if (isNaN(d)) return; if (!t.title) t.title = d.toLocaleString();
-      var r = ago(Date.now() - d.getTime()); t.textContent = r || d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      var r = ago(Date.now() - d.getTime()); // a log has its day as a heading, so the time is enough there; anywhere else an old stamp needs its date
+      t.textContent = r || (t.closest('.log') ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }));
     });
   }
   stamps(); setInterval(stamps, 30000);
@@ -60,7 +61,7 @@
     }
     var many = e.target.closest('[data-shelf-many]');
     if (many) { var l = many.dataset.shelfMany.split('\n').filter(Boolean), cur = items(), added = 0; l.forEach(function (c) { if (!/--execute/.test(c) && cur.indexOf(c) < 0) { cur.push(c); added++; } }); save(cur); toast(added ? 'Put ' + added + ' on the shelf.' : 'Already on the shelf.'); return; }
-    var o = e.target.closest('[data-open="shelf"], #pal-list a[href="#shelf"]');
+    var o = e.target.closest('[data-open="shelf"]');
     if (o) { e.preventDefault(); var p = $('#palette'); if (p && p.open) p.close(); drawShelf(); shelf && shelf.showModal && shelf.showModal(); return; }
     var u = e.target.closest('[data-unshelf]'); if (u) { e.preventDefault(); var a2 = items(); a2.splice(+u.dataset.unshelf, 1); save(a2); return; }
     if (e.target.closest('[data-shelf-clear]')) { e.preventDefault(); save([]); return; }
@@ -73,12 +74,10 @@
   drawShelf();
 
   // ---- text size -------------------------------------------------------------------------------------------------
-  var SIZES = ['normal', 'large', 'larger'];
-  function syncText() { var v = store('cadence.text') || 'normal'; $$('[data-cycle="text"]').forEach(function (b) { b.textContent = 'Text: ' + v; }); }
+  function syncText() { var v = store('cadence.text') || 'normal'; $$('[data-text-size]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.textSize === v ? 'true' : 'false'); }); }
   document.addEventListener('click', function (e) {
-    var b = e.target.closest('[data-cycle="text"]'); if (!b) return;
-    var cur = store('cadence.text') || 'normal', next = SIZES[(SIZES.indexOf(cur) + 1) % SIZES.length];
-    store('cadence.text', next); document.documentElement.dataset.text = next === 'normal' ? '' : next; syncText();
+    var b = e.target.closest('[data-text-size]'); if (!b) return;
+    var v = b.dataset.textSize; store('cadence.text', v); document.documentElement.dataset.text = v === 'normal' ? '' : v; syncText(); window.dispatchEvent(new Event('resize'));
   });
   syncText();
 
@@ -102,11 +101,9 @@
     fetch('/api/status', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (s) {
       if (!s) return;
       document.title = (s.attention ? '(' + s.attention + ') ' : '') + baseTitle;
-      var leds = $$('.statusbox .led');
-      led(leds[0], s.tidal === 'ok' ? 'ok' : s.tidal === 'cooling' ? 'warn' : 'off', s.tidal === 'ok' ? 'OK' : s.tidal === 'cooling' ? 'COOLING' : '—');
-      var ps = $('.ps-st > span'); if (ps) ps.textContent = 'TIDAL ' + (s.tidal === 'ok' ? 'OK' : s.tidal === 'cooling' ? 'COOLING' : '—');
+      $$('[data-led="tidal"]').forEach(function (el) { led(el, s.tidal === 'ok' ? 'ok' : s.tidal === 'cooling' ? 'warn' : 'off', s.tidal === 'ok' ? 'OK' : s.tidal === 'cooling' ? 'COOLING' : '—'); });
       if (last && notifyOn()) {
-        if (last.running > 0 && s.running === 0) notify('Fetches finished.', 'cadence-fetch');
+        if (last.running > 0 && s.running === 0) notify('Downloads finished.', 'cadence-fetch');
         if (last.tidal === 'cooling' && s.tidal === 'ok') notify('Tidal is accepting requests again.', 'cadence-tidal');
       }
       last = s;
@@ -116,7 +113,7 @@
   function syncNotify() {
     $$('[data-notify]').forEach(function (b) {
       if (!window.Notification) { b.hidden = true; return; }
-      var on = notifyOn(); b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.textContent = on ? 'Notifications on' : 'Notify me when fetches finish';
+      var on = notifyOn(); b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.textContent = on ? 'Notifications on' : 'Notify me when downloads finish';
     });
   }
   document.addEventListener('click', function (e) {
@@ -124,7 +121,7 @@
     if (notifyOn()) { store('cadence.notify', '0'); syncNotify(); toast('Notifications off.'); return; }
     if (window.isSecureContext === false) { toast('Notifications need the https address (Tailscale Serve), not plain http.'); return; }
     Notification.requestPermission().then(function (p) {
-      if (p === 'granted') { store('cadence.notify', '1'); toast('You will hear when fetches finish, even from another tab.'); } else toast('The browser blocked notifications.');
+      if (p === 'granted') { store('cadence.notify', '1'); toast('You will hear when downloads finish, even from another tab.'); } else toast('The browser blocked notifications.');
       syncNotify();
     });
   });
@@ -183,13 +180,13 @@
     keepSearch();
   });
   // The live search swaps only the list, so carry the search into the address bar (reload, back and saved views keep
-  // it) and into the page's other library links: filters, sort, Table/Covers and the CSV export.
+  // it) and into the page's other library links: filters, sort, Covers/List and the CSV export.
   function keepSearch() {
     var form = $('form.searchbar[action="/library"]'); if (!form) return;
     var qv = form.elements.q.value.trim(), p = new URLSearchParams();
     ['q', 'filter', 'sort', 'view'].forEach(function (k) {
       var v = k === 'q' ? qv : form.elements[k] && form.elements[k].value;
-      if (v && !(k === 'sort' && v === 'name') && !(k === 'view' && v === 'table')) p.set(k, v);
+      if (v && !(k === 'sort' && v === 'name')) p.set(k, v);
     });
     var s = p.toString(); try { history.replaceState(history.state, '', '/library' + (s ? '?' + s : '')); } catch (x) {}
     $$('.content a[href^="/library"]').forEach(function (a) {
@@ -207,13 +204,13 @@
   var VIEWS = 'cadence.views', box = $('#views');
   function here() { return location.pathname + location.search; }
   function viewName() {
-    var p = new URLSearchParams(location.search), bits = [], f = $('.chips[aria-label="Filter"] [aria-current]');
+    var p = new URLSearchParams(location.search), bits = [], f = $('.filters[aria-label="Filter"] [aria-current], .tri [aria-pressed="true"]');
     if (f && f.textContent.trim() !== 'All') bits.push(f.textContent.trim()); if (p.get('q')) bits.push('“' + p.get('q') + '”');
-    if (p.get('sort') && p.get('sort') !== 'name') bits.push('by ' + p.get('sort')); if (p.get('view') === 'grid') bits.push('covers');
+    if (p.get('sort') && p.get('sort') !== 'name') bits.push('by ' + p.get('sort')); if (p.get('view') === 'table') bits.push('list');
     return bits.join(' · ') || 'Everyone';
   }
   function drawViews() {
-    if (!box) return; var v = json(VIEWS, []); box.innerHTML = '';
+    if (!box) return; var v = json(VIEWS, []); box.innerHTML = ''; box.hidden = !v.length;
     v.forEach(function (x, i) {
       var a = document.createElement('a'), r = document.createElement('button');
       a.className = 'chip notch'; a.href = x.url; a.textContent = x.name; if (x.url === here()) a.setAttribute('aria-current', 'true');
@@ -228,7 +225,7 @@
     }
     var f = e.target.closest('[data-forgetview]'); if (f) { var v2 = json(VIEWS, []); v2.splice(+f.dataset.forgetview, 1); store(VIEWS, JSON.stringify(v2)); drawViews(); }
   });
-  drawViews();
+  drawViews(); document.addEventListener('cadence:view', drawViews);   // the wall of covers changes the address without a reload
   // ---- back to top: a pill that appears once you have scrolled a screen or so --------------------------------------
   var topBtn = document.createElement('button'), reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
   topBtn.type = 'button'; topBtn.className = 'totop notch'; topBtn.hidden = true; topBtn.setAttribute('aria-label', 'Back to top'); topBtn.textContent = '\u2191 Top';
@@ -241,15 +238,15 @@
   topBtn.addEventListener('click', function () { window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' }); var m = $('#main'); if (m) m.focus({ preventScroll: true }); });
 
   // ---- f: filter whatever is on the page (rows, cards, tracks) by typing; Esc puts everything back --------------------
-  var FIND = '.content .tracks li:not(.dayhead):not(.note), .content tbody tr, .content .release, .content article.card, .content .shelf-list li';
+  var FIND = '.content .tracks li:not(.dayhead):not(.note), .content tbody tr, .content .release, .content article.card, .content .todo > li, .content .shelf-list li, .pl .tracks li, .sq > li';
   var bar2 = null;
   function applyFind() {
     if (!bar2) return; var term = $('input', bar2).value.trim().toLowerCase(), all = $$(FIND), shown = 0;
     all.forEach(function (el) { var hit = !term || el.textContent.toLowerCase().indexOf(term) > -1; el.classList.toggle('nofind', !hit); if (hit) shown++; });
-    $$('.content .yearhead').forEach(function (h) { var sec = h.closest('section'); if (sec) h.hidden = !!term && !$$(FIND, sec).some(function (e) { return !e.classList.contains('nofind'); }); });
+    $$('.content .group').forEach(function (h) { var sec = h.closest('section'); if (sec) h.hidden = !!term && !$$(h.dataset.group ? '[data-in="' + h.dataset.group + '"]' : FIND, sec).some(function (e) { return !e.classList.contains('nofind'); }); });
     $('.label', bar2).textContent = term ? shown + ' of ' + all.length : all.length + ' on this page';
   }
-  function closeFind() { if (!bar2) return; $('input', bar2).value = ''; applyFind(); bar2.remove(); bar2 = null; $$('.nofind').forEach(function (e) { e.classList.remove('nofind'); }); $$('.content .yearhead[hidden]').forEach(function (h) { h.hidden = false; }); }
+  function closeFind() { if (!bar2) return; $('input', bar2).value = ''; applyFind(); bar2.remove(); bar2 = null; $$('.nofind').forEach(function (e) { e.classList.remove('nofind'); }); $$('.content .group[hidden]').forEach(function (h) { h.hidden = false; }); }
   function openFind() {
     if (bar2) { $('input', bar2).focus(); return; }
     bar2 = document.createElement('div'); bar2.id = 'findbar'; bar2.className = 'findbar notch'; bar2.setAttribute('role', 'search');

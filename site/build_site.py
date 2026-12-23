@@ -57,7 +57,9 @@ STAGES = [
          ("Suggest as you type", ["catalog.suggest", "web.serve_link"]),
          ("Three-provider discography", ["catalog.discography", "sources.tidal", "sources.musicbrainz", "sources.ytm"]),
          ("Add the artist or album to the ledger", ["catalog.add", "catalog.addalbum", "catalog.artistids"]),
-         ("The Add page", ["inbox.add_page", "inbox.find_page", "web.app"]),
+         ("The Add page", ["web.orbit", "inbox.add_page", "inbox.find_page", "web.app"]),
+         ("Picks from what you play", ["sources.listenbrainz", "catalog.listening", "catalog.foryou"]),
+         ("New and coming releases", ["web.news", "inbox.wish"]),
      ]},
     {"id": "download", "name": "Download", "blurb": "Soulseek first, Tidal when nothing usable turns up. Only lossless is accepted, and nothing is overwritten.",
      "steps": [
@@ -71,11 +73,11 @@ STAGES = [
          ("Scan and record files", ["ledger.scan", "ledger.db", "ledger.naming", "ledger.quality"]),
          ("Match files to recordings", ["identity.normalize", "identity.matcher", "identity.grouping", "identity.distance", "catalog.link"]),
          ("Tell the media servers", ["hooks"]),
-         ("Browse it", ["web.data", "web.artwork", "web.app", "report"]),
+         ("Browse it", ["web.wall", "web.fold", "web.data", "web.artwork", "report"]),
      ]},
     {"id": "card", "name": "Card", "blurb": "Pick albums against a size budget; Cadence builds a player-ready copy and the Mac helper rsyncs it to the card.",
      "steps": [
-         ("Choose albums", ["card.picks", "card.page", "card.devices"]),
+         ("Choose albums", ["card.picks", "card.page", "card.devices", "web.isles"]),
          ("Build the card copy", ["card.fiio", "dsd"]),
          ("Hand off to the Mac helper", ["card.session", "web.cardsync"]),
      ]},
@@ -371,7 +373,7 @@ def cli_page(cmds: list[dict]) -> str:
 
 def web_page(routes: list[tuple[str, str]]) -> str:
     lines = ["---", 'title: "Web routes"', 'description: "The pages and endpoints of the koi web UI, read from cadence/web/app.py"', "tags: [reference]", "---", "",
-             f"Read from [`cadence/web/app.py`]({BLOB}cadence/web/app.py). The web UI is read-only over the ledger; anything that writes goes through `cadence serve`.", "",
+             f"Read from [`cadence/web/app.py`]({BLOB}cadence/web/app.py). The web UI mostly reads the ledger. What it writes itself are small choices (card picks, follows, wanted releases); downloads are forwarded to `cadence serve`.", "",
              "| Method | Path |", "|---|---|"]
     lines += [f"| {m} | `{p}` |" for m, p in routes]
     return "\n".join(lines) + "\n"

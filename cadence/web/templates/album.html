@@ -1,29 +1,40 @@
 {% extends "base.html" %}
-{% from "_pond.html" import pond, empty with context %}
+{% from "_pond.html" import pond, swim, empty with context %}
+{% from "_ui.html" import menu %}
 {% block title %}{{ al.title }} &middot; {{ al.artist.name }} &middot; Cadence{% endblock %}
 {% block body %}
 {% set serve = 'http://' ~ request.url.hostname ~ ':8765' %}
+{% set whole = al.total and al.owned >= al.total %}
 <div class="content">
-  {% call pond(tall=True) %}<h1>{{ al.title }}</h1><span class="label"><a href="/artist/{{ al.artist.id }}">{{ al.artist.name }}</a>{% if al.date %} &middot; {{ al.date }}{% endif %} &middot; {{ al.owned }}/{{ al.total }} owned</span>{% endcall %}
-
-  <div class="chips" aria-label="Actions">
-    <a class="chip notch" href="/add/album?artist={{ al.artist.name|urlencode }}&amp;album={{ al.title|urlencode }}" title="Find copies of this album and get one">Grab album</a>
-    <a class="chip notch" data-grab href="{{ serve }}/search/{{ al.release }}?popup=1" target="_blank" rel="noopener" title="Pick a source by hand">Interactive search</a>
-    {% if al.file_ids %}<button class="chip notch" type="button" data-delete='{{ al.file_ids|tojson }}' title="Move every file of this album to the Trash">Delete album{% if al.file_where %} (files are in {{ al.file_where|join(", ") }}){% endif %}</button>{% endif %}
-  </div>
+  <header class="subject">
+    {% call pond(tall=True) %}
+      <div data-state="{{ 'owned' if whole else 'partial' if al.owned else 'missing' }}"><div class="cover{% if not al.owned %} unowned{% endif %}" aria-hidden="true">{{ al.title|cover(al.owned, al.total) }}<img class="art" src="/cover/{{ al.release }}.jpg" alt="" decoding="async" onerror="this.remove()"></div></div>
+      <div class="subject-head"><h1>{{ al.title }}</h1>
+      <p><a href="/artist/{{ al.artist.id }}">{{ al.artist.name }}</a>{% if al.date %} &middot; <span title="{{ al.date }}">{{ al.date[:4] }}</span>{% endif %}</p></div>
+    {% endcall %}
+    <div class="subject-bar">
+      {% if al.total %}<div class="ownline">{{ swim(al.owned, al.total) }}<span>{{ al.owned }}/{{ al.total }} owned</span></div>{% endif %}
+      <div class="chips" role="group" aria-label="Actions">
+        <a class="btn{{ ' ghost' if whole }}" href="/add?artist={{ al.artist.name|urlencode }}&amp;album={{ al.title|urlencode }}" title="Find copies of this album and get one">{{ 'Find another copy' if whole else 'Get the rest' if al.owned else 'Get this album' }}</a>
+        {% call menu() %}
+          <a class="chip" data-grab href="{{ serve }}/search/{{ al.release }}?popup=1" target="_blank" rel="noopener">Pick a source by hand</a>
+          {% if al.file_ids %}<hr><button class="chip" type="button" data-delete='{{ al.file_ids|tojson }}' title="Move every file of this album to the Trash">Delete album{% if al.file_where %} (files are in {{ al.file_where|join(", ") }}){% endif %}</button>{% endif %}
+        {% endcall %}
+      </div>
+    </div>
+  </header>
 
   {% if al.tracks %}
   <div class="tblwrap notch">
     <table class="tbl tracklist">
-      <thead><tr><th scope="col" class="num">#</th><th scope="col">Title</th><th scope="col">Quality</th><th scope="col">State</th><th scope="col">Action</th></tr></thead>
+      <thead><tr><th scope="col" class="num">#</th><th scope="col">Title</th><th scope="col">Quality</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
       <tbody>
       {% for t in al.tracks %}
       <tr data-state="{{ t.state }}">
         <td class="num">{% if t.disc and t.disc > 1 %}{{ t.disc }}-{% endif %}{{ t.number }}</td>
         <td>{{ t.title }}{% if t.elsewhere %} <span class="label">Also owned as part of {{ t.elsewhere|map(attribute="album")|select|unique|join(", ") or "another album" }}</span>{% endif %}</td>
-        <td>{{ t.q_label }}</td>
-        <td>{% if t.state == 'lossless' %}<span class="badge notch bevel b-owned">Lossless</span>{% elif t.state == 'lossy' %}<span class="badge notch b-lossy">Lossy</span>{% else %}<span class="badge notch b-missing">Missing</span>{% endif %}</td>
-        <td>{% if t.state == 'missing' %}<a class="chip notch" data-grab href="{{ serve }}/search/{{ al.release }}?track={{ t.cluster }}&amp;popup=1" target="_blank" rel="noopener">Grab</a>{% endif %}{% if t.files %}<button class="chip notch" type="button" data-delete='{{ t.files|map(attribute="id")|list|tojson }}'>Delete</button>{% if t.lossy_ids and t.lossy_ids|length < t.files|length %} <button class="chip notch" type="button" data-delete='{{ t.lossy_ids|tojson }}'>Delete lossy copy</button>{% endif %}{% elif t.elsewhere_files %}<button class="chip notch" type="button" data-delete='{{ t.elsewhere_files|map(attribute="id")|list|tojson }}'>Delete</button> <span class="label">in {{ t.elsewhere_files|map(attribute="album")|select|unique|join(", ") or "another album" }}</span>{% endif %}</td>
+        <td>{% if t.state == 'lossless' %}<span class="badge b-owned" title="Lossless">{{ t.q_label or 'Lossless' }}</span>{% elif t.state == 'lossy' %}<span class="badge b-lossy" title="Lossy">{{ t.q_label or 'Lossy' }}</span>{% else %}<span class="badge b-missing">Missing</span>{% endif %}</td>
+        <td class="acts">{% if t.state == 'missing' %}<a class="chip" data-grab href="{{ serve }}/search/{{ al.release }}?track={{ t.cluster }}&amp;popup=1" target="_blank" rel="noopener" aria-label="Get {{ t.title }}">Get</a>{% endif %}{% if t.files %}{% if t.lossy_ids and t.lossy_ids|length < t.files|length %}<button class="chip del" type="button" data-delete='{{ t.lossy_ids|tojson }}'>Delete lossy copy</button>{% endif %}<button class="chip del" type="button" data-delete='{{ t.files|map(attribute="id")|list|tojson }}' aria-label="Delete {{ t.title }}">Delete</button>{% elif t.elsewhere_files %}<span class="label">in {{ t.elsewhere_files|map(attribute="album")|select|unique|join(", ") or "another album" }}</span> <button class="chip del" type="button" data-delete='{{ t.elsewhere_files|map(attribute="id")|list|tojson }}' aria-label="Delete {{ t.title }}">Delete</button>{% endif %}</td>
       </tr>
       {% endfor %}
       </tbody>

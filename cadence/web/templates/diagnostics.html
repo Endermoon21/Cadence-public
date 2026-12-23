@@ -1,37 +1,37 @@
 {% extends "base.html" %}
-{% from "_pond.html" import empty with context %}
+{% from "_ui.html" import menu %}
 {% block title %}Diagnostics &middot; Cadence{% endblock %}
+{% block bodyclass %}drawn plainpage{% endblock %}
+{% block scripts %}<script src="/static/look.js?v={{ asset_v }}" defer></script>
+<script src="/static/plain.js?v={{ asset_v }}" defer></script>{% endblock %}
 {% block body %}
-<div class="content">
-  <div class="row-between"><h1 style="font-size:36px;text-shadow:4px 4px 0 var(--pond-deep)">Diagnostics</h1>
-    <div class="chips"><button class="chip notch" type="button" data-copy="{{ report }}">Copy report</button><a class="chip notch" href="/diagnostics.txt" download>Download .txt</a></div></div>
-  <p class="lede">Safe to share: the report removes your folders, tokens, email addresses and long secrets before it leaves this page. Nothing here is written anywhere.</p>
-
-  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">
-    <section class="card notch bevel"><span class="tag">THIS INSTALL</span>
-      <dl class="kv">{% for k, v in d.env %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl></section>
-    <section class="card notch bevel"><span class="tag">LEDGER</span>
-      <dl class="kv">{% for k, v in d.ledger %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl></section>
-    <section class="card notch bevel"><span class="tag">FOLDERS</span>
-      <dl class="kv">{% for f in d.folders %}<dt>{{ f.label }}</dt><dd><span class="badge notch {{ 'b-owned' if f.state == 'ok' else 'b-unknown' if f.state == 'unset' else 'b-lossy' }}">{{ f.state }}</span>{% if f.free_gb is not none %} <span class="label">{{ f.free_gb }} GB free{{ ' &middot; writable'|safe if f.writable }}</span>{% endif %}</dd>{% endfor %}</dl>
-      <p class="label" style="text-transform:none;letter-spacing:.3px;font-size:13px">Set with <code>CADENCE_LIBRARY</code> and <code>CADENCE_STAGING</code>. A share that stops answering shows as a banner on every page.</p></section>
+{% set bad = d.health|selectattr('state', 'equalto', 'warn')|list|length %}
+{% set most = d.days|map(attribute='n')|max %}
+<canvas class="sky" aria-hidden="true"></canvas>
+<div class="pl" data-diag>
+  <header class="nr-head">
+    <div class="nr-words"><h1>Diagnostics</h1><p data-diag-sum data-bad="{{ bad }}" role="status">{{ 'Everything Cadence can see is fine.' if not bad else '%d thing%s a look.'|format(bad, ' needs' if bad == 1 else 's need') }}</p></div>
+    <div class="nr-tools pl-tools"><button class="btn ghost js-only" type="button" data-copy="{{ report }}" hidden>Copy report</button>
+      {% call menu('More', 'btn ghost') %}<a class="chip" href="/diagnostics.txt" download>Download the report</a><button class="chip js-only" type="button" data-open="shelf" hidden>Command shelf</button>{% endcall %}</div>
+  </header>
+  <div class="pl-two">
+    <section class="plate" aria-labelledby="dg-now"><h2 id="dg-now">Right now</h2>
+      <dl class="lamps">{% for h in d.health %}<div data-state="{{ h.state }}"{% if h.key %} data-lamp="{{ h.key }}"{% endif %}><dt>{{ h.name }}</dt><dd>{{ h.words }}</dd></div>{% endfor %}</dl></section>
+    <section class="plate" aria-labelledby="dg-days"><h2 id="dg-days">The last two weeks</h2>
+      <p>{% if most %}{{ d.days|sum(attribute='n') }} problem{{ '' if d.days|sum(attribute='n') == 1 else 's' }} logged. A taller bar is a worse day.{% else %}No problems logged. A flat line is good.{% endif %}</p>
+      <ol class="trace" aria-label="Problems a day">{% for x in d.days %}<li{% if x.n %} data-n{% endif %} style="--h:{{ (x.n / most * 100)|round|int if most else 0 }}%"><i></i><span class="sr-only">{{ x.day|day }}: {{ x.n or 'none' }}</span>{% if loop.first or loop.last %}<small aria-hidden="true">{{ 'Today' if loop.last else (x.day|day).rsplit(' ', 1)[0] }}</small>{% endif %}</li>{% endfor %}</ol></section>
   </div>
-
-  <h2 style="font-size:22px">Recent problems</h2>
   {% if d.problems %}
-  <div class="tblwrap notch"><ul class="tracks log">
-    {% for p in d.problems %}<li><time datetime="{{ p.at }}" title="{{ p.at }} UTC">{{ p.at[5:16] }}</time><span style="flex:1">{{ p.text }} <span class="label">{{ p.kind }}</span></span><button class="chip notch" type="button" data-copy="{{ p.at }} {{ p.kind }} {{ p.text }}">Copy</button></li>{% endfor %}
-  </ul></div>
-  {% else %}
-    {% call empty("No problems logged", "sleepy") %}<p>Failed jobs, rate limits and missing-file warnings would be listed here, with the text already cleaned for sharing.</p>{% endcall %}
+  <section class="plate pl-log" aria-labelledby="dg-log"><h2 id="dg-log">Latest problems</h2>
+    <ul class="tracks">{% for p in d.problems %}<li><time datetime="{{ p.at }}" title="{{ p.at }} UTC">{{ p.at[5:16] }}</time><span>{{ p.text }}</span><button class="btn ghost js-only" type="button" data-copy="{{ p.at }} {{ p.kind }} {{ p.text }}" aria-label="Copy: {{ p.text }}" hidden>Copy</button></li>{% endfor %}</ul></section>
   {% endif %}
-
-  <h2 style="font-size:22px">Checks you can run</h2>
-  <p class="lede">All of these only read. Copy one, or put it on the shelf.</p>
-  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">
-    {% for cmd, what in [('cadence flac-check', 'Look for FLAC files with no audio signature or a damaged header'), ('cadence flac-check --deep', 'The same, and decode every file with flac -t (slow)'), ('cadence quality', 'Count lossless and lossy files'), ('cadence audit-tags', 'Album-artist tags a primary-artist rule would change')] %}
-    <article class="card notch bevel"><h3 style="font-size:16px"><code>{{ cmd }}</code></h3><p>{{ what }}.</p>
-      <div class="chips"><button class="chip notch" type="button" data-copy="{{ cmd }}">Copy</button><button class="chip notch" type="button" data-shelf="{{ cmd }}">Add to shelf</button></div></article>{% endfor %}
-  </div>
+  <details class="plate pl-more"><summary><h2>What is installed</h2></summary>
+    <div class="pl-two"><dl class="kv">{% for k, v in d.env %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
+      <dl class="kv">{% for k, v in d.ledger %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl></div></details>
+  <details class="plate pl-more"><summary><h2>Checks you can run yourself</h2></summary>
+    <p>They only read. Copy one, or put it on the command shelf.</p>
+    <ul class="pl-cmds">{% for cmd, what in [('cadence flac-check', 'Look for FLAC files with no audio signature or a damaged header'), ('cadence flac-check --deep', 'The same, and decode every file (slow)'), ('cadence quality', 'Count lossless and lossy files'), ('cadence audit-tags', 'Album-artist tags a primary-artist rule would change')] %}
+      <li><span><code>{{ cmd }}</code><small>{{ what }}</small></span><span class="chips"><button class="chip" type="button" data-copy="{{ cmd }}">Copy</button><button class="chip" type="button" data-shelf="{{ cmd }}">Add to shelf</button></span></li>{% endfor %}</ul></details>
+  <p class="pl-foot">The report is safe to share: folders, tokens, email addresses and long secrets are taken out before it leaves this page.</p>
 </div>
 {% endblock %}

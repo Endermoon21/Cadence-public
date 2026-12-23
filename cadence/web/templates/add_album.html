@@ -3,7 +3,7 @@
 {% block title %}{{ shown }} · Find an album · Cadence{% endblock %}
 {% block body %}
 <div class="content addpage">
-  <header class="addhead">
+  <header class="pagehead">
     <h1>Add</h1>
     {{ tabs('album') }}
   </header>
@@ -12,7 +12,7 @@
 
   {% include "_add_downloads.html" %}
 
-  <nav class="crumbs label" aria-label="Back"><a href="/add?{{ ('artist=' ~ (artist|urlencode) ~ '&album=' ~ (album|urlencode)) if artist else ('q=' ~ (q|urlencode)) }}">&larr; All results for {{ shown }}</a></nav>
+  <nav class="crumbs label" aria-label="Back"><a href="/add?{{ ('artist=' ~ (artist|urlencode) ~ '&album=' ~ (album|urlencode)) if artist else ('q=' ~ (q|urlencode)) }}&amp;view=list">&larr; All results for {{ shown }}</a></nav>
 
   <section class="albumhead notch bevel" aria-labelledby="al-title">
     <div class="cover notch unowned" aria-hidden="true">{{ ((artist or '') ~ ' ' ~ (album or q))|cover(0, 0) }}</div>
@@ -46,7 +46,7 @@
     <p class="label srcnote" id="timings"></p>
   </section>
   <noscript><p class="note notch">Finding copies needs JavaScript.</p></noscript>
-  <script src="/static/add-album.js" defer></script>
+  <script src="/static/add-album.js?v={{ asset_v }}" defer></script>
 
   <details class="dsdbox notch bevel" id="dsd"{% if have %} data-release="{{ have[0].id }}"{% endif %}>
     <summary><span class="dsd-title"><svg class="px" viewBox="0 0 9 9" aria-hidden="true" fill="currentColor"><path d="M2 0h5v1h1v1h1v5H8v1H7v1H2V8H1V7H0V2h1V1h1zM3 3v3h3V3z"/></svg>DSD copy for the HiBy</span>
@@ -59,7 +59,7 @@
       <p class="note gold notch" id="dsd-err" role="alert" hidden></p>
       <div id="dsd-results" class="stack"></div>
     </div>
-    <script src="/static/add-dsd.js" defer></script>
+    <script src="/static/add-dsd.js?v={{ asset_v }}" defer></script>
     {% else %}
     <p class="dsd-lead">Cadence makes DSD copies of albums in your library. Get this album above first (or add the artist), then come back here.</p>
     {% endif %}
@@ -68,5 +68,5 @@
   <p class="note notch">This web UI cannot ask Cadence's search server yet: set <code>CADENCE_SERVE_URL</code> and <code>CADENCE_API_KEY</code> for it, the same as for Sync to card.</p>
   {% endif %}
 </div>
-<script src="/static/add.js" defer></script>
+<script src="/static/add.js?v={{ asset_v }}" defer></script>
 {% endblock %}

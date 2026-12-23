@@ -169,9 +169,9 @@
       input.value = r.name; url = '/add/artist?q=' + encodeURIComponent(r.name);
     } else if (r.kind === 'album') {
       input.value = r.artist + ' – ' + r.title;
-      url = '/add?artist=' + encodeURIComponent(r.artist) + '&album=' + encodeURIComponent(r.title);
+      url = '/add?artist=' + encodeURIComponent(r.artist) + '&album=' + encodeURIComponent(r.title) + '&view=list';
     } else {
-      input.value = r.name; url = '/add?artist=' + encodeURIComponent(r.name);
+      input.value = r.name; url = '/add?artist=' + encodeURIComponent(r.name) + '&view=list';
     }
     close();
     form.classList.add('is-going');

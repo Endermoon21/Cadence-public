@@ -44,7 +44,7 @@ flowchart LR
 | `identity/` | Normalisation, release grouping and the fuzzy matcher. Unsure matches go to a review queue instead of being guessed | {{mod:identity.matcher}} |
 | `fetch/` | The planner, the lossless gate, the download and fallback sources, placement | {{mod:fetch.run}} |
 | `ledger/` | The database, its migrations, file naming, quality checks, the trash | {{mod:ledger.db}} |
-| `web/` | The FastAPI + Jinja + htmx interface. Read-only over the ledger | {{mod:web.app}} |
+| `web/` | The FastAPI + Jinja + htmx interface | {{mod:web.app}} |
 | `inbox/` | `cadence serve`: the request API, ntfy approvals, the pages that write | {{mod:inbox.server}} |
 | `card/` | Which albums go on the player's card and how they are built | {{mod:card.fiio}} |
 | `assist/` | Suggest-only helpers, optionally using a local model. You accept or ignore | {{mod:assist.llm}} |
@@ -54,7 +54,7 @@ The CLI ({{mod:cli}}) is the front door to all of it. See the [[reference/cli|co
 ## Two processes, one ledger
 
 - **`cadence serve`** ({{mod:inbox.server}}) is the writer: it takes requests from the web UI, Home Assistant or an ntfy button, shows the plan, and runs it once approved.
-- **`python -m cadence.web`** ({{mod:web.app}}) only reads the ledger. It asks `serve` for anything that writes ({{mod:web.serve_link}}).
+- **`python -m cadence.web`** ({{mod:web.app}}) mostly reads the ledger. What it writes itself are small choices (card picks, follows, wanted releases) that change no file; downloads are forwarded to `serve` ({{mod:web.serve_link}}).
 
 Both run in containers on the server; the Mac only runs the card-sync helper. See [[docs/INSTALL|Install]] and [[docs/DEPLOY|Deploy]].
 

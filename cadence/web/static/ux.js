@@ -30,8 +30,8 @@
   };
   function syncPrefs() {
     $$('[data-pref]').forEach(function (b) {
-      var on = store('cadence.' + b.dataset.pref) === '1', name = b.dataset.pref === 'sound' ? 'Sound' : 'Quiet pond';
-      b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.textContent = name + ': ' + (on ? 'on' : 'off');
+      var on = store('cadence.' + b.dataset.pref) === '1';
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
   }
   document.addEventListener('click', function (e) {
@@ -39,82 +39,138 @@
     var k = 'cadence.' + b.dataset.pref, on = store(k) !== '1';
     store(k, on ? '1' : '0'); syncPrefs();
     if (b.dataset.pref === 'sound' && on) window.CadenceUX.plip('drop');
-    if (b.dataset.pref === 'quiet') location.reload(); // the pond engine reads this once at load
+    if (b.dataset.pref === 'quiet') { try { sessionStorage.setItem('cadence.settings', '1'); } catch (x) {} location.reload(); } // the drawings read this once, at load; Settings opens again after it
   });
-  // Pond light: follow the clock, or pin dawn, day, dusk or night.
-  var LIGHTS = ['auto', 'dawn', 'day', 'dusk', 'night'];
-  function syncLight() { $$('[data-cycle="light"]').forEach(function (b) { var v = store('cadence.light') || 'auto'; b.textContent = 'Light: ' + v; }); }
-  document.addEventListener('click', function (e) {
-    var b = e.target.closest('[data-cycle="light"]'); if (!b) return;
-    var cur = store('cadence.light') || 'auto', next = LIGHTS[(LIGHTS.indexOf(cur) + 1) % LIGHTS.length];
-    store('cadence.light', next); syncLight();
-  });
-  syncLight();
+  // Whether Soulseek works right now, asked when Settings is opened (at most once a minute): the answer can take a while
+  var askedAt = 0;
+  function askSoulseek() {
+    var el = $('[data-led="slskd"]'); if (!el || Date.now() - askedAt < 60000) return;
+    askedAt = Date.now(); el.textContent = 'asking'; el.className = 'led off';
+    fetch('/api/slskd', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return {}; }).then(function (d) {
+      var w = { ready: ['ok', 'Connected'], not_ready: ['warn', 'not connected'], not_set_up: ['off', 'not set up'] }[d.state] || ['off', 'unknown'];
+      el.className = 'led ' + w[0]; el.textContent = w[1];
+    });
+  }
   syncPrefs();
 
   // ---- greeting by the viewer's clock --------------------------------------------------------------------------
   $$('[data-greet]').forEach(function (el) {
     var h = new Date().getHours();
-    el.textContent = h < 5 ? 'Still up' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+    el.textContent = h < 5 ? 'Still up?' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
   });
 
-  // ---- command palette ------------------------------------------------------------------------------------------
+  // ---- search (Ctrl K): pages, your artists, your albums, and at the end the same words on Add --------------------------------
   var pal = $('#palette'), help = $('#help'), q = $('#pal-q'), list = $('#pal-list');
-  var pages = [['Inbox', '/', 'page'], ['Library', '/library', 'page'], ['Add', '/add', 'page'], ['Activity', '/activity', 'page'],
-               ['Player card', '/player', 'page'], ['Held as lossy', '/lossy', 'page'], ['New releases', '/new', 'page'], ['Diagnostics', '/diagnostics', 'page'], ['Command shelf', '#shelf', 'action'], ['Cast a net: random artist with something missing', '/surprise', 'action']];
-  var artists = null, items = [], sel = 0;
+  var pages = [['Home', '/', 'inbox'], ['Library', '/library', 'library'], ['Add', '/add', 'add'], ['Activity', '/activity', 'activity'],
+               ['Player card', '/player', 'player'], ['Podcasts', '/podcasts', 'podcasts'], ['New releases', '/new', 'M4 0h1v3h1v1h3v1H6v1H5v3H4V6H3V5H0V4h3V3h1z'],
+               ['Held as lossy', '/lossy', 'M0 0h4v4H0zM5 5h4v4H5z'], ['Diagnostics', '/diagnostics', 'M0 1h2v2H0zM3 1h6v2H3zM0 6h2v2H0zM3 6h6v2H3z'],
+               ['Command shelf', '#shelf', 'M0 1h1v1h1v1h1v1h1v1H3v1H2v1H1v1H0V7h1V6h1V5h1V4H2V3H1V2H0zM5 7h4v1H5z'], ['Settings', '#settings', 'settings'],
+               ['Surprise me', '/surprise', 'M0 0h9v9H0zM2 2v1h1V2zM4 4v1h1V4zM6 6v1h1V6z', 'An artist with something missing']];
+  var artists = null, albums = [], albumsFor = '', items = [], sel = 0, asking = 0, drawing = false;
   function loadArtists(cb) {
     if (artists) return cb();
     var url = ($('meta[name="artists-url"]') || {}).content || '/api/artists';
     fetch(url).then(function (r) { return r.json(); }).then(function (j) { artists = j; cb(); }).catch(function () { artists = []; cb(); });
   }
+  // the little covers are drawn by look.js, which not every page has: fetched the first time search is opened
+  function kit(cb) {
+    if (window.Look) return cb();
+    var s = document.createElement('script'), me = $('script[src*="/static/ux.js"]'); s.src = me.src.replace('ux.js', 'look.js'); s.onload = cb; document.head.appendChild(s);
+  }
+  function drawnIcon(d) { // a name is one of the pictures already in the bars, anything longer is a path of its own on the same 9 by 9 grid
+    if (d[0] !== 'M') return null;
+    var s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path');
+    s.setAttribute('viewBox', '0 0 9 9'); s.setAttribute('class', 'ico px'); s.setAttribute('fill', 'currentColor'); p.setAttribute('d', d); p.setAttribute('fill-rule', 'evenodd'); s.appendChild(p); return s;
+  }
   function match(name, query) {
     name = name.toLowerCase(); if (!query) return 1;
-    if (name.indexOf(query) === 0) return 3; if (name.indexOf(query) > -1) return 2;
+    if (name.indexOf(query) === 0) return 4; if (name.indexOf(' ' + query) > -1) return 3; if (name.indexOf(query) > -1) return 2;
+    if (query.length < 3) return 0;
     var i = 0; for (var c = 0; c < name.length && i < query.length; c++) if (name[c] === query[i]) i++;
     return i === query.length ? 1 : 0; // letters in order, like a fuzzy finder
   }
+  function songs(a) { return a.missing ? a.missing.toLocaleString('en') + (a.missing === 1 ? ' song missing' : ' songs missing') : a.total ? 'Complete' : ''; }
   function render() {
-    var query = q.value.trim().toLowerCase(), out = [];
-    pages.forEach(function (p) { var s = match(p[0], query); if (s) out.push({ s: s + 0.5, label: p[0], href: p[1], hint: p[2] }); });
-    (artists || []).forEach(function (a) { var s = match(a.name, query); if (s) out.push({ s: s, label: a.name, href: '/artist/' + a.id,
-      hint: a.missing ? a.missing + ' missing' : (a.total ? 'complete' : 'artist') }); });
-    out.sort(function (x, y) { return y.s - x.s; }); items = out.slice(0, 8); sel = Math.min(sel, Math.max(0, items.length - 1));
-    list.innerHTML = '';
-    if (!items.length) { var li = document.createElement('li'); li.className = 'none'; li.textContent = 'Nothing by that name in the pond.'; list.appendChild(li); return; }
+    var raw = q.value.trim(), query = raw.toLowerCase(), out = [];
+    pages.forEach(function (p) { var s = match(p[0], query); if (s) out.push({ s: s + (query ? .2 : 0), label: p[0], href: p[1], icon: p[2], hint: p[3] }); });
+    if (query) (artists || []).forEach(function (a) { var s = match(a.name, query); if (s) out.push({ s: s + .4, label: a.name, href: '/artist/' + a.id, hint: songs(a), cover: a.cover, seed: a.id }); });
+    if (query && albumsFor === query) albums.forEach(function (a) { var s = match(a.title, query) || 1; out.push({ s: s, label: a.title, href: '/album/' + a.id, hint: a.artist + (a.year ? ', ' + a.year : ''), cover: a.id, seed: a.id }); });
+    out.sort(function (x, y) { return y.s - x.s; }); items = out.slice(0, query ? 7 : 12);
+    if (raw) items.push({ label: 'Look for \u201c' + raw + '\u201d on Add', href: '/add?q=' + encodeURIComponent(raw), icon: 'add' });
+    sel = Math.min(sel, Math.max(0, items.length - 1)); list.textContent = '';
     items.forEach(function (it, i) {
-      var li = document.createElement('li'); li.setAttribute('role', 'option'); li.setAttribute('aria-selected', i === sel ? 'true' : 'false');
-      var a = document.createElement('a'); a.href = it.href;
-      var l = document.createElement('span'); l.textContent = it.label; var h = document.createElement('span'); h.className = 'label'; h.textContent = it.hint;
-      a.appendChild(l); a.appendChild(h); li.appendChild(a); list.appendChild(li);
+      var li = document.createElement('li'), a = document.createElement('a'), l = document.createElement('b'), h = document.createElement('small'), pic;
+      li.id = 'pal-' + i; li.setAttribute('role', 'option'); li.setAttribute('aria-selected', i === sel ? 'true' : 'false'); a.href = it.href; a.tabIndex = -1;
+      if (it.icon) { pic = document.createElement('i'); var from = drawnIcon(it.icon) || $('.nav .navlink[href="' + it.href + '"] svg') || $('.top [data-open="' + (it.href[0] === '#' ? it.href.slice(1) : it.icon) + '"] svg') || (it.icon === 'add' && $('.nav .navlink[href="/add"] svg')); if (from) pic.appendChild(from.cloneNode(true)); }
+      else { pic = document.createElement('canvas'); pic.width = pic.height = 40; it.pic = pic; }
+      l.textContent = it.label; h.textContent = it.hint || ''; a.appendChild(pic); a.appendChild(l); a.appendChild(h); li.appendChild(a); list.appendChild(li);
     });
+    q.setAttribute('aria-activedescendant', items.length ? 'pal-' + sel : ''); covers();
+  }
+  function covers() {
+    if (!window.Look || !pal.open) return;
+    items.forEach(function (it) { if (!it.pic) return; var x = it.pic.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(Look.print(Look.cover(it.cover || 0, it.seed), 40), 0, 0, 40, 40); });
+  }
+  function move(d) { var li = list.children; if (!li.length) return; li[sel].setAttribute('aria-selected', 'false'); sel = (sel + d + li.length) % li.length; li[sel].setAttribute('aria-selected', 'true'); li[sel].scrollIntoView({ block: 'nearest' }); q.setAttribute('aria-activedescendant', 'pal-' + sel); }
+  function findAlbums() {
+    clearTimeout(asking); var query = q.value.trim().toLowerCase(); if (query.length < 2) return;
+    asking = setTimeout(function () {
+      fetch('/api/wall/find?q=' + encodeURIComponent(query)).then(function (r) { return r.ok ? r.json() : []; }).then(function (l) { if (q.value.trim().toLowerCase() !== query) return; albums = l; albumsFor = query; render(); }).catch(function () {});
+    }, 160);
   }
   function openPalette() {
     if (!pal || !pal.showModal) return; if (!pal.open) pal.showModal();
     q.value = ''; sel = 0; render(); q.focus(); loadArtists(render);
+    kit(function () { if (!drawing) { drawing = true; Look.onCover(covers); Look.run(function () {}); } covers(); });
+  }
+  function choose(it) {
+    if (it.href[0] !== '#') { location.href = it.href; return; }
+    pal.close(); var b = $('[data-open="' + it.href.slice(1) + '"]'); if (b) b.click();
   }
   if (pal) {
-    q.addEventListener('input', function () { sel = 0; render(); });
+    q.addEventListener('input', function () { sel = 0; render(); findAlbums(); });
     q.addEventListener('keydown', function (e) {
-      if (e.key === 'ArrowDown') { sel = Math.min(items.length - 1, sel + 1); render(); e.preventDefault(); }
-      else if (e.key === 'ArrowUp') { sel = Math.max(0, sel - 1); render(); e.preventDefault(); }
-      else if (e.key === 'Enter' && items[sel]) { e.preventDefault(); if (items[sel].href === '#shelf') { pal.close(); var sh = $('#shelf'); sh && sh.showModal && sh.showModal(); } else location.href = items[sel].href; }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { move(e.key === 'ArrowDown' ? 1 : -1); e.preventDefault(); }
+      else if (e.key === 'Enter' && items[sel]) { e.preventDefault(); choose(items[sel]); }
     });
+    list.addEventListener('click', function (e) { var a = e.target.closest('a[href^="#"]'); if (a) { e.preventDefault(); e.stopPropagation(); choose({ href: a.getAttribute('href') }); } });
     pal.addEventListener('click', function (e) { if (e.target === pal) pal.close(); });
   }
-  if (help) help.addEventListener('click', function (e) { if (e.target === help) help.close(); });
+  [help, $('#settings')].forEach(function (d) { if (d) d.addEventListener('click', function (e) { if (e.target === d) d.close(); }); });
+
+  // ---- the bell: a click elsewhere, Escape or its own key (b) closes it -------------------------------------------------
+  var bell = $('.bell');
+  if (bell) {
+    document.addEventListener('click', function (e) { if (bell.open && !bell.contains(e.target) && !e.target.closest('.toast')) bell.open = false; });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && bell.open) { bell.open = false; $('summary', bell).focus(); } });
+  }
+
+  // ---- overflow menus (<details class="menu">): one open at a time; a choice, a click elsewhere or Escape closes them ----
+  function closeMenus(except) { $$('details.menu[open]').forEach(function (m) { if (m !== except) m.open = false; }); }
+  document.addEventListener('click', function (e) {
+    var m = e.target.closest('details.menu');
+    closeMenus(m && !e.target.closest('.menu-in a, .menu-in button') ? m : null);
+  });
+  document.addEventListener('htmx:beforeSwap', function (e) {   // a refresh of Activity must not shut a menu that is being read
+    var t = e.detail && e.detail.target; if (t && t.id === 'live' && t.querySelector('details.menu[open]')) e.detail.shouldSwap = false;
+  });
+  document.addEventListener('keydown', function (e) {
+    var m = e.key === 'Escape' && $('details.menu[open]'); if (m) { m.open = false; $('summary', m).focus(); }
+  });
   document.addEventListener('click', function (e) {
     var o = e.target.closest('[data-open]'); if (!o) return;
+    var from = o.closest('dialog'), set = $('#settings'); if (from) from.close();   // Settings makes way for what it opens
     if (o.dataset.open === 'palette') openPalette(); else if (o.dataset.open === 'help' && help && help.showModal) help.showModal();
+    else if (o.dataset.open === 'settings' && set && set.showModal) { set.showModal(); askSoulseek(); }
   });
 
   // ---- keyboard shortcuts ---------------------------------------------------------------------------------------
-  var goKeys = { i: '/', l: '/library', a: '/add', t: '/activity', f: '/player', h: '/lossy', n: '/new', d: '/diagnostics' }, pending = 0;
+  var goKeys = { i: '/', l: '/library', a: '/add', t: '/activity', f: '/player', p: '/podcasts', h: '/lossy', n: '/new', d: '/diagnostics' }, pending = 0;
   var konami = ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'b', 'a'], kpos = 0;
   document.addEventListener('keydown', function (e) {
     var typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || '') || e.target.isContentEditable;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); return; }
-    if (typing || e.ctrlKey || e.metaKey || e.altKey || (pal && pal.open) || (help && help.open)) return;
+    if (typing || e.ctrlKey || e.metaKey || e.altKey || $('dialog[open]')) return;
     var k = e.key;
     kpos = k.toLowerCase() === konami[kpos].toLowerCase() ? kpos + 1 : (k === konami[0] ? 1 : 0);
     if (kpos === konami.length) { kpos = 0; koiRain(); return; }
@@ -124,6 +180,7 @@
     else if (k === '/') { e.preventDefault(); openPalette(); }
     else if (k === '?') { help && help.showModal && help.showModal(); }
     else if (k === 'n') { location.href = '/surprise'; }
+    else if (k === 'b' && bell) { bell.open = !bell.open; $('summary', bell).focus(); }
   });
 
   // ---- easter eggs: Konami code or five quick clicks on the logo make it rain koi --------------------------------
@@ -150,7 +207,10 @@
   function applyTucked() {
     var o = tucked(), n = 0;
     $$('[data-key]').forEach(function (c) { var t = !!o[c.dataset.key]; c.hidden = t; if (t) n++; });
-    var bar = $('#tucked'); if (bar) { bar.hidden = !n; var s = $('span', bar); if (s) s.textContent = n + ' card' + (n === 1 ? '' : 's') + ' tucked away until tomorrow.'; }
+    var bar = $('#tucked'); if (bar) { bar.hidden = !n; var s = $('span', bar); if (s) s.textContent = n + ' tucked away until tomorrow.'; }
+    var left = $$('.bell [data-key]').length - n, num = $('[data-bell-n]'); if (!num) return;
+    var words = left ? left + ' thing' + (left === 1 ? ' needs' : 's need') + ' you' : 'Nothing needs you';
+    num.textContent = left; num.hidden = !left; $('[data-bell-h]').textContent = words; $('[data-bell-none]').hidden = !!left; $('.bell > summary').setAttribute('aria-label', words);
   }
   document.addEventListener('click', function (e) {
     var d = e.target.closest('[data-dismiss]'), u = e.target.closest('[data-untuck]');
@@ -181,7 +241,7 @@
     if (w) { grabWin = w; e.preventDefault(); }   // pop-up blocked: let the link open a tab instead
   });
   window.addEventListener('message', function (e) {
-    if (grabWin && e.source === grabWin && e.data && e.data.type === 'cadence-grab-done') location.reload();
+    if (grabWin && e.source === grabWin && e.data && e.data.type === 'cadence-grab-done') { if (window.Fold && window.Fold.on) window.Fold.refresh(); else location.reload(); }
   });
 
   // ---- artist page: filter the release grid by state -----------------------------------------------------------------
@@ -191,7 +251,7 @@
     var f = b.dataset.filter;
     $$('[data-filter]').forEach(function (x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
     $$('#releases [data-state]').forEach(function (r) { r.hidden = !(f === 'all' || r.dataset.state === f); });
-    $$('#releases .yearhead').forEach(function (h) { h.hidden = !$$('#releases [data-state][data-year="' + h.dataset.year + '"]').some(function (r) { return !r.hidden; }); });
+    $$('#releases .group').forEach(function (h) { h.hidden = !$$('#releases [data-in="' + h.dataset.group + '"]').some(function (r) { return !r.hidden; }); });
   });
 
   // ---- Delete buttons: one click moves files to the Trash on the action server (:8765), then an Undo toast -------------
@@ -203,6 +263,7 @@
       method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
     });
   }
+  window.cadenceApi = api;                                 // the fold (fold.js) deletes and puts back with its own words
   function stayToast(msg, ms) {   // like toast() but stays for ms; close() removes it early
     var t = toast(msg, false, ms);   // (toast() owns the one timer: a short one must not remove it early)
     t.classList.add('stay');
@@ -286,7 +347,7 @@
       if (r.status === 401) { signInToast(); b.disabled = false; return; }
       if (r.status === 404) { toast('That download has already finished.'); return; }
       if (!r.ok) { toast('Could not cancel (HTTP ' + r.status + ').'); b.disabled = false; return; }
-      b.textContent = 'Cancelling\u2026'; toast('Cancelling. Tracks already placed stay in your library.');
+      b.textContent = 'Cancelling\u2026'; toast('Cancelling. Tracks already placed stay in your library.'); document.dispatchEvent(new Event('cadence:queue'));
     }).catch(function () { toast('Could not reach Cadence. Is it running?'); b.disabled = false; });
   });
   // "Clear queue": drops every download that is still waiting in line (POST /jobs/clear-queue); the one running goes on
@@ -298,6 +359,8 @@
       if (!r.ok) { toast('Could not clear the queue (HTTP ' + r.status + ').'); b.disabled = false; return; }
       return r.json().catch(function () { return {}; }).then(function (j) {
         toast(j.cleared ? 'Cleared ' + j.cleared + ' from the queue.' : 'Nothing was waiting in line.');
+        document.dispatchEvent(new Event('cadence:queue'));   // the Activity wall asks again by itself
+        if (!document.getElementById('live')) return;
         if (window.htmx && window.htmx.ajax) window.htmx.ajax('GET', '/activity/live', { target: '#live', swap: 'outerHTML' });
         else location.reload();
       });
@@ -372,4 +435,5 @@
       return discText(r, fb).then(function (t) { stayToast(t, 6000); if (r.status === 400 || r.status === 409) discClose(); });
     }).then(function () { discBusySet(false); }, function () { toast('Could not reach Cadence. Is it running?'); discBusySet(false); });
   });
+  try { if (sessionStorage.getItem('cadence.settings')) { sessionStorage.removeItem('cadence.settings'); $('[data-open="settings"]').click(); $('#settings [data-pref="quiet"]').focus(); } } catch (x) {}
 })();

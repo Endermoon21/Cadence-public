@@ -92,7 +92,7 @@ def test_activity_live_fragment_keeps_polling_so_a_new_job_shows_up(tmp_path):
     conn = db.connect(path); db.migrate(conn)
     c = TestClient(create_app(str(path)))
     idle = c.get("/activity/live").text
-    assert 'hx-trigger="every 4s"' in idle and "Quiet water" in idle  # idle: parked record, still polling for a job started elsewhere
+    assert 'hx-trigger="every 4s"' in idle and "Nothing is downloading" in idle  # idle: parked record, still polling for a job started elsewhere
     conn.execute("INSERT INTO job(kind, target, stage, state) VALUES ('fetch', 'x', 'verify', 'running')")
     conn.commit(); conn.close()
     frag = c.get("/activity/live").text
@@ -108,22 +108,24 @@ def test_pixel_cover_is_deterministic_and_fills_from_the_bottom():
     assert 0 < lit(cover("Alpha", 1, 2)) < lit(cover("Alpha", 0, 2))
 
 
-def test_artist_page_has_filters_why_and_copy_actions(seeded):
-    html = TestClient(create_app(seeded)).get("/artist/1").text
-    assert 'data-filter="all"' in html and "Why?" in html and "cadence fetch --artist" in html
+def test_artist_page_has_filters_and_copy_actions(seeded):
+    html = TestClient(create_app(seeded)).get("/artist/1?view=list").text
+    assert 'data-filter="all"' in html and "cadence fetch --artist" in html
+    assert html.count('data-queue-discography') == 1 and 'data-discography-type="album"' in html   # one way to get what is missing
+    assert '<h3 class="group" data-group="' in html and 'data-in="' in html                         # releases are grouped by type
     assert "--execute" not in html                                     # the UI only ever offers the dry run
     assert "/static/ux.js" in html and 'id="palette"' in html
 
 
 def test_pond_markup_and_engine_assets(seeded):
     c = TestClient(create_app(seeded))
-    html = c.get("/").text
+    html = c.get("/artist/1?view=list").text
     assert "<canvas" in html and 'data-pond' in html and 'data-koi="kohaku:3:0.1:' in html
     assert 'id="sprite-defs"' in html and 'id="koir-kohaku"' in html and 'id="koift-showa"' in html and 'id="koifb-kumonryu"' in html
     assert 'id="lily-tpl"' in html and "pond-engine.js" in html
     eng = c.get("/static/pond-engine.js")
     assert eng.status_code == 200 and "CadencePond" in eng.text
-    assert "Light:" in html                                           # the pond-light chip is in the footer
+    assert 'id="settings"' in html and "hourNow" in eng.text          # the light on the pond follows the clock
 
 
 def _pond_ledger(path, rows):
@@ -153,7 +155,7 @@ def test_pond_follows_the_ledger(tmp_path):
     assert names[0] == "kohaku" and {"yamabuki", "kumonryu", "showa"} <= set(names)     # a source koi each, gold showa for lossy
     assert [k for k in st["koi"] if k["v"] == "showa"][0]["alert"] == 1
     assert len(st["fry"]) == 2 and all(0 <= a <= 1 for a in st["fry"])                     # only this week's non-legacy files
-    html = TestClient(create_app(path)).get("/").text
+    html = TestClient(create_app(path)).get("/artist/1?view=list").text
     assert "showa:" in html and 'data-fry="' in html and "gold showa" in html
 
 
@@ -167,8 +169,7 @@ def test_library_sorts_aligns_and_adds_chips(seeded):
     html = c.get("/library?sort=lossy").text
     assert 'aria-sort="descending"' in html and 'class="pct"' in html and 'data-label="Lossy"' in html
     assert c.get("/library/rows?sort=unmatched").status_code == 200
-    assert 'href="/library?filter=lossy"' in c.get("/").text and 'class="tile' in c.get("/").text    # inbox tiles are links
-    assert "Cast a line" in c.get("/add").text and "Cast a line" not in c.get("/add?q=a").text
+    assert "Cast a line" in c.get("/add?view=list").text and "Cast a line" not in c.get("/add?view=list&q=a").text
 
 
 def test_activity_stages_held_page_and_helpers(tmp_path):
@@ -182,10 +183,10 @@ def test_activity_stages_held_page_and_helpers(tmp_path):
     c.commit()
     c.close()
     cl = TestClient(create_app(path))
-    act = cl.get("/activity").text
+    act = cl.get("/activity?view=list").text
     assert 'class="steps"' in act and "Copy retry" in act and 'data-copy="cadence fetch --artist &#39;Bo&#39;"' in act
     assert "--execute" not in act
-    held = cl.get("/lossy")
+    held = cl.get("/lossy?view=list")
     assert held.status_code == 200 and "Held as lossy" in held.text and "--fallback orpheus" in held.text and "--execute" not in held.text
     st = cl.get("/api/status").json()
     assert st["running"] == 1 and "attention" in st
@@ -212,15 +213,15 @@ def test_new_feed_dots_and_missing_reports(tmp_path):
     c.commit()
     c.close()
     cl = TestClient(create_app(path))
-    new = cl.get("/new")
+    new = cl.get("/new?view=list")
     assert new.status_code == 200 and "NEW" in new.text and "--execute" not in new.text
-    assert cl.get("/new?scope=all&show=missing").status_code == 200
-    assert cl.get("/artist/1").status_code == 200 and "dots" in cl.get("/artist/1").text
+    assert cl.get("/new?view=list&scope=all&show=missing").status_code == 200 and "data-focus" in cl.get("/new").text
+    assert cl.get("/artist/1").status_code == 200 and 'class="badge b-' in cl.get("/artist/1?view=list").text
     m = cl.get("/missing.csv")
     assert m.headers["content-type"].startswith("text/csv") and m.text.splitlines()[0].startswith("artist")
     assert cl.get("/activity.csv").text.splitlines()[0]
-    act = cl.get("/activity").text
-    assert "Copy retry for all failed" in act and "meter" in act and "--execute" not in act
+    act = cl.get("/activity?view=list").text
+    assert "Copy retry for all failed" in act and "--execute" not in act
     for url in ("/new", "/missing.csv", "/activity.csv", "/diagnostics", "/diagnostics.txt"):
         assert cl.post(url).status_code == 405, url
 
@@ -252,7 +253,7 @@ def test_server_errors_show_a_friendly_page_without_details(seeded, monkeypatch)
     def boom(*a, **k):
         raise RuntimeError("secret detail /home/me/token")
     monkeypatch.setattr(data, "library", boom)
-    r = TestClient(create_app(seeded), raise_server_exceptions=False).get("/library")
+    r = TestClient(create_app(seeded), raise_server_exceptions=False).get("/library?view=table")
     assert r.status_code == 500 and "secret detail" not in r.text and "/home/me" not in r.text
     assert "RuntimeError" in r.text
 
@@ -271,7 +272,7 @@ def _seed_card(path, label="NO NAME"):
 def test_player_page_shows_a_registered_card(seeded):
     _seed_card(seeded)
     c = TestClient(create_app(seeded))
-    r = c.get("/player")
+    r = c.get("/player?view=list")
     assert r.status_code == 200
     assert "NO NAME" in r.text and "128 GiB" in r.text and "last seen" in r.text
     assert "No card registered yet" not in r.text
@@ -286,10 +287,10 @@ def test_fiio_address_goes_to_the_player_page(seeded):
 
 def test_player_page_without_a_card_and_with_an_unsafe_label(seeded):
     c = TestClient(create_app(seeded))
-    assert "No card registered yet" in c.get("/player").text
+    assert "No card registered yet" in c.get("/player?view=list").text
     assert c.get("/api/status").json()["card"] is None
     _seed_card(seeded, "<script>alert(1)</script>")
-    r = c.get("/player")
+    r = c.get("/player?view=list")
     assert "<script>alert(1)" not in r.text and "&lt;script&gt;alert(1)" in r.text
 
 
@@ -299,7 +300,7 @@ def test_player_page_card_never_seen(seeded):
     conn.execute("INSERT INTO card(uuid, label, capacity, last_seen) VALUES ('NV-1', 'Fresh', NULL, NULL)")
     conn.commit()
     conn.close()
-    r = TestClient(create_app(seeded)).get("/player")
+    r = TestClient(create_app(seeded)).get("/player?view=list")
     assert r.status_code == 200 and "Fresh" in r.text and "last seen" not in r.text
 
 
@@ -320,19 +321,19 @@ class _FakeServe:
 
 def test_find_an_album_is_the_first_page_of_add_with_library_groups(seeded):
     c = TestClient(create_app(seeded, serve_link=None))
-    html = c.get("/add").text
+    html = c.get("/add?view=list").text
     assert 'aria-current="page">' in html and "Find an album" in html and "Add an artist" in html
     assert 'role="combobox"' in html and 'data-suggest="album"' in html and "/static/add.js" in html
-    html = c.get("/add", params={"q": "beta"}).text
+    html = c.get("/add", params={"view": "list", "q": "beta"}).text
     assert "Results for" in html and "Beta" in html and 'href="/album/' in html
     assert "1 editions" not in html                                   # editions fold into one card per artist
-    html = c.get("/add", params={"artist": "Artist 2", "album": "Gamma"}).text
+    html = c.get("/add", params={"view": "list", "artist": "Artist 2", "album": "Gamma"}).text
     assert "Artist 2 – Gamma" in html and "exact album" in html and "Beta" not in html.split("Results for")[1]
-    html = c.get("/add", params={"artist": "Artist 2"}).text          # an artist pick: their albums and their page
+    html = c.get("/add", params={"view": "list", "artist": "Artist 2"}).text          # an artist pick: their albums and their page
     assert "Open artist page" in html and "Alpha" in html
-    html = c.get("/add", params={"artist": "Nobody Here"}).text
+    html = c.get("/add", params={"view": "list", "artist": "Nobody Here"}).text
     assert "NOT IN YOUR LIBRARY YET" in html and "/add/artist?q=Nobody%20Here" in html
-    assert "cannot ask the catalogues yet" in c.get("/add", params={"q": "zzzz-nothing"}).text
+    assert "cannot ask the catalogues yet" in c.get("/add", params={"view": "list", "q": "zzzz-nothing"}).text
 
 
 def test_library_suggestions_are_instant_and_read_only(seeded):
@@ -391,7 +392,7 @@ def test_add_downloads_strip_shows_the_download_line(tmp_path):
     conn.execute("INSERT INTO job(kind, target, stage, state) VALUES ('fetch', 'Neil Young - Harvest', 'downloading 3/10', 'running')")
     conn.execute("INSERT INTO job(kind, target, stage, state) VALUES ('fetch', 'Joni Mitchell - Blue', 'waiting in line (#1)', 'queued')")
     conn.commit()
-    html = c.get("/add").text
+    html = c.get("/add?view=list").text
     assert "DOWNLOADS" in html and "1 running" in html and "1 waiting" in html and "Neil Young - Harvest" in html
     assert 'aria-valuenow="30"' in html and 'data-cancel-job="' in html and 'hx-trigger="every 4s"' in html
 

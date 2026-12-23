@@ -34,6 +34,7 @@ Cadence grew out of running a large FLAC library on a home server. It replaces a
 | **Knows what exists** | Catalogues from Tidal, MusicBrainz and YouTube Music, so "owned vs missing" is a query, not a guess |
 | **Gets what is missing** | Soulseek or Tidal; verified with ffmpeg, a FLAC signature check and a spectral fake-FLAC check; placed without overwriting |
 | **Keeps matching honest** | Fuzzy matching with a review queue: ambiguous matches wait for you instead of being guessed |
+| **Shows it off** | A pixel-art web UI: a home record, the library as a mosaic, new releases, picks from what you play, the player card as a sea |
 | **Lets you ask** | Plain-words requests become plans you approve in the web UI or from an ntfy push |
 | **Goes with you** | Pick albums against a size budget; a clean 16-bit copy is synced to the player's card |
 | **Tells your servers** | Music Assistant, Jellyfin, Navidrome and Home Assistant hear about new files |

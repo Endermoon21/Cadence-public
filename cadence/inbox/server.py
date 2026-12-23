@@ -21,6 +21,11 @@
                                 merge line; the discography step). {"tidal_id", "discography": true, "types": [...]} also
                                 queues the artist's discography once the catalogue is in; {"providers": false} is Tidal
                                 only. Without "discography" adding writes the ledger only and never downloads.
+                                {"tidal_id", "artist_id"}: that artist of yours is this one (the artist page's "Which artist?").
+  POST /artist/candidates       cookie or Bearer, {"artist_id"}: the Tidal artists it could be, with what each released and how much
+                                of that you own. POST /release/get {"release_id"}: queue the missing songs of one release
+                                (New releases' "Get it"; the ones wanted on their day are queued by `wishes`). POST /release/tracks {"release_id"}: ask Tidal once more for the track list of a
+                                release that came without; {"tracks": N}. Both read Tidal through the gate and download nothing.
   GET  /find                    find one album (cookie, as for /add): Soulseek folders first, scored against the tracklist
                                 from Tidal / YouTube Music / MusicBrainz; POST /find/search {"q", "artist", "album"} starts
                                 ONE search at a time; GET /find/job/<id>: its state and result. The search is
@@ -47,6 +52,8 @@
                                 _CORS_POST; so does /jobs/clear-queue). All of these answer 503 unless the server has a trash folder (CADENCE_TRASH); the
                                 moves and restores take the fetch lock and answer 409 while a download holds it.
   GET  /podcasts                the Podcasts page (cookie); GET /podcasts/data: {"enabled", "message", "shows", "unregistered"} as JSON;
+                                GET /podcasts/art?show=<folder>: the show's picture as a JPEG, 404 when it has none (the koi page asks once
+                                and keeps it);
                                 POST /podcasts/add {"folder"}: register one folder of the podcasts root as a show; POST /podcasts/scan {}:
                                 register new files of the shows already added. POST /podcasts/upload: ONE audio file as the raw body
                                 (headers X-Filename and X-Show percent-encoded, Content-Length, X-Cadence-Upload: 1; at most 2 GiB, 413
@@ -71,7 +78,7 @@
   GET  /search/<id>/data[?kind=dsd|flac]
                                 cookie or Bearer: one release's stored manual-search results as JSON (what /search/<id>
                                 shows), with how many tracks miss a FLAC and a DSD copy; read-only, searches nothing.
-  GET  /suggest?q=&kind=album|artist[&artist=][&limit=]
+  GET  /suggest?q=&kind=album|artist|all|releases[&artist=][&limit=][&quick=1]
                                 cookie or Bearer: type-ahead names from Tidal, MusicBrainz and YouTube Music for the koi Add
                                 page (catalog/suggest.py): {"results": [{kind, title, artist, year, type | name, detail,
                                 sources, score}], "sources": {name: ok|late|busy|skipped|error}}. Read-only; answers within
@@ -106,12 +113,14 @@ from typing import Callable
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from cadence.card import page, picks, session
-from cadence.catalog import add
+from cadence.catalog import add, candidates
 from cadence.fetch import lock as fetch_lock
 from cadence.fetch.cancel import Cancelled
+from cadence.fetch.plan import plan_missing
+from cadence.fetch.stream import ext_for_quality
 from cadence.gate.bucket import GatePaused
-from cadence import podcasts
-from cadence.inbox import add_page, find_page, flow, podcast_page, search_page, store, trash_page
+from cadence import podcast_art, podcasts
+from cadence.inbox import add_page, find_page, flow, podcast_page, search_page, store, trash_page, wish
 from cadence.ledger import trash
 
 MAX_BODY = 4096
@@ -151,6 +160,7 @@ _PEER_REFUSED = re.compile(r"rejected|denied|not shared|refus|errored|timed ?out
 _PROGRESS = re.compile(r"(\d+)\s*(?:/|of)\s*(\d+)")  # "downloading 3/12 - file": what Activity turns into a bar
 RESULT_MAX_AGE_S = 30 * 60  # a search result older than this is not used for a preview or a get: search again
 SEARCH_INTERVAL_S = 2.0  # at most one Tidal search from the /add page this often (the gate still applies)
+CANDIDATES_MAX = 6  # Tidal artists of one name compared for "Which artist?" (about one gated call each)
 CARD_TOUCH_S = 30.0  # a card build that is making progress tells its 'requested' session so, at most this often
 FILE_CLUSTERS_MAX = 500  # a delete of files in more recording clusters than this is treated as "artists unknown"
 SOURCES_TTL_S = 60.0  # how long the Soulseek / OrpheusDL status is reused (its checks make network calls)
@@ -315,7 +325,7 @@ class AlreadyQueued(Exception):
 class _Dl:
     """One waiting download: its `job` row, what to run (called with that row, on the download worker) and, for a find/get, the
     in-memory job dict the page polls. `artists`: the artist ids it will place files for (a frozenset), or None = unknown.
-    `kind` is 'artist' for a queued discography (None for the rest)."""
+    `kind` is 'artist' for a queued discography, 'release:<id>' for one release (None for the rest)."""
     __slots__ = ("jr", "run", "job", "artists", "kind")
 
     def __init__(self, jr: _Job, run: Callable, job: dict | None = None, artists: frozenset | None = None, kind: str | None = None):
@@ -362,6 +372,7 @@ class Inbox:
         self._dl_cv = threading.Condition()
         self._dl_cur: _Dl | None = None  # the one running now
         self._dl_stop = False
+        self._wish_stop: threading.Event | None = None  # set by watch_wishes
         # A delete that runs without the fetch lock (see _trash_run) holds the line for its artists: (artist ids | None = unknown,)
         # set / cleared under `_dl_cv`. While set, `_dl_work` does not start a download that could place those artists' files.
         self._dl_hold: tuple[frozenset | None] | None = None
@@ -502,6 +513,15 @@ class Inbox:
                                          frozenset({aid}), "artist", f"discography of artist {aid}"))
                         except Exception:  # (bad types, no such artist, a server without the runner: all the same to the owner)
                             fail(r["id"], "the saved download could not be restored")
+                        continue
+                    if isinstance(data, dict) and data.get("kind") == "release":
+                        rid = data.get("release_id")
+                        row = self._release_row(conn, rid) if type(rid) is int else None
+                        if row is None:
+                            fail(r["id"], "the album is gone")
+                        else:
+                            todo.append((r["id"], r["target"], lambda j, rid=rid: self._run_release(rid, j), frozenset({row["artist_id"]}),
+                                         f"release:{rid}", f"release {rid}"))
                         continue
                     try:
                         rid, only = data["rid"], data.get("only")
@@ -654,10 +674,11 @@ class Inbox:
 
     def _dl_enqueue(self, target: str, run: Callable, *, payload: str | None = None, job: dict | None = None,
                     artists: frozenset | None = None, kind: str | None = None) -> tuple[_Job, int]:
-        """`kind` 'artist': refused (AlreadyQueued) while a queued or running discography of the same artist exists."""
+        """`kind` 'artist': refused (AlreadyQueued) while a queued or running discography of the same artist exists; 'release:<id>'
+        likewise while that release is queued or running."""
         with self._dl_enq:
             with self._dl_cv:
-                if kind == "artist" and self._artist_busy_locked(artists):
+                if (kind == "artist" and self._artist_busy_locked(artists)) or (kind or "").startswith("release:") and self._kind_busy_locked(kind):
                     raise AlreadyQueued()
                 if len(self._dl_q) >= DOWNLOAD_QUEUE_MAX:
                     raise QueueFull("the download queue is full")
@@ -675,6 +696,176 @@ class Inbox:
         """(caller holds `_dl_cv`) a discography of this artist (a frozenset of one id) is waiting or running."""
         return any(it.kind == "artist" and it.artists == artists and it.jr.state in ("queued", "running")
                    for it in (*self._dl_q, self._dl_cur) if it is not None)
+
+    def _kind_busy_locked(self, kind: str) -> bool:
+        return any(it.kind == kind and it.jr.state in ("queued", "running") for it in (*self._dl_q, self._dl_cur) if it is not None)
+
+    # ---- one release: /release/get, and the releases wanted on their day (wish.py) ----
+
+    def release_get(self, body: dict) -> tuple[int, dict]:
+        """Queue the missing songs of one release, in the same line as every other download. The run plans again when its turn
+        comes, and first looks its track list up again when songs are missing from it. 202 with its row and place in line."""
+        rid = body.get("release_id")
+        if type(rid) is not int or not 0 < rid <= 10**15:
+            return 400, {"error": 'send {"release_id": <the number of the album>}'}
+        if not os.environ.get("CADENCE_LIBRARY") or not os.environ.get("CADENCE_STAGING"):
+            return 503, {"error": "downloading needs CADENCE_LIBRARY and CADENCE_STAGING set on this server"}
+        conn = self.connect()
+        try:
+            row = self._release_row(conn, rid)
+            if row is None:
+                return 400, {"error": "no such album"}
+            if not self._release_missing(conn, rid):
+                return 400, {"error": "nothing is missing"}
+        finally:
+            conn.close()
+        try:
+            jr, pos = self._release_enqueue(row)
+        except QueueFull as exc:
+            return 503, {"error": str(exc)}
+        except AlreadyQueued:
+            return 409, {"error": "it is already queued or downloading"}
+        return 202, ({"job_row": jr.id} if jr.id is not None else {}) | {"position": pos}
+
+    @staticmethod
+    def _release_row(conn, release_id: int):
+        return conn.execute("SELECT r.id, r.title, r.artist_id, r.num_tracks, a.name AS artist, (SELECT COUNT(*) FROM track t WHERE t.release_id = r.id) "
+                            "AS tracks FROM release r JOIN artist a ON a.id = r.artist_id WHERE r.id = ?", (release_id,)).fetchone()
+
+    def _release_missing(self, conn, release_id: int) -> int:
+        """Songs of the release that no file is linked to; a track list that is short (or not there) counts what it lacks."""
+        row = self._release_row(conn, release_id)
+        if row is None:
+            return 0
+        have = conn.execute("SELECT COUNT(DISTINCT t.id) FROM track t JOIN recording r ON r.id = t.recording_id JOIN recording o "
+                            "ON COALESCE(o.canon_id, o.id) = COALESCE(r.canon_id, r.id) JOIN file f ON f.recording_id = o.id "
+                            "WHERE t.release_id = ?", (release_id,)).fetchone()[0]
+        return max(row["tracks"], row["num_tracks"] or 0, 1) - have
+
+    def _release_enqueue(self, row) -> tuple[_Job, int]:
+        rid = row["id"]
+        return self._dl_enqueue(f"{row['artist']} - {row['title']}", lambda jr: self._run_release(rid, jr),
+                                payload=json.dumps({"kind": "release", "release_id": rid}), artists=frozenset({row["artist_id"]}),
+                                kind=f"release:{rid}")
+
+    def _run_release(self, release_id: int, jr: _Job) -> None:
+        """One queued release, on the download worker: its track list is looked up again when it is short or has songs that
+        could not be played yet, then what is missing is fetched like an approved request (`run_fetch`). Whatever happened is
+        written on its wish, if it was wanted on its day; cancelling it takes the wish back (see `_dl_cancelled` too)."""
+        if not jr.begin():
+            return
+        conn = self.connect()
+        try:
+            wanted = conn.execute("SELECT 1 FROM release_wish WHERE release_id = ?", (release_id,)).fetchone() is not None
+            row = self._release_row(conn, release_id)
+            if row is None:
+                jr.close("failed", "the album is gone")
+                return
+            name, why, res = f"{row['title']} by {row['artist']}", None, {}
+            try:
+                self._release_refresh(conn, row)
+                items = [i for i in plan_missing(conn, release_id=release_id, scope="all", include_variants=True,
+                                                   ext=ext_for_quality(self.quality)).items if i.dest != "fiio"]
+                done = [0]
+                total = len(items)
+
+                def out(*words):                  # one "  <status>  <file>" line per song dealt with
+                    self._grab_say(jr, words)
+                    m = re.match(r"  ([a-z_]+)\s", str(words[0])) if words else None
+                    if m and m.group(1) not in ("stopped", "remaining"):
+                        done[0] += 1
+                        jr.stage(f"downloading {min(done[0], total)}/{total}")
+                if items:
+                    jr.stage(f"downloading 0/{total}")
+                    res = self.run_fetch(conn, items, cancel=jr.cancel, out=out, artists={row["artist_id"]}) or {}
+                if res.get("stopped"):
+                    why = {"paused": "Tidal asked for a pause", "auth": "Tidal rejected the login", "network": "network trouble"}.get(
+                        res["stopped"], f"stopped: {res['stopped']}")
+            except Cancelled:
+                if wanted:
+                    wish.ask(conn, release_id, False)
+                jr.close("cancelled")
+                self.log(f"release {release_id}: cancelled")
+                return
+            except Exception as exc:
+                why = f"{type(exc).__name__}: {str(exc)[:200]}"
+                self.log(f"release {release_id}: {why}")
+                if conn.in_transaction:
+                    conn.rollback()
+            missing = self._release_missing(conn, release_id)
+            placed = (res.get("placed") or 0) + (res.get("unrecorded") or 0)
+            if not missing:
+                jr.close("done", stage=f"done, {placed} placed")
+            elif placed:
+                jr.close("done", stage=f"done, but {missing} song{'' if missing == 1 else 's'} still missing")
+            else:
+                why = why or "no lossless copy was found"
+                jr.close("failed", why)
+            if wanted:
+                left = f"{missing} song{'' if missing == 1 else 's'} still missing"
+                self._wish_ended(name, wish.ended(conn, release_id, missing, f"{left}: {why}" if why and placed else why or left), missing, placed)
+        finally:
+            conn.close()
+
+    def _release_refresh(self, conn, row) -> None:
+        """Ask Tidal for the track list once more when it is short or has songs that could not be played. Never fatal."""
+        dead = conn.execute("SELECT COUNT(*) FROM track WHERE release_id = ? AND available = 0", (row["id"],)).fetchone()[0]
+        if self.adder is None or (row["tracks"] and not dead and row["tracks"] >= (row["num_tracks"] or 0)):
+            return
+        try:
+            if self.adder.paused_until(conn) is None:
+                add.look_again(conn, self.adder.catalog(conn), row["id"], fresh=True)
+        except Exception as exc:
+            if conn.in_transaction:
+                conn.rollback()
+            self.log(f"release {row['id']}: track list not looked up: {type(exc).__name__}: {str(exc)[:200]}")
+
+    def _wish_ended(self, name: str, how: str, missing: int, placed: int) -> None:
+        if self.notifier is None or how == "again":
+            return
+        title, text, tag = (("New music is here", name, "tada") if how == "done" else
+                            ("A new release did not come in", f"{name}: " + (f"{missing} missing" if placed else "no copy was found") + ". Cadence stopped trying.", "warning"))
+        try:
+            self.notifier.send(title, text, [], [tag])
+        except Exception as exc:
+            self.log(f"wish: notification not sent: {exc}")
+
+    def wishes(self) -> list[int]:
+        """Queue every release that is wanted and out now. What is already in the line, or finds it full, waits for the next look."""
+        conn = self.connect()
+        try:
+            rows = []
+            for rid in wish.due(conn):
+                if self._release_missing(conn, rid):
+                    rows.append(self._release_row(conn, rid))
+                else:                             # it came in some other way
+                    wish.ended(conn, rid, 0, "")
+        finally:
+            conn.close()
+        queued = []
+        for row in rows:
+            try:
+                self._release_enqueue(row)
+                queued.append(row["id"])
+                self.log(f"wish: {row['title']} by {row['artist']} is out; queued")
+            except (AlreadyQueued, QueueFull):
+                continue
+        return queued
+
+    def watch_wishes(self, every_s: float = 1800) -> threading.Event:
+        """Look now and then every `every_s` seconds, until the returned event is set (`stop` sets it)."""
+        over = self._wish_stop = threading.Event()
+
+        def go():
+            while True:
+                try:
+                    self.wishes()
+                except Exception as exc:          # e.g. a locked ledger: the next look tries again
+                    self.log(f"wish: {type(exc).__name__}: {exc}")
+                if over.wait(every_s):
+                    return
+        threading.Thread(target=go, name="cadence-wishes", daemon=True).start()
+        return over
 
     # ---- an artist's whole discography: /artist/preview (read-only) and /artist/queue ----
 
@@ -827,10 +1018,19 @@ class Inbox:
                     return n
         return None
 
-    @staticmethod
-    def _dl_cancelled(it: _Dl) -> None:
+    def _dl_cancelled(self, it: _Dl) -> None:
         if it.job is not None and it.job["state"] == "queued":
             it.job["state"], it.job["kept"] = "cancelled", 0
+        if (it.kind or "").startswith("release:"):  # not wanted after all: it must not come back at the next look
+            conn = None
+            try:
+                conn = self.connect()
+                wish.ask(conn, int(it.kind[8:]), False)
+            except sqlite3.Error as exc:
+                self.log(f"wish: not taken back: {exc}")
+            finally:
+                if conn is not None:
+                    conn.close()
 
     def _dl_drop(self, job_id: int) -> bool:
         """Take a waiting download out of the line (under the line's lock, so the worker cannot also take it)."""
@@ -908,6 +1108,8 @@ class Inbox:
                     self._dl_cv.notify_all()
 
     def stop(self) -> None:
+        if self._wish_stop is not None:
+            self._wish_stop.set()
         self.jobs.put(None)
         with self._dl_cv:  # wakes the download worker; it ends after the download it is running, if any
             self._dl_stop = True
@@ -943,8 +1145,66 @@ class Inbox:
                 self._seen.popitem(last=False)
         return 200, {"results": add.to_json(found)}
 
+    def release_tracks(self, release_id) -> tuple[int, dict]:
+        """Look one release's track list up again (add.look_again). Reads Tidal once and writes the ledger; downloads nothing."""
+        if type(release_id) is not int or not 0 < release_id <= 10**15:
+            return 400, {"error": 'send {"release_id": <the number of the album>}'}
+        conn = self.connect()
+        try:
+            if until := self.adder.paused_until(conn):
+                return 503, _cooling(until)
+            try:
+                return 200, {"tracks": add.look_again(conn, self.adder.catalog(conn), release_id)}
+            except add.AddError as exc:
+                return 400, {"error": str(exc)}
+            except GatePaused as p:
+                return 503, _cooling(p.until)
+            except Exception as exc:  # Tidal did not answer, or refused the login: said, nothing written
+                self.log(f"look again {release_id}: {type(exc).__name__}: {str(exc)[:200]}")
+                return 502, {"error": "Tidal did not answer. Try again in a minute."}
+        finally:
+            conn.close()
+
+    def artist_candidates(self, artist_id) -> tuple[int, dict]:
+        """The Tidal artists one of yours could be, each with what they released and which of it you own (score_candidates:
+        about one Tidal call each, kept for a while). Read-only; the ones listed may be chosen with /add/artist."""
+        if type(artist_id) is not int or not 0 < artist_id <= 10**15:
+            return 400, {"error": 'send {"artist_id": <the number of the artist>}'}
+        conn = self.connect()
+        try:
+            row = conn.execute("SELECT * FROM artist WHERE id = ?", (artist_id,)).fetchone()
+            if row is None:
+                return 400, {"error": "no such artist"}
+            if until := self.adder.paused_until(conn):
+                return 503, _cooling(until)
+            catalog, row = self.adder.catalog(conn), dict(row)
+            try:
+                if not candidates.parse_candidates(row["tidal_candidates"]):
+                    row["tidal_candidates"] = json.dumps([{"id": m.tidal_id, "name": m.name} for m in add.search(conn, catalog, row["name"][:add.MAX_QUERY])])
+                res = candidates.score_candidates(conn, catalog, row, CANDIDATES_MAX)
+            except add.AddError as exc:
+                return 400, {"error": str(exc)}
+            except GatePaused as p:
+                return 503, _cooling(p.until)
+            except Exception as exc:
+                self.log(f"candidates {artist_id}: {type(exc).__name__}: {str(exc)[:200]}")
+                return 502, {"error": "Tidal did not answer. Try again in a minute."}
+        finally:
+            conn.close()
+        found = [{"id": c["id"], "name": add.clean_name(c["name"]), "releases": c["releases"], "first_year": c["first_year"], "last_year": c["last_year"],
+                  "matched": c["matched_library_albums"], "titles": (c["matched_titles"] or c["sample_titles"])[:3], "taken_by": c["taken_by"]}
+                 for c in res["candidates"] if not c["error"]]
+        if not found and res["stopped"]:
+            return 502, {"error": "Tidal did not answer. Try again in a minute."}
+        with self._add_lock:
+            for c in found:
+                self._seen[c["id"]] = c["name"]
+                self._seen.move_to_end(c["id"])
+        return 200, {"candidates": found, "recommendation": res["recommendation"], "stopped": bool(res["stopped"])}
+
     def add_start(self, tidal_id, options: dict | None = None) -> tuple[int, dict]:
         """Add the artist now (a quick ledger write) and sync its catalogue on a thread of its own. `options`:
+        {"artist_id": N} says which artist of yours this is instead of adding one (add.pin);
         {"discography": true, "types": [...]} also queues the artist's discography once the catalogue is in (the types
         default to albums and EPs); {"providers": false} leaves MusicBrainz and YouTube Music out (Tidal only)."""
         if not isinstance(tidal_id, int) or isinstance(tidal_id, bool):
@@ -960,8 +1220,18 @@ class Inbox:
                 return 400, {"error": f"types must be a list of {', '.join(ARTIST_TYPES)}"}
             types = [t for t in ARTIST_TYPES if t in types]
         three = self.add_discography is not None and options.get("providers", True)
+        mine = options.get("artist_id")
+        if mine is not None and (type(mine) is not int or not 0 < mine <= 10**15):
+            return 400, {"error": "artist_id must be a number"}
+        known = None
+        if mine is not None:  # an artist that already is this one only lacks its releases: no search needed first
+            conn = self.connect()
+            try:
+                known = conn.execute("SELECT name FROM artist WHERE id = ? AND tidal_id = ? AND tidal_match IN ('auto', 'manual')", (mine, tidal_id)).fetchone()
+            finally:
+                conn.close()
         with self._add_lock:  # reserve the one job slot before anything is written
-            name = self._seen.get(tidal_id)
+            name = self._seen.get(tidal_id) or (known and known["name"])
             running = next((j for j in self.add_jobs.values() if j["state"] in ("starting", "running")), None)
             if name is None:
                 return 400, {"error": "search for the artist first (only an artist Tidal listed can be added)"}
@@ -981,7 +1251,8 @@ class Inbox:
                 del self.add_jobs[jid]
                 return 503, _cooling(until)
             try:
-                job["artist_id"], job["how"] = add.add_artist(conn, tidal_id, name)
+                job["artist_id"], job["how"] = ((mine, add.pin(conn, mine, tidal_id, name)) if mine is not None
+                                                else add.add_artist(conn, tidal_id, name))
             except add.AddError as exc:
                 del self.add_jobs[jid]
                 return 409, {"error": str(exc)}
@@ -2000,6 +2271,22 @@ def make_handler(inbox: Inbox):
             finally:
                 conn.close()
 
+        def _podcast_picture(self, folder: str) -> None:
+            conn = inbox.connect()
+            try:
+                db_path = next((r[2] for r in conn.execute("PRAGMA database_list") if r[1] == "main"), "")
+                data = podcast_art.show_picture(conn, podcast_art.default_art_root(db_path), podcasts.root(), folder)
+            finally:
+                conn.close()
+            if data is None:
+                return self._send(404, {"error": "no picture"})
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(data)
+
         def _podcast_write(self, body: dict) -> None:
             """POST /podcasts/add and /podcasts/scan (already authorised): one at a time with any upload."""
             if why := podcasts.unavailable():
@@ -2159,7 +2446,7 @@ def make_handler(inbox: Inbox):
                     return self._send(400, {"error": "limit must be a number"})
                 limit = int(raw)
                 return self._send(*inbox.suggester.suggest(one("kind") or "album", one("q"), artist=one("artist"),
-                                                           limit=limit, budget=6.0 if limit > 8 else None))
+                                                           limit=limit, budget=2.0 if one("quick") else 6.0 if limit > 8 else None))
             if url.path == "/find" or _FIND_JOB.match(url.path):
                 if not self._ui_ok():
                     return self._html(401, _LOCKED) if url.path == "/find" else self._send(401, {"error": "unauthorized"})
@@ -2191,6 +2478,10 @@ def make_handler(inbox: Inbox):
                 if b is not None and not _DIGITS.fullmatch(b):
                     return self._send(400, {"error": "batch must be a number"})
                 return self._send(*inbox.trash_data(int(b) if b is not None else None))
+            if url.path == "/podcasts/art":
+                if not self._ui_ok():
+                    return self._send(401, {"error": "unauthorized"})
+                return self._podcast_picture((parse_qs(url.query).get("show") or [""])[0])
             if url.path in ("/podcasts", "/podcasts/data"):
                 if not self._ui_ok():
                     return self._html(401, _LOCKED) if url.path == "/podcasts" else self._send(401, {"error": "unauthorized"})
@@ -2301,7 +2592,13 @@ def make_handler(inbox: Inbox):
                 if not self._ui_ok():
                     return self._send(401, {"error": "open /card?key=... once in this browser"})
                 return self._podcast_write(body)
-            if self.path in ("/add/search", "/add/artist"):
+            if self.path == "/release/get":
+                if not self._same_site():
+                    return self._send(403, {"error": "cross-site request refused"})
+                if not self._ui_ok():
+                    return self._send(401, {"error": "open /card?key=... once in this browser"})
+                return self._send(*inbox.release_get(body))
+            if self.path in ("/add/search", "/add/artist", "/artist/candidates", "/release/tracks"):
                 if not self._same_site():
                     return self._send(403, {"error": "cross-site request refused"})
                 if not self._ui_ok():
@@ -2309,7 +2606,9 @@ def make_handler(inbox: Inbox):
                 if inbox.adder is None:
                     return self._send(503, {"error": "adding from Tidal is not set up on this server"})
                 code, out = (inbox.add_search(body.get("q")) if self.path == "/add/search"
-                             else inbox.add_start(body.get("tidal_id"), {k: body[k] for k in ("discography", "types", "providers") if k in body}))
+                             else inbox.release_tracks(body.get("release_id")) if self.path == "/release/tracks"
+                             else inbox.artist_candidates(body.get("artist_id")) if self.path == "/artist/candidates"
+                             else inbox.add_start(body.get("tidal_id"), {k: body[k] for k in ("discography", "types", "providers", "artist_id") if k in body}))
                 return self._send(code, out)
             if self.path == "/card/login":  # the locked page's form: trade the key for the cookie, as /card?key= does
                 if not self._same_site():

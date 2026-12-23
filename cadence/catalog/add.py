@@ -14,7 +14,8 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from cadence.catalog.sync import sync_artist
+from cadence.catalog.groups import regroup_artist
+from cadence.catalog.sync import _is_not_found, _upsert_recording, _upsert_track, sync_artist
 from cadence.identity.normalize import norm_artist
 from cadence.ledger.db import log_event
 from cadence.sources.base import CatalogSource
@@ -122,6 +123,31 @@ def add_artist(conn: sqlite3.Connection, tidal_id: int, name: str) -> tuple[int,
     return cur.lastrowid, "added"
 
 
+def pin(conn: sqlite3.Connection, artist_id: int, tidal_id: int, name: str) -> str:
+    """The owner chose which Tidal artist one of theirs is (the artist page's "Which artist?"), whatever Tidal spells the
+    name like. "pinned", or "resumed" when it was that one already and only its releases are missing. An artist whose match
+    is trusted and different is left alone, and so is a Tidal artist that another one here already is."""
+    if not isinstance(tidal_id, int) or isinstance(tidal_id, bool) or not 0 < tidal_id <= MAX_TIDAL_ID:
+        raise AddError("not a Tidal artist id")
+    row = conn.execute("SELECT * FROM artist WHERE id = ?", (artist_id,)).fetchone()
+    if row is None:
+        raise AddError("no such artist")
+    trusted = row["tidal_match"] in ("auto", "manual") and row["tidal_id"] is not None
+    if trusted and row["tidal_id"] == tidal_id:
+        if _has_releases(conn, artist_id):
+            raise AddError(f"{row['name']} already has their albums here")
+        return "resumed"
+    if trusted:
+        raise AddError(f"{row['name']} is already another Tidal artist ({row['tidal_id']}); change it with `cadence artist set-tidal`")
+    if other := conn.execute("SELECT name FROM artist WHERE tidal_id = ? AND id != ?", (tidal_id, artist_id)).fetchone():
+        raise AddError(f"that one is already in your library as {other['name']}")
+    conn.execute("UPDATE artist SET tidal_id = ?, tidal_match = 'manual', tidal_candidates = NULL WHERE id = ?", (tidal_id, artist_id))
+    log_event(conn, "artist.add", row["name"], f"'{row['name']}' ({row['tidal_match']}) pinned to Tidal artist {tidal_id} ({clean_name(name)}) "
+              "from the artist page", {"tidal_id": tidal_id, "artist_id": artist_id, "pinned": True})
+    conn.commit()
+    return "pinned"
+
+
 def sync_added(conn: sqlite3.Connection, catalog: CatalogSource, artist_id: int) -> dict:
     """The catalogue sync of an added artist: sync_catalog's own `sync_artist` (fetch first, one commit). A GatePaused
     or BudgetExceeded propagates and leaves the artist without a catalogue; the next `sync-catalog` picks it up."""
@@ -129,6 +155,40 @@ def sync_added(conn: sqlite3.Connection, catalog: CatalogSource, artist_id: int)
     if row is None or row["tidal_id"] is None:
         raise AddError("that artist is not in the ledger with a Tidal id")
     return sync_artist(conn, catalog, row)
+
+
+def look_again(conn: sqlite3.Connection, catalog: CatalogSource, release_id: int, fresh: bool = False) -> int:
+    """Ask Tidal once more for the track list of one release that came without (a 404 at the time, or announced before its
+    songs were). One gated call, never from the cache. Returns how many songs it has now; 0 when Tidal still has none.
+    `fresh`: ask even when there is a track list (on its release day: songs were added, or can be played now)."""
+    rel = conn.execute("SELECT r.id, r.title, r.artist_id, a.name FROM release r JOIN artist a ON a.id = r.artist_id WHERE r.id = ?",
+                       (release_id,)).fetchone()
+    if rel is None:
+        raise AddError("no such album")
+    have = conn.execute("SELECT COUNT(*) FROM track WHERE release_id = ?", (release_id,)).fetchone()[0]
+    if have and not fresh:
+        return have
+    ref = conn.execute("SELECT provider_ref FROM release_source WHERE release_id = ? AND provider = 'tidal'", (release_id,)).fetchone()
+    if ref is None:
+        raise AddError("Tidal does not have this album, so Cadence cannot look up its songs")
+    catalog.use_cache = False
+    try:
+        tracks = catalog.release_tracks(int(ref["provider_ref"]))
+    except Exception as exc:
+        if not _is_not_found(exc):
+            raise
+        tracks = []
+    stats = {"recordings_new": 0}
+    for t in tracks:
+        _upsert_track(conn, release_id, _upsert_recording(conn, rel["artist_id"], t, stats), t)
+    if tracks:
+        if fresh:                                 # what was announced may not be what came out
+            conn.execute("UPDATE release SET num_tracks = ? WHERE id = ?", (len(tracks), release_id))
+        regroup_artist(conn, rel["artist_id"])
+    log_event(conn, "catalog.look_again", rel["name"], f"Looked for the track list of '{rel['title']}' again: {len(tracks)} track(s)",
+              {"release_id": release_id, "tracks": len(tracks)})
+    conn.commit()
+    return max(have, len(tracks))
 
 
 def releases(conn: sqlite3.Connection, artist_id: int) -> list[dict]:

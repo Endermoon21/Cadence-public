@@ -1,98 +1,105 @@
 {% extends "base.html" %}
-{% from "_pond.html" import pond, empty, badge, dots with context %}
+{% from "_pond.html" import pond, swim, empty, badge with context %}
+{% from "_ui.html" import menu %}
 {% block title %}{{ a.artist }} &middot; Cadence{% endblock %}
 {% block body %}
 {% set missing_text %}{{ a.artist }}: missing recordings{% for m in a.missing_recordings %}
 - {{ m.title }}{% if m.variant %} ({{ m.variant }}){% endif %} [{{ m.releases|join(', ') }}]{% endfor %}{% endset %}
+{% set total = a.recordings_owned + a.missing_main %}
 <div class="content">
-  {% call pond(tall=True) %}<h1>{{ a.artist }}</h1><span class="label">{{ 'Following' if a.followed else 'Not following' }} &middot; default {{ a.default_dest }}</span>{% endcall %}
+  <header class="subject">
+    {% call pond(tall=True) %}
+      <div class="cover" aria-hidden="true">{{ a.artist|cover(a.recordings_owned, total) }}{% if art %}<img class="art" src="/cover/{{ art }}.jpg" alt="" decoding="async" onerror="this.remove()">{% endif %}</div>
+      <div class="subject-head"><h1>{{ a.artist }}</h1>
+      <p>{{ 'Following: new releases show up on Home' if a.followed else 'Not following' }}{% if a.default_dest != 'server' %} &middot; goes to {{ {'fiio': 'the player card', 'both': 'the library and the player card'}[a.default_dest] }}{% endif %}</p></div>
+    {% endcall %}
+    <div class="subject-bar">
+      {% if total %}<div class="ownline">{{ swim(a.recordings_owned, total) }}<span>{{ a.recordings_owned }} of {{ total }} tracks{% if a.lossy_count %}, {{ a.lossy_count }} lossy{% endif %}</span></div>{% endif %}
+      <div class="chips" role="group" aria-label="Actions">
+        <div class="js-only" hidden>
+          {% call menu('Get missing music', 'btn' if a.missing_main else 'btn ghost', 'left') %}
+          <div class="menu-form stack" role="group" aria-label="Queue discography">
+            <p>Pick what to look for. You see how much it is before anything downloads.</p>
+            <div>
+              <label class="tick"><input type="checkbox" data-discography-type="album" checked>Albums</label>
+              <label class="tick"><input type="checkbox" data-discography-type="ep" checked>EPs</label>
+              <label class="tick"><input type="checkbox" data-discography-type="single">Singles</label>
+            </div>
+            <button class="btn" type="button" data-queue-discography data-artist-id="{{ a.artist_id }}">See what is missing</button>
+          </div>
+          {% endcall %}
+        </div>
+        {% call menu() %}
+          {% if a.missing_recordings %}<button class="chip" type="button" data-copy="{{ missing_text|trim }}">Copy missing list</button>
+          <a class="chip" href="/missing.csv?artist={{ a.artist_id }}" download>Export missing (CSV)</a><hr>{% endif %}
+          <p class="label">For the command line</p>
+          <button class="chip" type="button" data-copy="cadence fetch --artist {{ a.artist|shq }}">Copy dry-run command</button>
+          <button class="chip" type="button" data-shelf="cadence fetch --artist {{ a.artist|shq }}">Add to shelf</button>
+        {% endcall %}
+      </div>
+    </div>
+  </header>
 
-  <div class="tiles">
-    <div class="tile notch bevel good"><span class="n">{{ a.recordings_owned }}</span><span class="label">Owned</span></div>
-    <div class="tile notch bevel"><span class="n">{{ a.missing_main }}</span><span class="label">Missing</span></div>
-    <div class="tile notch bevel {{ 'hot' if a.lossy_count }}"><span class="n">{{ a.lossy_count }}</span><span class="label">Lossy</span></div>
-    <div class="tile notch bevel"><span class="n">{{ a.appears_on }}</span><span class="label">Appears on</span></div>
-  </div>
-
-  <div class="chips" aria-label="Actions">
-    <button class="chip notch" type="button" data-copy="cadence fetch --artist {{ a.artist|shq }}">Copy dry-run command</button>
-    <button class="chip notch" type="button" data-shelf="cadence fetch --artist {{ a.artist|shq }}">Add to shelf</button>
-    {% if a.missing_recordings %}<button class="chip notch" type="button" data-copy="{{ missing_text|trim }}">Copy missing list</button>
-    <a class="chip notch" href="/missing.csv?artist={{ a.artist_id }}" download>Missing (CSV)</a>{% endif %}
-    <a class="chip notch" href="/surprise" data-net>Cast a net</a>
-  </div>
-
-  <div class="chips discog js-only" role="group" aria-label="Queue discography" hidden>
-    <label class="chip notch"><input type="checkbox" data-discography-type="album" checked>Albums</label>
-    <label class="chip notch"><input type="checkbox" data-discography-type="ep" checked>EPs</label>
-    <label class="chip notch"><input type="checkbox" data-discography-type="single">Singles</label>
-    <button class="chip notch" type="button" data-queue-discography data-artist-id="{{ a.artist_id }}">Queue discography</button>
-  </div>
-  <article class="card notch bevel" data-discography-panel role="group" aria-label="Confirm discography" hidden>
-    <span class="tag">QUEUE DISCOGRAPHY</span>
+  <article class="card notch" data-discography-panel role="group" aria-label="Confirm discography" hidden>
+    <h2>Get this music?</h2>
     <p data-discography-summary></p>
     <p class="label" data-discography-breakdown></p>
-    <div class="chips"><button class="chip notch" type="button" data-discography-go>Queue it</button><button class="chip notch" type="button" data-discography-cancel>Cancel</button></div>
+    <div class="chips"><button class="btn" type="button" data-discography-go>Queue it</button><button class="btn ghost" type="button" data-discography-cancel>Cancel</button></div>
   </article>
 
   {% if a.tidal_match == 'ambiguous' %}
-  <article class="card gold notch bevel"><span class="tag">WHICH ONE?</span><h3>More than one Tidal artist has this name</h3>
+  <article class="card gold notch"><h2>More than one Tidal artist has this name</h2>
   <p>Cadence will not guess. Until you pick, the releases below may belong to a different artist.</p></article>
   {% endif %}
 
-  {% if a.lossy_files %}
-  <section class="stack" aria-labelledby="heldh">
-    <div class="row-between"><h2 id="heldh" style="font-size:24px">Held as lossy</h2><a class="chip notch" href="/lossy">Fallback attempts</a></div>
-    <div class="tblwrap notch"><ul class="tracks">{% for p in a.lossy_files %}<li><span class="badge notch b-lossy">Lossy</span><span>{{ p }}</span></li>{% endfor %}</ul></div>
-    {% set fb = 'cadence fetch --artist ' ~ (a.artist|shq) ~ ' --fallback orpheus --fallback soulseek' %}
-    <div class="chips"><button class="chip notch" type="button" data-copy="{{ fb }}">Copy fallback dry-run</button><button class="chip notch" type="button" data-shelf="{{ fb }}">Add to shelf</button></div>
-  </section>
-  {% endif %}
-
-  <div class="row-between"><h2 style="font-size:24px">Releases</h2>
+  <section class="stack" aria-labelledby="relh">
+  <div class="row-between"><h2 id="relh">Releases</h2>
     {% if a.releases %}
     {% set counts = {'owned': 0, 'partial': 0, 'missing': 0, 'unknown': 0} %}
     {% for r in a.releases %}{% if counts.update({r.state: counts[r.state] + 1}) %}{% endif %}{% endfor %}
-    <div class="chips js-only" role="group" aria-label="Show releases" hidden>
-      <button class="chip notch" type="button" data-filter="all" aria-pressed="true">All {{ a.releases|length }}</button>
+    <div class="filters js-only" role="group" aria-label="Show releases" hidden>
+      <button class="chip" type="button" data-filter="all" aria-pressed="true">All <b>{{ a.releases|length }}</b></button>
       {% for st, label in [('missing', 'Missing'), ('partial', 'Partial'), ('owned', 'Owned'), ('unknown', 'No tracks yet')] %}{% if counts[st] %}
-      <button class="chip notch" type="button" data-filter="{{ st }}" aria-pressed="false">{{ label }} {{ counts[st] }}</button>{% endif %}{% endfor %}
+      <button class="chip" type="button" data-filter="{{ st }}" aria-pressed="false">{{ label }} <b>{{ counts[st] }}</b></button>{% endif %}{% endfor %}
     </div>
-    {% if counts.missing %}<button class="chip notch js-only" type="button" data-queue-discography data-artist-id="{{ a.artist_id }}" title="Uses the types ticked above" hidden>Queue discography</button>{% endif %}
     {% endif %}
   </div>
   {% if a.releases %}
-  <section class="grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr))" aria-label="Releases" id="releases">
-    {% set yr = namespace(y='') %}
-    {% for r in a.releases %}
-    {% if r.year != yr.y %}{% set yr.y = r.year %}<h3 class="yearhead" style="grid-column:1/-1" data-year="{{ r.year }}">{{ r.year }}</h3>{% endif %}
-    <article class="release notch bevel" data-state="{{ r.state }}" data-year="{{ r.year }}">
-      <div class="cover notch{% if not r.owned %} unowned{% endif %}">{{ r.title|cover(r.owned, r.total) }}<img class="art" src="/cover/{{ r.id }}.jpg" alt="" loading="lazy" decoding="async" onerror="this.remove()">{{ dots(r) }}{% if r.new %}<span class="newmark">NEW</span>{% endif %}</div>
-      <h3><a href="/album/{{ r.id }}">{{ r.title }}</a></h3>
-      <span class="sub">{{ r.type|capitalize }}{% if r.date %} &middot; {{ r.date[:4] }}{% endif %}{% if r.editions > 1 %} &middot; {{ r.editions }} editions{% endif %}</span>
-      {{ badge(r.state, r.owned, r.total) }}
-      {% if r.own == 'some' %}<a class="chip notch" href="/add/album?artist={{ a.artist|urlencode }}&amp;album={{ r.title|urlencode }}" title="Find copies of the rest of this album and get them">Grab album</a>{% endif %}
-      <details class="why"><summary>Why?</summary>
-        <p>{% if r.state == 'owned' %}Every recording on this release is linked to a file in your library.
-        {% elif r.state == 'partial' %}{{ r.owned }} of {{ r.total }} recordings are linked to files. The rest have no file yet{% if r.extras_missing %}, and {{ r.extras_missing }} more appear only on other editions{% endif %}.
-        {% elif r.state == 'missing' %}No file in your library is linked to a recording on this release.
-        {% else %}The track list has not been fetched, so Cadence cannot say what is missing.{% endif %}</p></details>
+  <div class="shelfgrid" id="releases">
+    {% for kind, heading in [('album', 'Albums'), ('ep', 'EPs'), ('single', 'Singles'), ('compilation', 'Compilations'), ('other', 'Other')] %}
+    {% for r in a.releases if (r.type if r.type in ('album', 'ep', 'single', 'compilation') else 'other') == kind %}
+    {% if loop.first %}<h3 class="group" data-group="{{ kind }}">{{ heading }}</h3>{% endif %}
+    <article class="release" data-state="{{ r.state }}" data-in="{{ kind }}">
+      <a class="cover notch{% if not r.owned %} unowned{% endif %}" href="/album/{{ r.id }}" tabindex="-1" aria-hidden="true">{{ r.title|cover(r.owned, r.total) }}<img class="art" src="/cover/{{ r.id }}.jpg" alt="" loading="lazy" decoding="async" onerror="this.remove()">{% if r.new %}<span class="newmark">NEW</span>{% endif %}</a>
+      <h3><a href="/album/{{ r.id }}" data-jk>{{ r.title }}</a></h3>
+      <span class="sub">{{ r.date[:4] if r.date else 'Undated' }}{% if r.editions > 1 %} &middot; {{ r.editions }} editions{% endif %}</span>
+      {{ badge(r.state, r.owned, r.total, r.q) }}
     </article>
-    {% endfor %}
-  </section>
-  <p class="label" style="text-transform:none;letter-spacing:.3px;font-size:13px">Releases without art show a pixel cover that fills from the bottom as you own more of it; real art is dimmed while you own none of the release. Corner dots: left is the best quality you own (teal bright hi-res, teal lossless, gold lossy), right is how much you own (filled all, half some, hollow none).</p>
+    {% endfor %}{% endfor %}
+  </div>
   {% else %}
     {% call empty("No releases yet", "reeds") %}<p>The catalogue has not been synced for this artist. <code>cadence sync-catalog --artist {{ a.artist|shq }}</code></p>{% endcall %}
   {% endif %}
+  </section>
 
-  {% if a.missing_recordings %}
-  <h2 style="font-size:24px">Missing recordings</h2>
-  <div class="tblwrap notch"><ul class="tracks">
-    {% for m in a.missing_recordings %}
-    <li><span style="flex:1">{{ m.title }}{% if m.variant %} <span class="label">{{ m.variant }}</span>{% endif %}</span><span class="sub label">{{ m.releases|join(', ') }}</span></li>
-    {% endfor %}
-  </ul></div>
+  {% if a.lossy_files %}
+  <section class="stack" aria-labelledby="heldh">
+    {% set fb = 'cadence fetch --artist ' ~ (a.artist|shq) ~ ' --fallback orpheus --fallback soulseek' %}
+    <div class="row-between"><h2 id="heldh">Lossy files</h2><div class="chips"><a class="chip" href="/lossy">See what was tried</a>
+      {% call menu() %}<button class="chip" type="button" data-copy="{{ fb }}">Copy fallback dry-run</button><button class="chip" type="button" data-shelf="{{ fb }}">Add to shelf</button>{% endcall %}</div></div>
+    <div class="tblwrap notch"><ul class="tracks">{% for p in a.lossy_files %}<li><span class="grow">{{ p }}</span><span class="badge b-lossy">Lossy</span></li>{% endfor %}</ul></div>
+  </section>
   {% endif %}
 
+  {% if a.missing_recordings %}
+  <section class="stack" aria-labelledby="missh">
+  <h2 id="missh">Missing tracks</h2>
+  <div class="tblwrap notch"><ul class="tracks">
+    {% for m in a.missing_recordings %}
+    <li><span class="grow">{{ m.title }}{% if m.variant %} <span class="label">{{ m.variant }}</span>{% endif %}</span><span class="label rels">{{ m.releases|join(', ') }}</span></li>
+    {% endfor %}
+  </ul></div>
+  </section>
+  {% endif %}
 </div>
 {% endblock %}

@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% from "_ui.html" import menu %}
+{% block title %}New releases &middot; Cadence{% endblock %}
+{% block bodyclass %}drawn focuspage{% endblock %}
+{% block scripts %}<link rel="preload" href="/api/new?scope={{ scope }}" as="fetch" crossorigin>
+<script src="/static/look.js?v={{ asset_v }}" defer></script>
+<script src="/static/focus.js?v={{ asset_v }}" defer></script>{% endblock %}
+{% block body %}
+<canvas class="sky" aria-hidden="true"></canvas>
+<div class="nr" data-focus data-scope="{{ scope }}" data-show="{{ show }}">
+  <header class="nr-head">
+    <div class="nr-words"><h1>New releases</h1><p data-n="sum" role="status"></p></div>
+    <div class="nr-tools">
+      <div class="tri" role="group" aria-label="Which releases">
+        {% for key, label in [('all', 'Everything'), ('missing', 'Not mine yet'), ('upcoming', 'Coming up')] %}<button type="button" data-show="{{ key }}" aria-pressed="{{ 'true' if key == show else 'false' }}">{{ label }}</button>{% endfor %}
+      </div>
+      <button class="btn ghost" type="button" data-n="scope" aria-label="Whose releases">Artists you follow</button>
+      {% call menu('<span class="nr-more">More</span><span class="nr-dots" aria-hidden="true">...</span>'|safe, 'btn ghost') %}
+        <button class="chip nr-small" type="button" data-n="scope2"></button>
+        <button class="chip" type="button" data-n="today">Go to today</button>
+        <a class="chip" data-n="list" href="/new?view=list">Show as a list</a>
+      {% endcall %}
+    </div>
+  </header>
+  <div class="nr-mid">
+    <canvas class="nr-pic" data-n="pic" aria-hidden="true"></canvas>
+    <div class="nr-side">
+      <section class="plate nr-plate" data-n="plate" aria-live="polite" hidden>
+        <h2 data-n="t"></h2><p class="nr-by"><a data-n="by" href="#"></a></p><p data-n="k"></p><p class="nr-a" data-n="a"></p>
+        <div class="nr-acts"><button class="btn" type="button" data-n="go" hidden></button><a class="btn" data-n="find" href="/add" hidden></a><button class="btn ghost" type="button" data-n="drop" hidden></button>
+          <span class="nr-arr"><button class="btn ghost" type="button" data-n="prev" aria-label="Earlier">&lt;</button><button class="btn ghost" type="button" data-n="next" aria-label="Later">&gt;</button></span>
+          <span class="nr-links"><a data-n="see" href="#">See the album</a><a data-n="job" href="/activity" hidden>See the download</a></span></div>
+      </section>
+      <section class="plate nr-plate" data-n="none" hidden><h2></h2><p></p><div class="nr-acts"><button class="btn ghost" type="button" hidden></button><a class="btn ghost" href="/add">Find an artist</a></div></section>
+      <p class="nr-hint" data-n="hint"></p>
+    </div>
+  </div>
+  <div class="nr-line"><canvas data-n="line" aria-hidden="true"></canvas><p class="nr-tip" data-n="tip" aria-hidden="true" hidden><b></b><span></span></p></div>
+</div>
+<noscript><div class="content"><h1>New releases</h1><p class="lede">This page is drawn with JavaScript. <a href="/new?view=list">Show it as a plain list</a>.</p></div></noscript>
+{% endblock %}

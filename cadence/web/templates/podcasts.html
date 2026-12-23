@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% from "_pond.html" import empty with context %}
+{% from "_sprites.html" import lily with context %}
+{% block title %}Podcasts &middot; Cadence{% endblock %}
+{% set CARD = {'on': 'On the player card', 'todo': 'Goes on the card next time it is in', 'leaving': 'Comes off the card next time it is in', 'wont': 'Picked, but does not fit on the card',
+               'off': 'Not on the player card', 'full': 'Does not fit on the card with the music'} %}
+{% block body %}
+<div class="content">
+  <header class="pagehead"><div><h1><span aria-hidden="true">{{ lily(1) }}</span>Podcasts</h1><p class="sub">{{ feed.shows|length }} show{{ '' if feed.shows|length == 1 else 's' }}</p></div><a class="chip notch" href="/podcasts">Show the wave</a></header>
+  {% for s in feed.shows %}
+  <section class="stack" aria-labelledby="s{{ s.id }}">
+    <h2 id="s{{ s.id }}" class="group">{{ s.name }}</h2>
+    <p class="fine">{{ s.eps|length }} episode{{ '' if s.eps|length == 1 else 's' }}, {{ '%.1f GB'|format(s.bytes / 1e9) if s.bytes >= 1e9 else '%d MB'|format([s.bytes / 1e6, 1]|max|round) }}. {{ CARD[s.card] }}.</p>
+    <details{% if feed.shows|length == 1 %} open{% endif %}><summary>Episodes</summary>
+      <div class="tblwrap"><table class="tbl"><thead><tr><th>Season</th><th>Episode</th><th>Title</th><th>Date</th><th>Minutes</th></tr></thead><tbody>
+      {% for title, season, number, date, seconds, size in s.eps %}<tr><td>{{ season if season is not none }}</td><td>{{ number if number is not none }}</td><td>{{ title }}</td><td>{{ date|day }}</td><td>{{ (seconds / 60)|round|int if seconds }}</td></tr>{% endfor %}
+      </tbody></table></div></details>
+  </section>
+  {% else %}
+    {% call empty("No podcasts yet", "reeds") %}<p>Put a folder with a podcast in your Podcasts folder, then <a href="/podcasts">add it</a>.</p>{% endcall %}
+  {% endfor %}
+</div>
+{% endblock %}

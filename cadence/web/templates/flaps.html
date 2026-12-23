@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% from "_ui.html" import menu %}
+{% block title %}Activity &middot; Cadence{% endblock %}
+{% block bodyclass %}drawn flapspage{% endblock %}
+{% block scripts %}<script src="/static/look.js?v={{ asset_v }}" defer></script>
+<script src="/static/flaps.js?v={{ asset_v }}" defer></script>{% endblock %}
+{% block body %}
+<h1 class="sr-only">Activity</h1>
+<div class="fl" data-flaps>
+  <canvas class="fl-cv" aria-hidden="true"></canvas>
+  <div class="fl-sum" data-sum aria-live="polite"><b></b><span></span></div>
+  <div class="fl-tools">
+    <button class="btn ghost" type="button" data-now hidden>Back to now</button>
+    <a class="btn ghost" href="/add" data-find hidden>Find an album</a>
+    <button class="btn ghost" type="button" data-all aria-pressed="false">Everything</button>
+    {% call menu() %}
+      <button class="chip js-only" type="button" data-notify aria-pressed="false" hidden>Notify me when downloads finish</button>
+      <a class="chip" href="/activity?view=list">Show the whole log</a>
+      <a class="chip" href="/activity.csv" download>Export report (CSV)</a>
+      <hr>
+      <button class="chip" type="button" data-clear-queue>Clear the line</button>
+    {% endcall %}
+  </div>
+  <div class="fl-stage" data-stage role="img" aria-label="The cover of the album you picked"></div>
+  <div class="fl-grid" data-grid hidden></div>
+  <div class="fl-side">
+    <section class="plate fl-plate" data-plate aria-live="polite" hidden>
+      <div class="fl-who"><h2 data-t></h2><p data-k></p></div>
+      <div class="fl-what"><p data-a></p><p data-q></p></div>
+      <div class="fl-do"><div class="fl-acts"><a class="btn" data-go href="#" hidden></a><button class="btn" type="button" data-sync hidden>Sync to card</button><button class="btn ghost" type="button" data-no hidden></button><button class="btn ghost" type="button" data-only hidden></button></div>
+        <button class="fl-how" type="button" data-how aria-expanded="false" hidden>What happened</button></div>
+      <ul class="fl-log" data-log hidden></ul>
+    </section>
+    <ul class="fl-list" data-list aria-label="Albums, what is coming in first, then the newest"></ul>
+  </div>
+  <p class="fl-tip" data-tip hidden><b></b><span></span></p>
+</div>
+<script type="application/json" id="feed-data">{{ feed|tojson }}</script>
+<noscript><div class="content"><p class="lede">The wall needs JavaScript. <a href="/activity?view=list">Show the downloads as a list</a>.</p></div></noscript>
+{% endblock %}
