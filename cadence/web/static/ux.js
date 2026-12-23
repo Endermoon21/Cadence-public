@@ -30,8 +30,8 @@
   };
   function syncPrefs() {
     $$('[data-pref]').forEach(function (b) {
-      var on = store('cadence.' + b.dataset.pref) === '1', name = b.dataset.pref === 'sound' ? 'Sound' : 'Quiet pond';
-      b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.textContent = name + ': ' + (on ? 'on' : 'off');
+      var on = store('cadence.' + b.dataset.pref) === '1';
+      b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.textContent = on ? 'on' : 'off';
     });
   }
   document.addEventListener('click', function (e) {
@@ -43,7 +43,7 @@
   });
   // Pond light: follow the clock, or pin dawn, day, dusk or night.
   var LIGHTS = ['auto', 'dawn', 'day', 'dusk', 'night'];
-  function syncLight() { $$('[data-cycle="light"]').forEach(function (b) { var v = store('cadence.light') || 'auto'; b.textContent = 'Light: ' + v; }); }
+  function syncLight() { $$('[data-cycle="light"]').forEach(function (b) { var v = store('cadence.light') || 'auto'; b.textContent = v; }); }
   document.addEventListener('click', function (e) {
     var b = e.target.closest('[data-cycle="light"]'); if (!b) return;
     var cur = store('cadence.light') || 'auto', next = LIGHTS[(LIGHTS.indexOf(cur) + 1) % LIGHTS.length];
@@ -55,13 +55,13 @@
   // ---- greeting by the viewer's clock --------------------------------------------------------------------------
   $$('[data-greet]').forEach(function (el) {
     var h = new Date().getHours();
-    el.textContent = h < 5 ? 'Still up' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+    el.textContent = h < 5 ? 'Still up?' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
   });
 
   // ---- command palette ------------------------------------------------------------------------------------------
   var pal = $('#palette'), help = $('#help'), q = $('#pal-q'), list = $('#pal-list');
-  var pages = [['Inbox', '/', 'page'], ['Library', '/library', 'page'], ['Add', '/add', 'page'], ['Activity', '/activity', 'page'],
-               ['Player card', '/player', 'page'], ['Held as lossy', '/lossy', 'page'], ['New releases', '/new', 'page'], ['Diagnostics', '/diagnostics', 'page'], ['Command shelf', '#shelf', 'action'], ['Cast a net: random artist with something missing', '/surprise', 'action']];
+  var pages = [['Home', '/', 'page'], ['Library', '/library', 'page'], ['Add', '/add', 'page'], ['Activity', '/activity', 'page'],
+               ['Player card', '/player', 'page'], ['Held as lossy', '/lossy', 'page'], ['New releases', '/new', 'page'], ['Diagnostics', '/diagnostics', 'page'], ['Command shelf', '#shelf', 'action'], ['A random artist with something missing', '/surprise', 'action']];
   var artists = null, items = [], sel = 0;
   function loadArtists(cb) {
     if (artists) return cb();
@@ -76,12 +76,12 @@
   }
   function render() {
     var query = q.value.trim().toLowerCase(), out = [];
-    pages.forEach(function (p) { var s = match(p[0], query); if (s) out.push({ s: s + 0.5, label: p[0], href: p[1], hint: p[2] }); });
+    pages.forEach(function (p) { var s = match(p[0], query); if (s) out.push({ s: s + (p[2] === 'page' ? 0.5 : -0.5), label: p[0], href: p[1], hint: p[2] }); });
     (artists || []).forEach(function (a) { var s = match(a.name, query); if (s) out.push({ s: s, label: a.name, href: '/artist/' + a.id,
       hint: a.missing ? a.missing + ' missing' : (a.total ? 'complete' : 'artist') }); });
     out.sort(function (x, y) { return y.s - x.s; }); items = out.slice(0, 8); sel = Math.min(sel, Math.max(0, items.length - 1));
     list.innerHTML = '';
-    if (!items.length) { var li = document.createElement('li'); li.className = 'none'; li.textContent = 'Nothing by that name in the pond.'; list.appendChild(li); return; }
+    if (!items.length) { var li = document.createElement('li'); li.className = 'none'; li.textContent = 'No page or artist by that name.'; list.appendChild(li); return; }
     items.forEach(function (it, i) {
       var li = document.createElement('li'); li.setAttribute('role', 'option'); li.setAttribute('aria-selected', i === sel ? 'true' : 'false');
       var a = document.createElement('a'); a.href = it.href;
@@ -102,10 +102,25 @@
     });
     pal.addEventListener('click', function (e) { if (e.target === pal) pal.close(); });
   }
-  if (help) help.addEventListener('click', function (e) { if (e.target === help) help.close(); });
+  [help, $('#settings')].forEach(function (d) { if (d) d.addEventListener('click', function (e) { if (e.target === d) d.close(); }); });
+
+  // ---- overflow menus (<details class="menu">): one open at a time; a choice, a click elsewhere or Escape closes them ----
+  function closeMenus(except) { $$('details.menu[open]').forEach(function (m) { if (m !== except) m.open = false; }); }
+  document.addEventListener('click', function (e) {
+    var m = e.target.closest('details.menu');
+    closeMenus(m && !e.target.closest('.menu-in a, .menu-in button') ? m : null);
+  });
+  document.addEventListener('htmx:beforeSwap', function (e) {   // a refresh of Activity must not shut a menu that is being read
+    var t = e.detail && e.detail.target; if (t && t.id === 'live' && t.querySelector('details.menu[open]')) e.detail.shouldSwap = false;
+  });
+  document.addEventListener('keydown', function (e) {
+    var m = e.key === 'Escape' && $('details.menu[open]'); if (m) { m.open = false; $('summary', m).focus(); }
+  });
   document.addEventListener('click', function (e) {
     var o = e.target.closest('[data-open]'); if (!o) return;
+    var from = o.closest('dialog'), set = $('#settings'); if (from) from.close();   // Settings makes way for what it opens
     if (o.dataset.open === 'palette') openPalette(); else if (o.dataset.open === 'help' && help && help.showModal) help.showModal();
+    else if (o.dataset.open === 'settings' && set && set.showModal) set.showModal();
   });
 
   // ---- keyboard shortcuts ---------------------------------------------------------------------------------------
@@ -114,7 +129,7 @@
   document.addEventListener('keydown', function (e) {
     var typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || '') || e.target.isContentEditable;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); return; }
-    if (typing || e.ctrlKey || e.metaKey || e.altKey || (pal && pal.open) || (help && help.open)) return;
+    if (typing || e.ctrlKey || e.metaKey || e.altKey || $('dialog[open]')) return;
     var k = e.key;
     kpos = k.toLowerCase() === konami[kpos].toLowerCase() ? kpos + 1 : (k === konami[0] ? 1 : 0);
     if (kpos === konami.length) { kpos = 0; koiRain(); return; }
@@ -191,7 +206,7 @@
     var f = b.dataset.filter;
     $$('[data-filter]').forEach(function (x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
     $$('#releases [data-state]').forEach(function (r) { r.hidden = !(f === 'all' || r.dataset.state === f); });
-    $$('#releases .yearhead').forEach(function (h) { h.hidden = !$$('#releases [data-state][data-year="' + h.dataset.year + '"]').some(function (r) { return !r.hidden; }); });
+    $$('#releases .group').forEach(function (h) { h.hidden = !$$('#releases [data-in="' + h.dataset.group + '"]').some(function (r) { return !r.hidden; }); });
   });
 
   // ---- Delete buttons: one click moves files to the Trash on the action server (:8765), then an Undo toast -------------

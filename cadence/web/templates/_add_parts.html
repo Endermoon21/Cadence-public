@@ -1,5 +1,5 @@
 {# Pieces shared by the Add pages: the tabs, the search box, and the two kinds of album card. #}
-{% from "_pond.html" import badge, dots with context %}
+{% from "_pond.html" import badge with context %}
 
 {% macro tabs(tab) %}
 <nav class="addtabs" aria-label="What to add">
@@ -30,34 +30,33 @@
 {% endmacro %}
 
 {% macro serve_find(artist, title, label) -%}
-<a class="chip notch act" href="/add/album?artist={{ artist|urlencode }}&amp;album={{ title|urlencode }}" title="Find copies of {{ title }} on Soulseek and get one">{{ label }}<span aria-hidden="true">&nbsp;&rarr;</span></a>
+<a class="chip notch act" href="/add/album?artist={{ artist|urlencode }}&amp;album={{ title|urlencode }}" title="Find copies of {{ title }} on Soulseek and get one">{{ label }}</a>
 {%- endmacro %}
 
 {# An album the ledger knows: real art when there is some, ownership dots and badge, a way to get what is missing. #}
 {% macro libcard(r, show_artist=True) %}
 {% set state = {'all': 'owned', 'some': 'partial', 'none': 'missing'}[r.own] if r.total else 'unknown' %}
-<article class="release fcard notch bevel" data-state="{{ state }}">
-  <a class="cover notch{% if not r.owned %} unowned{% endif %}" href="/album/{{ r.id }}" tabindex="-1" aria-hidden="true">{{ r.title|cover(r.owned, r.total) }}<img class="art" src="/cover/{{ r.id }}.jpg" alt="" loading="lazy" decoding="async" onerror="this.remove()">{{ dots(r) }}</a>
+<article class="release fcard" data-state="{{ state }}">
+  <a class="cover notch{% if not r.owned %} unowned{% endif %}" href="/album/{{ r.id }}" tabindex="-1" aria-hidden="true">{{ r.title|cover(r.owned, r.total) }}<img class="art" src="/cover/{{ r.id }}.jpg" alt="" loading="lazy" decoding="async" onerror="this.remove()"></a>
   <h3><a href="/album/{{ r.id }}">{{ r.title }}</a></h3>
-  <span class="sub">{% if show_artist %}<a href="/artist/{{ r.artist_id }}">{{ r.artist }}</a> &middot; {% endif %}{{ (r.type or 'release')|capitalize }}{% if r.year %} &middot; {{ r.year }}{% endif %}{% if r.editions > 1 %} &middot; {{ r.editions }} editions{% endif %}</span>
-  <div class="fcard-foot">{{ badge(state, r.owned, r.total) }}
+  <span class="sub">{% if show_artist %}<a href="/artist/{{ r.artist_id }}">{{ r.artist }}</a> &middot; {% endif %}{{ 'EP' if r.type == 'ep' else (r.type or 'release')|capitalize }}{% if r.year %} &middot; {{ r.year }}{% endif %}{% if r.editions > 1 %} &middot; {{ r.editions }} editions{% endif %}</span>
+  <div class="fcard-foot">{{ badge(state, r.owned, r.total, r.q) }}
     {% if r.own == 'some' %}{{ serve_find(r.artist, r.title, 'Get the rest') }}{% elif r.own == 'none' %}{{ serve_find(r.artist, r.title, 'Find copies') }}{% endif %}</div>
 </article>
 {% endmacro %}
 
 {% set SRC = {'tidal': 'Tidal', 'musicbrainz': 'MusicBrainz', 'ytm': 'YouTube Music'} %}
-{% set SRC_SHORT = {'tidal': 'TIDAL', 'musicbrainz': 'MB', 'ytm': 'YTM'} %}
 
 {# An album only the catalogues know: a pixel cover from its title, which catalogues list it, and Find copies. #}
 {% macro catcard(r) %}
-<article class="release fcard notch bevel" data-state="catalog">
+<article class="release fcard" data-state="catalog">
   <div class="cover notch unowned" aria-hidden="true">{{ (r.artist ~ ' ' ~ r.title)|cover(0, 0) }}</div>
   <h3>{{ r.title }}</h3>
-  <span class="sub">{{ r.artist }} &middot; {{ (r.type or 'album')|capitalize }}{% if r.year %} &middot; {{ r.year }}{% endif %}</span>
+  <span class="sub">{{ r.artist }} &middot; {{ 'EP' if (r.type or '')|lower == 'ep' else (r.type or 'album')|capitalize }}{% if r.year %} &middot; {{ r.year }}{% endif %}</span>
   {% set names = [] %}{% for s in r.sources if s in SRC %}{% if names.append(SRC[s]) %}{% endif %}{% endfor %}
-  <span class="srcs" title="Listed by {{ names|join(', ') }}">{% for s in r.sources if s in SRC %}<span class="src s-{{ s }}" aria-hidden="true">{{ SRC_SHORT[s] }}</span>{% endfor %}<span class="sr-only">Listed by {{ names|join(', ') }}</span></span>
-  <div class="fcard-foot"><span class="badge notch b-missing">Not in library</span>{{ serve_find(r.artist, r.title, 'Find copies') }}</div>
+  <span class="srcs" title="Listed by {{ names|join(', ') }}">{% for s in r.sources if s in SRC %}<span class="src s-{{ s }}" aria-hidden="true">{{ SRC[s] }}</span>{% endfor %}<span class="sr-only">Listed by {{ names|join(', ') }}</span></span>
+  <div class="fcard-foot">{{ serve_find(r.artist, r.title, 'Find copies') }}</div>
 </article>
 {% endmacro %}
 
-{% macro skeleton(n) %}{% for i in range(n) %}<div class="release fcard notch skel" aria-hidden="true"><div class="cover notch"></div><i></i><i class="short"></i></div>{% endfor %}{% endmacro %}
+{% macro skeleton(n) %}{% for i in range(n) %}<div class="release fcard skel" aria-hidden="true"><div class="cover notch"></div><i></i><i class="short"></i></div>{% endfor %}{% endmacro %}

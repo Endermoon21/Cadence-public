@@ -19,7 +19,7 @@ Cadence is a personal project that grew out of running a large FLAC library on a
 - **Lossless gate with fallbacks.** If a source serves lossy audio, Cadence tries other editions, then OrpheusDL and Soulseek (slskd behind gluetun with a VPN gate), and only then holds the file in staging.
 - **Request flow.** Plain-words requests ("get the new ... album") become plans you approve from the web UI or an ntfy push; Home Assistant can post requests to the API.
 - **Release watcher.** Follow artists and get new releases offered for approval; nothing downloads without a go-ahead.
-- **Web UI.** FastAPI + Jinja + htmx PWA: Library, Artist, Add, Activity, Inbox, Lossy, Diagnostics and a Player page for the card meter and card picks.
+- **Web UI.** FastAPI + Jinja + htmx PWA: Home (what needs you, new releases), Library, Artist, Album, Add, Activity, Lossy, Diagnostics and a Player card page for the card meter and card picks.
 - **Portable-player card sync.** Choose albums by checkbox against a size budget, build a card-ready copy (16-bit FLAC, clean tags, baseline covers) and rsync it to the card with a macOS launchd agent that only writes to a marked card and never deletes.
 - **Media-server hooks.** After files land: Music Assistant, Jellyfin, Navidrome and Home Assistant are told.
 - **Operations.** Library rescan, integrity-checked ledger backups, health alerts, scheduled-job container wrapper, optional local-LLM suggestions (suggest-only; you accept).

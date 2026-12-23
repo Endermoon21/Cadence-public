@@ -1,0 +1,26 @@
+{# Small pieces every page shares: icons drawn on the same 9x9 grid as the sprites, the overflow menu and the status lines. #}
+{% macro ico(name, cls='ico') -%}
+{% set P = {
+  'inbox': 'M4 0h1v1h1v1h1v1h1v1h1v1H8v4H5V6H4v3H1V5H0V4h1V3h1V2h1V1h1z',
+  'library': 'M0 1h2v7H0zM3 1h2v7H3zM6 2h2v6H6z',
+  'add': 'M4 1h1v3h3v1H5v3H4V5H1V4h3z',
+  'activity': 'M0 5h2V3h1V1h1v7H3V5H2v1H0zM5 3h1v4h1V4h2v1H8v3H5z',
+  'player': 'M1 0h5l2 2v7H1zM3 1v2h1V1zM5 1v2h1V1z',
+  'search': 'M2 0h3v1h1v1h1v3H6v1H5v1H2V6H1V5H0V2h1V1h1zM2 2v3h3V2zM6 6h1v1h1v1h1v1H8V8H7V7H6z',
+  'settings': 'M0 1h5V0h2v1h2v1H7v1H5V2H0zM0 4h1V3h2v1h6v1H3v1H1V5H0zM0 7h5V6h2v1h2v1H7v1H5V8H0z',
+} %}<svg class="{{ cls }} px" viewBox="0 0 9 9" aria-hidden="true" fill="currentColor"><path fill-rule="evenodd" d="{{ P[name] }}"/></svg>
+{%- endmacro %}
+
+{# An overflow menu for the rarer actions. It is a <details>, so it opens without scripts. #}
+{% macro menu(label='More', cls='chip', side='') %}
+<details class="menu{{ ' ' ~ side if side }}"><summary class="{{ cls }} notch">{{ label }}</summary><div class="menu-in">{{ caller() }}</div></details>
+{% endmacro %}
+
+{# What Cadence knows about the things it depends on. qol.js keeps the Tidal line current. #}
+{% macro statuslines(status) %}
+<div class="statusbox" role="group" aria-label="Status">
+  {% set t = status.tidal %}
+  <span class="row"><span>Tidal</span><span data-led="tidal" class="led {{ 'ok' if t == 'ok' else 'warn' if t == 'cooling' else 'off' }}">{{ 'OK' if t == 'ok' else 'COOLING' if t == 'cooling' else '—' }}</span></span>
+  <span class="row"><span>Player card</span>{% if status.card %}<span class="led off" title="{{ status.card.label or 'Card' }}: Cadence can tell when it last saw the card, not whether it is plugged in">{{ 'SEEN ' ~ (status.card.seen_s|short_ago) if status.card.seen_s is not none else 'ON FILE' }}</span>{% else %}<span class="led off">—</span>{% endif %}</span>
+</div>
+{% endmacro %}

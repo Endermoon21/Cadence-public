@@ -1,15 +1,14 @@
 {% extends "base.html" %}
 {% from "_pond.html" import pond, empty, relcard with context %}
-{% from "_sprites.html" import koi with context %}
-{% block title %}Inbox · Cadence{% endblock %}
+{% block title %}Home · Cadence{% endblock %}
 {% block body %}
 <div class="content">
-  {% call pond(tall=True) %}<h1>Inbox</h1><span class="label" aria-live="polite"><span data-greet>Hello</span>.{% if inbox.ledger %} {{ inbox.cards|length }} thing{{ '' if inbox.cards|length == 1 else 's' }} need{{ 's' if inbox.cards|length == 1 else '' }} you.{% endif %}</span>{% endcall %}
+  {% call pond(tall=True) %}<h1 data-greet>Hello</h1>{% if inbox.ledger %}<p>{% if inbox.cards %}{{ inbox.cards|length }} thing{{ '' if inbox.cards|length == 1 else 's' }} need{{ 's' if inbox.cards|length == 1 else '' }} you.{% else %}Nothing needs you.{% endif %}</p>{% endif %}{% endcall %}
 
-  <form class="searchbar" action="/add" role="search">
-    <label class="sr-only" for="q">Search the artists in your ledger</label>
-    <input id="q" name="q" type="search" placeholder="Search your artists" autocomplete="off">
-    <button class="btn notch bevel press" type="submit">Search</button>
+  <form class="searchbar wide" action="/add" role="search">
+    <label class="sr-only" for="q">Find an album or an artist</label>
+    <input id="q" name="q" type="search" placeholder="Find an album or an artist" autocomplete="off">
+    <button class="btn" type="submit">Search</button>
   </form>
 
   {% if not inbox.ledger %}
@@ -19,44 +18,44 @@
     {% endcall %}
   {% else %}
     {% set t = inbox.totals %}
-    <div class="tiles" aria-label="Ledger totals">
-      <a class="tile notch bevel" href="/library"><span class="n">{{ '{:,}'.format(t.files) }}</span><span class="label">Files</span></a>
-      <a class="tile notch bevel" href="/library"><span class="n">{{ '{:,}'.format(t.artists) }}</span><span class="label">Artists</span></a>
-      <a class="tile notch bevel {{ 'hot' if t.lossy }}" href="/library?filter=lossy"><span class="n">{{ '{:,}'.format(t.lossy) }}</span><span class="label">Lossy</span></a>
-      <a class="tile notch bevel {{ 'good' if t.running }}" href="/activity"><span class="n">{{ t.running }}</span><span class="label">Fetching now</span></a>
-    </div>
+    {% if inbox.cards %}
+    <section class="stack" aria-labelledby="needsh">
+      <h2 id="needsh">Needs you</h2>
+      <div id="tucked" class="tucked" hidden><span></span> <button class="chip" type="button" data-untuck>Bring them back</button></div>
+      <ul class="todo">
+        {% for c in inbox.cards %}
+        <li{% if c.tone == 'gold' %} class="gold"{% endif %} data-key="{{ c.tag }}|{{ c.title }}">
+          <div><h3>{{ c.title }}</h3><p>{{ c.body }}</p></div>
+          <div class="chips"><a class="chip" href="{{ c.href }}">{{ c.cta }}</a><button class="chip quiet" type="button" data-dismiss aria-label="Later: {{ c.title }}">Later</button></div>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
 
     {% if fresh.count %}
     <section class="stack" aria-labelledby="freshh">
-      <div class="row-between"><h2 id="freshh" style="font-size:22px">New in the pond</h2><a class="chip notch" href="/new">See all</a></div>
-      <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr))">{% for g in fresh.groups %}{% for r in g['items'] %}{{ relcard(r) }}{% endfor %}{% endfor %}</div>
+      <div class="row-between"><h2 id="freshh">New releases</h2><a class="chip quiet" href="/new">See all</a></div>
+      <div class="shelfgrid">{% for g in fresh.groups %}{% for r in g['items'] %}{{ relcard(r) }}{% endfor %}{% endfor %}</div>
     </section>
     {% endif %}
 
-    {% if inbox.cards %}
-    <div id="tucked" class="tucked" hidden><span></span> <button class="chip notch" type="button" data-untuck>Bring them back</button></div>
-    <section class="grid" aria-label="Needs you">
-      {% for c in inbox.cards %}
-      <article class="card notch bevel{{ ' gold' if c.tone == 'gold' }}" data-key="{{ c.tag }}|{{ c.title }}">
-        <div class="row-between">
-          <span class="tag">{{ c.tag }}</span>
-          {% if c.koi %}<span data-flip aria-hidden="true">{{ koi(2, c.koi) }}</span>{% endif %}
-        </div>
-        <h3>{{ c.title }}</h3>
-        <p>{{ c.body }}</p>
-        <div class="chips">
-          <a class="btn notch bevel press{{ ' gold' if c.tone == 'gold' }}" href="{{ c.href }}">{{ c.cta }}</a>
-          <button class="btn ghost notch bevel press" type="button" data-dismiss>Later</button>
-        </div>
-      </article>
-      {% endfor %}
-    </section>
-    {% else %}
+    {% if not inbox.cards %}
       {% call empty("Nothing needs you", "sleepy") %}
         <p>Every file is where it belongs and the koi are napping. Go listen to something.</p>
-        <p class="label" style="text-transform:none;letter-spacing:.3px;font-size:13px">{{ wisdom() }}</p>
+        <p class="fine">{{ wisdom() }}</p>
       {% endcall %}
     {% endif %}
+
+    <section class="stack" aria-labelledby="numh">
+      <h2 id="numh">Your library</h2>
+      <div class="tiles">
+        <a class="tile" href="/library"><span class="n">{{ '{:,}'.format(t.artists) }}</span><span class="label">Artists</span></a>
+        <a class="tile" href="/library"><span class="n">{{ '{:,}'.format(t.files) }}</span><span class="label">Tracks on disk</span></a>
+        <a class="tile{{ ' hot' if t.lossy }}" href="/library?filter=lossy"><span class="n">{{ '{:,}'.format(t.lossy) }}</span><span class="label">Lossy</span></a>
+        <a class="tile{{ ' good' if t.running }}" href="/activity"><span class="n">{{ t.running }}</span><span class="label">Downloading now</span></a>
+      </div>
+    </section>
   {% endif %}
 </div>
 {% endblock %}

@@ -1,4 +1,5 @@
-{% from "_sprites.html" import sprite_defs, koi, ripple, lily, tape with context %}
+{% from "_sprites.html" import sprite_defs, koi, ripple, lily with context %}
+{% from "_ui.html" import ico, statuslines %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -12,15 +13,15 @@
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/icon.svg">
 <link rel="preload" href="/static/fonts/pixelify-sans-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/static/fonts/silkscreen-latin-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/fonts/atkinson-hyperlegible-latin-400.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/tokens.css">
-<link rel="stylesheet" href="/static/app.css">
-<script src="/static/htmx.min.js" defer></script>
-<script src="/static/pond-engine.js" defer></script>
-<script src="/static/pond.js" defer></script>
-<script src="/static/ux.js" defer></script>
-<script src="/static/qol.js" defer></script>
+<link rel="preload" href="/static/fonts/atkinson-hyperlegible-latin-700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/tokens.css?v={{ asset_v }}">
+<link rel="stylesheet" href="/static/app.css?v={{ asset_v }}">
+<script src="/static/htmx.min.js?v={{ asset_v }}" defer></script>
+<script src="/static/pond-engine.js?v={{ asset_v }}" defer></script>
+<script src="/static/pond.js?v={{ asset_v }}" defer></script>
+<script src="/static/ux.js?v={{ asset_v }}" defer></script>
+<script src="/static/qol.js?v={{ asset_v }}" defer></script>
 <script type="speculationrules">{"prefetch":[{"where":{"selector_matches":".navlink"},"eagerness":"moderate"}]}</script>
 </head>
 <body>
@@ -32,71 +33,67 @@
 <div class="shell">
   <nav class="rail" aria-label="Main">
     <a class="logo" href="/" aria-label="Cadence home">{{ koi(1, 'kohaku', wag=True) }}<span>Cadence</span></a>
+    <button class="jump js-only" type="button" data-open="palette" hidden>{{ ico('search', '') }}<span>Search</span><kbd>Ctrl K</kbd></button>
     <div class="nav">
       {% for key, href, label in nav %}
-      <a class="navlink notch" href="{{ href }}"{% if key == active %} aria-current="page"{% endif %}>
-        <svg class="ico px" viewBox="0 0 9 9" aria-hidden="true" fill="currentColor">
-        {% if key == 'inbox' %}<path d="M1 1h7v4H6v1H3V5H1zM0 6h1v2h7V6h1v3H0z"/>
-        {% elif key == 'library' %}<path d="M0 1h2v7H0zM3 1h2v7H3zM6 2h2v6H6z"/>
-        {% elif key == 'add' %}<path d="M4 1h1v3h3v1H5v3H4V5H1V4h3z"/>
-        {% elif key == 'activity' %}<path d="M0 5h2V3h1V1h1v7H3V5H2v1H0zM5 3h1v4h1V4h2v1H8v3H5z"/>
-        {% else %}<path d="M1 0h5l2 2v7H1zM3 1v2h1V1zM5 1v2h1V1z"/>{% endif %}
-        </svg>
-        <span>{{ label }}</span>
-      </a>
+      <a class="navlink" href="{{ href }}"{% if key == active %} aria-current="page"{% endif %}>{{ ico(key) }}<span>{{ label }}</span></a>
       {% endfor %}
     </div>
-    <div class="statusbox notch" aria-label="Status">
-      <span class="label">Status</span>
-      {% set t = status.tidal %}
-      <span class="row"><span>Tidal gate</span><span class="led {{ 'ok' if t == 'ok' else 'warn' if t == 'cooling' else 'off' }}">{{ 'OK' if t == 'ok' else 'COOLING' if t == 'cooling' else '—' }}</span></span>
-      <span class="row"><span>Mullvad VPN</span><span class="led off">—</span></span>
-      <span class="row"><span>Player card</span>{% if status.card %}<span class="led off" title="{{ status.card.label or 'Card' }}: Cadence can tell when it last saw the card, not whether it is plugged in">{{ 'SEEN ' ~ (status.card.seen_s|short_ago) if status.card.seen_s is not none else 'ON FILE' }}</span>{% else %}<span class="led off">—</span>{% endif %}</span>
+    <div class="railfoot">
+      {{ statuslines(status) }}
+      <button class="railbtn js-only" type="button" data-open="settings" hidden>{{ ico('settings') }}<span>Settings</span></button>
+      <noscript><a class="railbtn" href="/diagnostics">Diagnostics</a></noscript>
     </div>
   </nav>
-  <main id="main">
-    <div class="phone-status">
-      <span class="ps-st" role="group" aria-label="Status"><span>TIDAL {{ 'OK' if status.tidal == 'ok' else 'COOLING' if status.tidal == 'cooling' else '—' }}</span>
-      <span>VPN —</span><span>CARD {{ '—' if not status.card else 'ON FILE' if status.card.seen_s is none else 'SEEN ' ~ (status.card.seen_s|short_ago) }}</span></span>
-      <span class="ps-go"><button class="chip notch js-only" type="button" data-open="palette" hidden>Jump to</button><button class="chip notch js-only" type="button" data-open="shelf" hidden>Shelf <b data-shelf-count>0</b></button></span>
+  <main id="main" tabindex="-1">
+    <div class="topbar">
+      <a class="logo" href="/" aria-label="Cadence home">{{ koi(1, 'kohaku') }}<span>Cadence</span></a>
+      <button class="iconbtn js-only" type="button" data-open="palette" aria-label="Search" hidden>{{ ico('search', '') }}</button>
+      <button class="iconbtn js-only" type="button" data-open="settings" aria-label="Settings" hidden>{{ ico('settings', '') }}</button>
     </div>
     {% for a in alerts %}<div class="banner notch" role="alert"><span>{{ a.text }}</span><span class="chips"><button class="chip notch" type="button" onclick="location.reload()">Try again</button><a class="chip notch" href="/diagnostics">Details</a></span></div>{% endfor %}
     {% block body %}{% endblock %}
-    <footer class="pondfoot" aria-label="Pond settings">
-      <button class="chip notch" type="button" data-pref="sound" aria-pressed="false">Sound: off</button>
-      <button class="chip notch" type="button" data-pref="quiet" aria-pressed="false">Quiet pond: off</button>
-      <button class="chip notch" type="button" data-cycle="light">Light: auto</button>
-      <a class="chip notch" href="/diagnostics">Diagnostics</a>
-      <button class="chip notch" type="button" data-cycle="text">Text: normal</button>
-      <button class="chip notch" type="button" data-open="shelf">Shelf <b data-shelf-count>0</b></button>
-      <button class="chip notch" type="button" data-open="palette">Jump to&hellip; <kbd>Ctrl K</kbd></button>
-      <button class="chip notch" type="button" data-open="help">Shortcuts <kbd>?</kbd></button>
-    </footer>
   </main>
 </div>
-<dialog id="palette" class="sheet notch" aria-label="Jump to">
+<dialog id="palette" class="sheet" aria-label="Search">
   <form method="dialog" class="sheet-in">
-    <label class="sr-only" for="pal-q">Jump to a page or an artist</label>
-    <input id="pal-q" type="text" placeholder="Jump to a page or an artist" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="pal-list">
+    <label class="sr-only" for="pal-q">Go to a page or an artist</label>
+    <input id="pal-q" type="text" placeholder="Go to a page or an artist in your library" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="pal-list">
     <ul id="pal-list" role="listbox"></ul>
-    <p class="label">Up and down to choose, Enter to go, Esc to close</p>
+    <p class="label">Looking for something new? <a href="/add">Find it on Add</a>.</p>
   </form>
 </dialog>
-<dialog id="shelf" class="sheet notch" aria-label="Command shelf">
+<dialog id="settings" class="sheet" aria-labelledby="set-h">
   <form method="dialog" class="sheet-in">
-    <div class="row-between"><h2 style="font-size:24px">Command shelf</h2><span class="label" data-shelf-n></span></div>
-    <p class="label" style="text-transform:none;letter-spacing:.3px;font-size:13px">Commands you set aside. Cadence never runs them for you, and it refuses to shelve any command that would act for real. Copy the lot as a dry-run script and run it yourself.</p>
+    <h2 id="set-h">Settings</h2>
+    <div class="prefs">
+      <div class="pref"><span id="pf-text">Text size</span><button class="chip" type="button" data-cycle="text" aria-describedby="pf-text">normal</button></div>
+      <div class="pref"><span id="pf-quiet">Quiet pond<small>Stops every animation</small></span><button class="chip" type="button" data-pref="quiet" aria-pressed="false" aria-describedby="pf-quiet">off</button></div>
+      <div class="pref"><span id="pf-light">Pond light<small>Follows the clock, or stays at one time of day</small></span><button class="chip" type="button" data-cycle="light" aria-describedby="pf-light">auto</button></div>
+      <div class="pref"><span id="pf-sound">Pond sounds</span><button class="chip" type="button" data-pref="sound" aria-pressed="false" aria-describedby="pf-sound">off</button></div>
+      <div class="pref"><span id="pf-shelf">Command shelf<small>Commands you set aside to run yourself</small></span><button class="chip" type="button" data-open="shelf" aria-describedby="pf-shelf">Open<b data-shelf-count>0</b></button></div>
+      <div class="pref"><span id="pf-keys">Keyboard shortcuts</span><button class="chip" type="button" data-open="help" aria-describedby="pf-keys">Show</button></div>
+      <div class="pref"><span id="pf-diag">Diagnostics<small>What is installed, recent problems, a report to share</small></span><a class="chip" href="/diagnostics" aria-describedby="pf-diag">Open</a></div>
+    </div>
+    {{ statuslines(status) }}
+    <button class="btn ghost" value="close">Close</button>
+  </form>
+</dialog>
+<dialog id="shelf" class="sheet" aria-label="Command shelf">
+  <form method="dialog" class="sheet-in">
+    <div class="row-between"><h2>Command shelf</h2><span class="label" data-shelf-n></span></div>
+    <p class="fine">Commands you set aside. Cadence never runs them for you, and it refuses to shelve any command that would act for real. Copy the lot as a dry-run script and run it yourself.</p>
     <ol id="shelf-list" class="shelf-list"></ol>
-    <div class="chips"><button class="chip notch" type="button" data-shelf-copy>Copy all as a script</button><button class="chip notch" type="button" data-shelf-clear>Clear shelf</button></div>
-    <button class="btn notch bevel press" value="close">Close</button>
+    <div class="chips"><button class="chip" type="button" data-shelf-copy>Copy all as a script</button><button class="chip" type="button" data-shelf-clear>Clear shelf</button></div>
+    <button class="btn ghost" value="close">Close</button>
   </form>
 </dialog>
-<dialog id="help" class="sheet notch" aria-label="Keyboard shortcuts">
+<dialog id="help" class="sheet" aria-label="Keyboard shortcuts">
   <form method="dialog" class="sheet-in">
-    <div class="row-between"><h2 style="font-size:24px">Shortcuts</h2><span aria-hidden="true">{{ tape(2, playing=False) }}</span></div>
+    <h2>Keyboard shortcuts</h2>
     <dl class="keys">
-      <dt><kbd>Ctrl K</kbd> or <kbd>/</kbd></dt><dd>Jump to a page or artist</dd>
-      <dt><kbd>g</kbd> then <kbd>i</kbd></dt><dd>Inbox</dd>
+      <dt><kbd>Ctrl K</kbd> or <kbd>/</kbd></dt><dd>Search: go to a page or an artist</dd>
+      <dt><kbd>g</kbd> then <kbd>i</kbd></dt><dd>Home</dd>
       <dt><kbd>g</kbd> then <kbd>l</kbd></dt><dd>Library</dd>
       <dt><kbd>g</kbd> then <kbd>a</kbd></dt><dd>Add</dd>
       <dt><kbd>g</kbd> then <kbd>t</kbd></dt><dd>Activity</dd>
@@ -108,11 +105,11 @@
       <dt><kbd>x</kbd></dt><dd>Select the focused library row</dd>
       <dt><kbd>f</kbd></dt><dd>Filter everything on the page by typing; <kbd>Esc</kbd> clears</dd>
       <dt><kbd>s</kbd></dt><dd>Open the command shelf</dd>
-      <dt><kbd>n</kbd></dt><dd>Cast a net: a random artist with something missing</dd>
+      <dt><kbd>n</kbd></dt><dd>A random artist with something missing</dd>
       <dt><kbd>?</kbd></dt><dd>This list</dd>
       <dt><kbd>&uarr;&uarr;&darr;&darr;&larr;&rarr;&larr;&rarr;BA</kbd></dt><dd>Try it</dd>
     </dl>
-    <button class="btn notch bevel press" value="close">Close</button>
+    <button class="btn ghost" value="close">Close</button>
   </form>
 </dialog>
 </body>

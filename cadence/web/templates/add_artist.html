@@ -4,7 +4,7 @@
 {% block title %}Add an artist · Cadence{% endblock %}
 {% block body %}
 <div class="content addpage">
-  <header class="addhead">
+  <header class="pagehead">
     <h1>Add</h1>
     {{ tabs('artist') }}
   </header>
@@ -37,11 +37,11 @@
     </section>
     {% endif %}
   {% else %}
-    {% call empty("Who should swim here?", "reeds") %}
+    {% call empty("Who do you want to add?", "reeds") %}
       <p>Search for an artist. Ones you already have show up at once; new ones come from Tidal, MusicBrainz and YouTube Music.</p>
     {% endcall %}
   {% endif %}
 </div>
-<script src="/static/add.js" defer></script>
-{% if q and serve_ok %}<script src="/static/add-artist.js" defer></script>{% endif %}
+<script src="/static/add.js?v={{ asset_v }}" defer></script>
+{% if q and serve_ok %}<script src="/static/add-artist.js?v={{ asset_v }}" defer></script>{% endif %}
 {% endblock %}

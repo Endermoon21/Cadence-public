@@ -373,6 +373,21 @@ def inbox(conn: sqlite3.Connection | None) -> dict:
     return {"ledger": True, "cards": cards, "totals": t}
 
 
+def artist_art(conn: sqlite3.Connection | None, artist_id: int | None = None) -> dict[int, int]:
+    """{artist_id: release_id}: the release whose cover stands for an artist, the one you own most of that has art.
+    Artists without one are left out and keep their sprite."""
+    if conn is None:
+        return {}
+    only, args = ("AND r.artist_id = ? ", (artist_id,)) if artist_id is not None else ("", ())
+    try:
+        rows = conn.execute("SELECT r.artist_id AS aid, r.id AS rid FROM file f JOIN track t ON t.recording_id = f.recording_id "
+                            "JOIN release r ON r.id = t.release_id WHERE r.cover IS NOT NULL AND r.role = 'own' "
+                            f"AND r.hidden_reason IS NULL {only}GROUP BY r.id ORDER BY COUNT(*), r.id", args).fetchall()
+    except sqlite3.Error:
+        return {}
+    return {r["aid"]: r["rid"] for r in rows}        # sorted by how much you own: the last one of an artist wins
+
+
 def library(conn: sqlite3.Connection | None, q: str = "", filter: str = "", sort: str = "name") -> list[dict]:
     if conn is None:
         return []

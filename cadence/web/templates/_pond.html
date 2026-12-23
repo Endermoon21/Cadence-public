@@ -14,7 +14,7 @@
   </div>
   <canvas class="pond-cv" aria-hidden="true"></canvas>
   <div class="pond-title">{{ caller() }}</div>
-  <span class="pond-hint" aria-hidden="true">TAP THE WATER</span>
+  <span class="pond-hint" aria-hidden="true">Tap the water</span>
 </div>
 {% endmacro %}
 
@@ -45,27 +45,23 @@
 </section>
 {% endmacro %}
 
-{# A state badge: always a word, never colour alone. #}
-{% macro badge(state, owned=None, total=None) %}
-{% if state == 'owned' %}<span class="badge notch bevel b-owned">Owned</span>
-{% elif state == 'partial' %}<span class="badge notch bevel b-partial">Partial {{ owned }}/{{ total }}</span>
-{% elif state == 'missing' %}<span class="badge notch b-missing">Missing</span>
-{% else %}<span class="badge notch b-unknown">No tracks yet</span>{% endif %}
+{# A state badge: always a word, never colour alone. With q (the best quality you own) it says that too. #}
+{% macro badge(state, owned=None, total=None, q=None) %}
+{% set ql = {'hires': 'Hi-res', 'lossless': 'Lossless', 'lossy': 'Lossy'}.get(q) %}
+{% if state == 'owned' %}<span class="badge {{ 'b-lossy' if q == 'lossy' else 'b-owned' }}">Owned{% if ql %} &middot; {{ ql }}{% endif %}</span>
+{% elif state == 'partial' %}<span class="badge b-partial" title="{{ owned }} of {{ total }} tracks are in your library">{{ owned }} of {{ total }}{% if ql %} &middot; {{ ql }}{% endif %}</span>
+{% elif state == 'missing' %}<span class="badge b-missing">Missing</span>
+{% else %}<span class="badge b-unknown" title="The track list has not been fetched, so Cadence cannot say what is missing">No tracks yet</span>{% endif %}
 {% endmacro %}
 
-{# Two corner dots on a cover: left is the best quality you own, right is how much of the release you own. #}
-{% macro dots(r) %}
-{% set qs = {'hires': 'Hi-res', 'lossless': 'Lossless', 'lossy': 'Lossy'} %}
-{% set text = ((qs[r.q] ~ ' is the best you own') if r.q else 'You own nothing of it yet') ~ '; ' ~ r.owned ~ ' of ' ~ r.total ~ ' recordings owned' %}
-<span class="dots" title="{{ text }}"><i class="qd q-{{ r.q or 'none' }}"></i><i class="od o-{{ r.own }}"></i></span><span class="sr-only">{{ text }}</span>
-{% endmacro %}
-
-{# A release card: cover with dots, NEW mark, title, who and when. Used by the New feed and the Inbox. #}
+{# A release card: the art, the title, who and when, and what you own of it. Used by New releases and Home. #}
 {% macro relcard(r) %}
-<article class="release notch bevel" data-state="{{ {'all': 'owned', 'some': 'partial', 'none': 'missing'}[r.own] }}">
-  <a class="cover notch{% if not r.owned %} unowned{% endif %}" href="/artist/{{ r.artist_id }}" tabindex="-1" aria-hidden="true">{{ r.title|cover(r.owned, r.total) }}<img class="art" src="/cover/{{ r.id }}.jpg" alt="" loading="lazy" decoding="async" onerror="this.remove()">{{ dots(r) }}{% if r.new %}<span class="newmark">NEW</span>{% endif %}{% if r.upcoming %}<span class="newmark soon">SOON</span>{% endif %}</a>
-  <h3><a href="/artist/{{ r.artist_id }}" data-jk style="color:inherit;text-decoration:none">{{ r.title }}</a></h3>
-  <span class="sub">{{ r.artist }} &middot; {{ r.type|capitalize }} &middot; {{ r.date[:10] }}</span>
-  {{ badge({'all': 'owned', 'some': 'partial', 'none': 'missing'}[r.own], r.owned, r.total) }}
+{% set state = {'all': 'owned', 'some': 'partial', 'none': 'missing'}[r.own] %}
+<article class="release" data-state="{{ state }}">
+  <a class="cover notch{% if not r.owned %} unowned{% endif %}" href="/album/{{ r.id }}" tabindex="-1" aria-hidden="true">{{ r.title|cover(r.owned, r.total) }}<img class="art" src="/cover/{{ r.id }}.jpg" alt="" loading="lazy" decoding="async" onerror="this.remove()">{% if r.upcoming %}<span class="newmark">SOON</span>{% elif r.new %}<span class="newmark">NEW</span>{% endif %}</a>
+  <h3><a href="/album/{{ r.id }}" data-jk>{{ r.title }}</a></h3>
+  <span class="sub"><a href="/artist/{{ r.artist_id }}">{{ r.artist }}</a></span>
+  <span class="sub">{{ 'EP' if r.type == 'ep' else r.type|capitalize }} &middot; <span title="{{ r.date[:10] }}">{{ r.date[:10]|day }}</span></span>
+  {{ badge(state, r.owned, r.total, r.q) }}
 </article>
 {% endmacro %}

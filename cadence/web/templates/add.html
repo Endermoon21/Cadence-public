@@ -4,7 +4,7 @@
 {% block title %}{% if asked %}{{ shown }} · {% endif %}Find an album · Cadence{% endblock %}
 {% block body %}
 <div class="content addpage">
-  <header class="addhead">
+  <header class="pagehead">
     <h1>Add</h1>
     {{ tabs('album') }}
   </header>
@@ -14,11 +14,11 @@
   {% include "_add_downloads.html" %}
 
   {% if not asked %}
-    {% call empty("Cast a line", "reeds") %}
-      <p>Type an album or an artist. Names from your library show up at once, and Tidal, MusicBrainz and YouTube Music fill in the rest as you type. Pick one to search for it.</p>
+    {% call empty("Find something to add", "reeds") %}
+      <p>Type an album or an artist and pick a suggestion. Your own library answers first; Tidal, MusicBrainz and YouTube Music fill in the rest.</p>
     {% endcall %}
     {% if pond_artists %}
-    <section aria-labelledby="gaps"><h2 id="gaps" class="grouphead">Artists with gaps</h2>
+    <section aria-labelledby="gaps" class="stack"><h2 id="gaps">Artists with gaps</h2>
       <div class="chips">{% for a in pond_artists %}<a class="chip notch" href="/add?artist={{ a.name|urlencode }}">{{ a.name }}<b>{{ a.missing }} missing</b></a>{% endfor %}</div>
     </section>
     {% endif %}
@@ -43,14 +43,14 @@
     {% if owned %}
     <section aria-labelledby="g-owned" class="stack">
       <h2 id="g-owned" class="grouphead">In your library <span class="count">{{ owned|length }}</span></h2>
-      <div class="grid fgrid">{% for r in owned %}{{ libcard(r, show_artist=not artist or album) }}{% endfor %}</div>
+      <div class="shelfgrid">{% for r in owned %}{{ libcard(r, show_artist=not artist or album) }}{% endfor %}</div>
     </section>
     {% endif %}
 
     {% if known %}
     <section aria-labelledby="g-known" class="stack">
-      <h2 id="g-known" class="grouphead">Known to Cadence, not owned <span class="count">{{ known|length }}</span></h2>
-      <div class="grid fgrid">{% for r in known %}{{ libcard(r, show_artist=not artist or album) }}{% endfor %}</div>
+      <h2 id="g-known" class="grouphead">Not owned yet <span class="count">{{ known|length }}</span></h2>
+      <div class="shelfgrid">{% for r in known %}{{ libcard(r, show_artist=not artist or album) }}{% endfor %}</div>
     </section>
     {% endif %}
 
@@ -59,7 +59,7 @@
       <h2 id="g-cat" class="grouphead">From the catalogues</h2>
       {% if serve_ok %}
       <p class="label asking" role="status">Asking Tidal, MusicBrainz and YouTube Music&hellip;</p>
-      <div class="grid fgrid">{{ skeleton(4) }}</div>
+      <div class="shelfgrid">{{ skeleton(4) }}</div>
       {% endif %}
       <noscript><p>The catalogue results need JavaScript.</p></noscript>
     </section>
@@ -69,5 +69,5 @@
     {% endif %}
   {% endif %}
 </div>
-<script src="/static/add.js" defer></script>
+<script src="/static/add.js?v={{ asset_v }}" defer></script>
 {% endblock %}

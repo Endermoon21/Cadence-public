@@ -120,7 +120,7 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0); u.setTransform(dpr, 0, 0, dpr, 0, 0);
       paintFloor(); if (ditherPat) paintVeils();
       koi.forEach(function (k) { k.x = clamp(k.x, 20, W - 20); k.y = clamp(k.y, 14, H - 14); });
-      var lp = [[W - 70, tall ? 72 : 52], [Math.round(W * 0.36), Math.round(H * 0.8)]];
+      var lp = [[W - 70, tall ? 72 : 52], [Math.round(W * (W < 520 ? 0.6 : 0.42)), Math.round(H * 0.8)]];
       if (!lilies.length) lilies = [{ k: 0, ang: 0, vang: 0, bob: 0, vbob: 0, r: 34 }, { k: 1, ang: 0.3, vang: 0, bob: 0, vbob: 0, r: 22 }];
       lilies.forEach(function (l, i) { l.hx = lp[i][0]; l.hy = lp[i][1]; l.x = l.hx; l.y = l.hy; l.px = l.px || 0; l.py = l.py || 0; l.pvx = l.pvx || 0; l.pvy = l.pvy || 0; l.ph = i * 2.1; });
       if (!reduced || !running) drawFrame(0);
@@ -140,7 +140,7 @@
       var parts = spec.split(':'), S = parseInt(parts[1], 10) || 2, z = parseFloat(parts[2]) || 0.3, pr = PERSONAS[PERSONA_ORDER[i % 3]], size = parseFloat(parts[3]) || 1;
       var buf = canvas(BW * S, BH * S), sh = canvas(BW * S, BH * S);
       return { v: parts[0], S: S, spr: null, buf: buf, bctx: buf.getContext('2d'), sh: sh, sctx: sh.getContext('2d'), persona: pr, name: PERSONA_ORDER[i % 3],
-               x: W * (0.15 + 0.32 * i), y: H * (0.3 + 0.2 * (i % 2)), heading: i % 2 ? Math.PI : 0, speed: 18, vx: Math.cos(i % 2 ? Math.PI : 0) * 18, vy: 0, omega: 0, glideT: 0, brake: 0, ampS: 0.05, yaw: 0, roll: 0, cruise: rr(pr.cruise[0], pr.cruise[1]),
+               x: W * (0.34 + 0.24 * i), y: H * (0.3 + 0.2 * (i % 2)), heading: i % 2 ? Math.PI : 0, speed: 18, vx: Math.cos(i % 2 ? Math.PI : 0) * 18, vy: 0, omega: 0, glideT: 0, brake: 0, ampS: 0.05, yaw: 0, roll: 0, cruise: rr(pr.cruise[0], pr.cruise[1]),
                phase: i * 2, fphase: i, tx: 0, ty: 0, wait: 0, trail: 0, boost: 0, z: z, zt: z, zwait: 2 + i * 1.7, zPrev: z, bend: 0, lead: 0,
                nib: null, follow: null, followT: 0, bubT: 0, amp: 0.05, neck: 0, scared: 0, zone: 1, size: size, alert: parts[4] === '1', ring: rr(2, 5), len: 46 * S * size, yoff: new Array(52) };
     }

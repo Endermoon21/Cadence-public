@@ -92,7 +92,7 @@ def test_activity_live_fragment_keeps_polling_so_a_new_job_shows_up(tmp_path):
     conn = db.connect(path); db.migrate(conn)
     c = TestClient(create_app(str(path)))
     idle = c.get("/activity/live").text
-    assert 'hx-trigger="every 4s"' in idle and "Quiet water" in idle  # idle: parked record, still polling for a job started elsewhere
+    assert 'hx-trigger="every 4s"' in idle and "Nothing is downloading" in idle  # idle: parked record, still polling for a job started elsewhere
     conn.execute("INSERT INTO job(kind, target, stage, state) VALUES ('fetch', 'x', 'verify', 'running')")
     conn.commit(); conn.close()
     frag = c.get("/activity/live").text
@@ -108,9 +108,11 @@ def test_pixel_cover_is_deterministic_and_fills_from_the_bottom():
     assert 0 < lit(cover("Alpha", 1, 2)) < lit(cover("Alpha", 0, 2))
 
 
-def test_artist_page_has_filters_why_and_copy_actions(seeded):
+def test_artist_page_has_filters_and_copy_actions(seeded):
     html = TestClient(create_app(seeded)).get("/artist/1").text
-    assert 'data-filter="all"' in html and "Why?" in html and "cadence fetch --artist" in html
+    assert 'data-filter="all"' in html and "cadence fetch --artist" in html
+    assert html.count('data-queue-discography') == 1 and 'data-discography-type="album"' in html   # one way to get what is missing
+    assert '<h3 class="group" data-group="' in html and 'data-in="' in html                         # releases are grouped by type
     assert "--execute" not in html                                     # the UI only ever offers the dry run
     assert "/static/ux.js" in html and 'id="palette"' in html
 
@@ -123,7 +125,7 @@ def test_pond_markup_and_engine_assets(seeded):
     assert 'id="lily-tpl"' in html and "pond-engine.js" in html
     eng = c.get("/static/pond-engine.js")
     assert eng.status_code == 200 and "CadencePond" in eng.text
-    assert "Light:" in html                                           # the pond-light chip is in the footer
+    assert 'id="settings"' in html and 'data-cycle="light"' in html   # the pond light is in Settings
 
 
 def _pond_ledger(path, rows):
@@ -168,7 +170,7 @@ def test_library_sorts_aligns_and_adds_chips(seeded):
     assert 'aria-sort="descending"' in html and 'class="pct"' in html and 'data-label="Lossy"' in html
     assert c.get("/library/rows?sort=unmatched").status_code == 200
     assert 'href="/library?filter=lossy"' in c.get("/").text and 'class="tile' in c.get("/").text    # inbox tiles are links
-    assert "Cast a line" in c.get("/add").text and "Cast a line" not in c.get("/add?q=a").text
+    assert "Find something to add" in c.get("/add").text and "Find something to add" not in c.get("/add?q=a").text
 
 
 def test_activity_stages_held_page_and_helpers(tmp_path):
@@ -215,12 +217,12 @@ def test_new_feed_dots_and_missing_reports(tmp_path):
     new = cl.get("/new")
     assert new.status_code == 200 and "NEW" in new.text and "--execute" not in new.text
     assert cl.get("/new?scope=all&show=missing").status_code == 200
-    assert cl.get("/artist/1").status_code == 200 and "dots" in cl.get("/artist/1").text
+    assert cl.get("/artist/1").status_code == 200 and 'class="badge b-' in cl.get("/artist/1").text
     m = cl.get("/missing.csv")
     assert m.headers["content-type"].startswith("text/csv") and m.text.splitlines()[0].startswith("artist")
     assert cl.get("/activity.csv").text.splitlines()[0]
     act = cl.get("/activity").text
-    assert "Copy retry for all failed" in act and "meter" in act and "--execute" not in act
+    assert "Copy retry for all failed" in act and "--execute" not in act
     for url in ("/new", "/missing.csv", "/activity.csv", "/diagnostics", "/diagnostics.txt"):
         assert cl.post(url).status_code == 405, url
 
@@ -399,7 +401,7 @@ def test_add_downloads_strip_shows_the_download_line(tmp_path):
 def test_add_an_artist_tab(seeded):
     c = TestClient(create_app(seeded, serve_link=None))
     html = c.get("/add/artist").text
-    assert 'data-suggest="artist"' in html and "Who should swim here?" in html
+    assert 'data-suggest="artist"' in html and "Who do you want to add?" in html
     html = c.get("/add/artist", params={"q": "artist"}).text
     assert "Already in your library" in html and 'href="/artist/' in html
     assert "CADENCE_SERVE_URL" in html and "add-artist.js" not in html                  # not connected to serve: says so

@@ -7,7 +7,7 @@
   {% elif error %}
     <p class="note gold notch" role="alert">{{ error }} <a class="chip notch" href="">Try again</a></p>
   {% elif rows %}
-    <div class="grid fgrid">{% for r in rows %}{{ catcard(r) }}{% endfor %}</div>
+    <div class="shelfgrid">{% for r in rows %}{{ catcard(r) }}{% endfor %}</div>
   {% else %}
     <p class="note notch">No other albums by that name in the catalogues{% if hidden %}: the {{ hidden }} they know {{ 'is' if hidden == 1 else 'are' }} already above{% endif %}.</p>
   {% endif %}

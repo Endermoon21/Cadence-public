@@ -163,12 +163,14 @@ def test_library_search_works_in_covers_and_keeps_the_view(tmp_path):
     assert 'aria-sort="descending"' in cl.get("/library?sort=missing").text
 
 
-def test_phones_reach_jump_to_and_the_shelf(tmp_path):
+def test_phones_reach_search_settings_and_the_shelf(tmp_path):
     page = TestClient(create_app(_ledger(tmp_path))).get("/").text
-    top = page[page.index('class="ps-go"'):]
-    assert 'data-open="palette"' in top[:400] and 'data-open="shelf"' in top[:400]
+    top = page[page.index('class="topbar"'):page.index("</main>")]
+    assert 'data-open="palette"' in top and 'data-open="settings"' in top
+    sheet = page[page.index('id="settings"'):page.index('id="shelf"')]
+    assert all(x in sheet for x in ('data-open="shelf"', 'data-open="help"', 'data-pref="quiet"', 'data-cycle="text"', "/diagnostics"))
     css = (STATIC / "app.css").read_text()
-    assert '.ps-go' in css
+    assert ".topbar" in css
     assert ".tbl thead { display: none; }" in css
 
 
@@ -228,3 +230,38 @@ def test_fonts_ship_with_the_app_and_the_worker_caches_them(tmp_path):
     assert "notificationclick" in sw and "const copy = r.clone()" in sw
     qol = (STATIC / "qol.js").read_text()
     assert "showNotification" in qol and "document.hidden && !notifyOn()" in qol
+
+
+def test_pages_ask_for_the_scripts_and_styles_of_this_version(tmp_path):
+    """The browser keeps the shell, so new pages with old styles would be laid out wrong: the address changes with the files."""
+    from cadence.web.app import asset_version
+    page = TestClient(create_app(_ledger(tmp_path))).get("/").text
+    for name in ("tokens.css", "app.css", "ux.js", "qol.js"):
+        assert f"/static/{name}?v={asset_version()}" in page, name
+    assert "ignoreSearch: true" in (STATIC / "sw.js").read_text()      # the offline page still finds the kept files
+
+
+def test_an_artist_is_shown_by_the_cover_you_own_most_of(tmp_path):
+    path = _ledger(tmp_path)
+    c = sqlite3.connect(path)
+    rel, = c.execute("SELECT id FROM release WHERE artist_id = 1 AND role = 'own' AND hidden_reason IS NULL").fetchone()
+    for (rec,) in c.execute("SELECT DISTINCT recording_id FROM track WHERE release_id = ?", (rel,)).fetchall():
+        c.execute("INSERT INTO file(path, source, codec, lossy, artist_id, recording_id, match) VALUES (?, 'tidal', 'flac', 0, 1, ?, 'isrc')",
+                  (f"own/{rec}.flac", rec))
+    c.commit()
+    cl = TestClient(create_app(path))
+    assert "Owned &middot; Lossless" in cl.get("/artist/1").text                 # the badge says the quality in words
+    assert "/cover/" not in cl.get("/library?view=grid").text                    # no art known: the sprite stays
+    c.execute("UPDATE release SET cover = 'x'")                                  # every release has art: the owned one is used
+    c.commit()
+    c.close()
+    assert data.artist_art(data.open_ro(path))[1] == rel and data.artist_art(None) == {}
+    assert f'src="/cover/{rel}.jpg"' in cl.get("/library?view=grid").text
+    assert f'src="/cover/{rel}.jpg"' in cl.get("/library/rows?view=grid").text
+    assert "/cover/" not in cl.get("/library").text                              # the table shows no art
+
+
+def test_day_reads_as_a_date_and_leaves_anything_else_alone():
+    from cadence.web.app import day
+    assert day("2026-12-07") == "7 Dec 2026"
+    assert [day(x) for x in ("2026", "2026-12", "", None)] == ["2026", "2026-12", "", ""]

@@ -5,6 +5,7 @@ decision. The one thing it writes is which albums go on the player's card (POST 
 `cadence card pick`); that needs a JSON body from this site and changes no file. Run it with `python -m cadence.web` (see __main__.py)."""
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import os
 import random
@@ -35,8 +36,18 @@ WISDOM = ["A tidy library is a pond with the lily pads in the right places.",
           "Lossless is a state of mind. Also a codec.",
           "If the water is still, the music is probably playing."]
 
-NAV = [("inbox", "/", "Inbox"), ("library", "/library", "Library"), ("add", "/add", "Add"),
-       ("activity", "/activity", "Activity"), ("player", "/player", "Player")]
+NAV = [("inbox", "/", "Home"), ("library", "/library", "Library"), ("add", "/add", "Add"),
+       ("activity", "/activity", "Activity"), ("player", "/player", "Player card")]
+
+
+def asset_version() -> str:
+    """A short hash of the stylesheets and scripts. Pages ask for them with ?v=<this>, so a browser never lays out new
+    pages with the old files it kept."""
+    h = hashlib.sha1()
+    for f in sorted((HERE / "static").glob("*.*s*")):
+        if f.suffix in (".css", ".js"):
+            h.update(f.read_bytes())
+    return h.hexdigest()[:10]
 
 
 def ago(seconds) -> str:
@@ -49,6 +60,15 @@ def ago(seconds) -> str:
     if s < 86400:
         return f"{round(s / 3600)} h"
     return f"{round(s / 86400)} d"
+
+
+def day(date) -> str:
+    """'2026-12-17' as '17 Dec 2026'; anything that is not a full date is left as it is."""
+    try:
+        d = dt.date.fromisoformat(date or "")
+    except ValueError:
+        return date or ""
+    return f"{d.day} {d:%b %Y}"
 
 
 def short_ago(seconds) -> str:
@@ -88,7 +108,9 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
     templates.env.filters["ago"] = ago
     templates.env.filters["shq"] = data.shq
     templates.env.filters["short_ago"] = short_ago
+    templates.env.filters["day"] = day
     templates.env.filters["source_words"] = lambda s: data.SOURCE_WORDS.get(s, s or "an unknown source")
+    templates.env.globals["asset_v"] = asset_version()
     templates.env.globals["wisdom"] = lambda: random.choice(WISDOM)
 
     def render(request: Request, name: str, conn, active: str, status_code: int = 200, **ctx) -> HTMLResponse:
@@ -121,7 +143,7 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         def go(c):
             rows = data.library(c, q, filter, sort)
             return render(request, "library.html", c, "library", rows=rows, q=q, filter=filter, sort=sort,
-                          view="grid" if view == "grid" else "table")
+                          view="grid" if view == "grid" else "table", art=data.artist_art(c) if view == "grid" else {})
         return with_conn(go)
 
     @app.get("/library/rows", response_class=HTMLResponse)
@@ -131,7 +153,8 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
         def go(c):
             rows = data.library(c, q, filter, sort)
             name = "_library_cards.html" if view == "grid" else "_library_rows.html"
-            return templates.TemplateResponse(request, name, {"rows": rows, "q": q})
+            return templates.TemplateResponse(request, name, {"rows": rows, "q": q, "filter": filter,
+                                                               "art": data.artist_art(c) if view == "grid" else {}})
         return with_conn(go)
 
     @app.get("/library.csv")
@@ -254,7 +277,8 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
             d = data.artist(c, artist_id)
             if d is None:
                 return render(request, "missing.html", c, "library", status_code=404)
-            return render(request, "artist.html", c, "library", a=d)
+            return render(request, "artist.html", c, "library", a=d,
+                          art=data.artist_art(c, artist_id).get(artist_id))
         return with_conn(go)
 
     @app.get("/album/{release_id:int}", response_class=HTMLResponse)
