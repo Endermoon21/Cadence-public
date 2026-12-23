@@ -1,4 +1,4 @@
-// The small pages: Held as lossy, Diagnostics, and the three that say something is not there (not found, out of reach, could
+// The small pages: Held as lossy, the Trash's sky (its covers: trash.js), Diagnostics, and the three that say something is not there (not found, out of reach, could
 // not be drawn). A calm sky behind them, covers printed in squares (the fewer, the lower the quality), and a sound wave that
 // shows what is wrong: a fish-shaped hole, a flat line, or a groove that jumps.
 (function () {
@@ -6,6 +6,7 @@
   const { still, clamp } = Look, $ = (s, r) => (r || document).querySelector(s), $$ = (s, r) => [...(r || document).querySelectorAll(s)];
   const CALM = [[5, 12, 18], [9, 30, 39], [17, 62, 74], [34, 104, 112], [70, 150, 150]], WORRY = [[14, 10, 8], [38, 25, 13], [82, 54, 24], [140, 96, 40], [190, 140, 70]];
   let to = CALM, again = () => {};
+  window.Plain = { tint: tex => { to = tex ? tex.sky : CALM; again(); } };                 // the sky in the colours of a cover (trash.js)
 
   // ---- Held as lossy ---------------------------------------------------------------------------------------------------
   const pics = $$('canvas[data-cover]'), near = new Set(); let over = null;

@@ -173,12 +173,22 @@ def test_a_file_that_is_too_big_is_refused_before_it_is_sent(web, monkeypatch):
     assert r.status_code in (413, 502) and r.json()["error"]
 
 
-def test_a_body_that_ends_early_is_an_error_and_leaves_nothing(web, root):
+def test_a_body_that_ends_early_is_an_error_and_leaves_nothing(web, root, monkeypatch):
+    real, ended = podcasts.receive_upload, threading.Event()
+
+    def receive(*args, **kw):
+        try:
+            return real(*args, **kw)
+        finally:
+            ended.set()
+    monkeypatch.setattr(podcasts, "receive_upload", receive)
+
     def gone():
         yield b"a" * 100
         raise ConnectionAbortedError
     with pytest.raises(ConnectionAbortedError):
         web.serve.send("/podcasts/upload", {"X-Cadence-Upload": "1", "X-Filename": "a.wav", "X-Show": "Moss"}, 5000, gone())
+    assert ended.wait(10)                                            # serve notices on its own thread, a moment after the sender is gone
     assert not [p for p in root.rglob("*") if p.is_file() and p.suffix != ".wav"]
 
 

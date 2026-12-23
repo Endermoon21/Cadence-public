@@ -4,7 +4,8 @@ extends: default
 configuration:
   pageTitle: Cadence
   pageTitleSuffix: " · Cadence"
-  baseUrl: endermoon21.github.io/cadence
+  # only absolute links (link previews, sitemap) use this; set it to the site's Cloudflare host once it has one
+  baseUrl: cadence.invalid
   analytics: null
   enablePopovers: true
   theme:

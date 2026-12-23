@@ -1,11 +1,12 @@
 # The docs site
 
 A [Quartz 5](https://quartz.jzhao.xyz) site (Obsidian-style: wikilinks, backlinks, a graph, search) plus an interactive
-map of the code. It is built from the repository and published to GitHub Pages by
-[`.github/workflows/site.yml`](../.github/workflows/site.yml).
+map of the code. It is built from the repository by [`build.sh`](build.sh) and
+published on Cloudflare.
 
 | Path | What |
 |---|---|
+| `build.sh` | the whole build, into `site/public` (git-ignored). Cloudflare and GitHub both run it |
 | `build_site.py` | reads `cadence/`, `tests/` and `docs/` and writes the vault Quartz renders (in the temp folder, or `--out DIR`) and the map's data. Standard library only |
 | `notes/` | the hand-written pages. `{{mod:fetch.run}}` links to a module page and fails the build if that module is renamed or removed |
 | `quartz.config.yaml` | Quartz configuration: the app's night palette, local fonts |
@@ -18,18 +19,20 @@ Generated and git-ignored: `quartz/static/visualizer/graph.js`, `quartz/static/b
 ## Build it locally
 
 ```bash
-python3 site/build_site.py --out /tmp/vault     # vault + map data from the code
-git clone --depth 1 --branch v5.6.0 https://github.com/jackyzha0/quartz.git /tmp/quartz
-cp -R site/quartz/static/. /tmp/quartz/quartz/static/ && cp site/quartz/styles/custom.scss /tmp/quartz/quartz/styles/
-cd /tmp/quartz && npm ci && npx quartz plugin install --config "$OLDPWD/site/quartz.config.yaml"
-npx quartz build --serve --config "$OLDPWD/site/quartz.config.yaml" --directory /tmp/vault
+bash site/build.sh                                   # needs python3, git and Node 22.22 or newer
+npx wrangler dev                                     # serves site/public the way Cloudflare will (builds first)
 ```
 
-Keep the vault outside git-ignored folders: Quartz skips ignored files.
-
-The map alone needs no Quartz: open `site/quartz/static/visualizer/index.html` in a browser after running `build_site.py`.
+The map alone needs no Quartz: run `python3 site/build_site.py`, then open `site/quartz/static/visualizer/index.html`.
 
 ## Publishing
 
-The workflow always builds the site (so a broken note fails the pull request). It deploys only when the repository variable
-`PAGES_ENABLED` is `true` and GitHub Pages is set to the **GitHub Actions** source (Settings, Pages). Until then nothing is published.
+[`wrangler.jsonc`](../wrangler.jsonc) describes a static-files Worker named `cadence`. Once, in the Cloudflare dashboard:
+**Workers & Pages**, **Create application**, **GitHub**, pick this repository, keep the name `cadence` and the default
+commands, **Save and Deploy**. After that every push to `main` rebuilds and publishes it at
+`cadence.<your subdomain>.workers.dev`.
+
+The published site is public even though the repository is private. To keep it to yourself, put a Cloudflare Access
+login in front of the Worker (its **Settings**, **Domains & Routes**).
+
+The workflow [`site.yml`](../.github/workflows/site.yml) runs the same build on every pull request and publishes nothing.

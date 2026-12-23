@@ -120,6 +120,28 @@ def test_soulseek_folders_are_matched_track_by_track():
     assert rs[2].rejections[0].startswith("lossy only (2 track(s))")
 
 
+def test_the_web_ui_gets_what_a_copy_is_and_whose_as_values(conn):
+    from cadence.inbox import search_page
+    main = conn.execute("SELECT id FROM release WHERE title = 'Wonderful Life'").fetchone()[0]
+    empty = search_page.release_data(conn, main, "flac")
+    assert (empty["missing"], empty["age"], empty["results"]) == (2, None, [])
+
+    def probe(tid):
+        if tid == 11:
+            return stream("aac", "HIGH")
+        raise StreamRefused("region")
+    manual.search(conn, main, quality="LOSSLESS", probe=probe, soulseek=FakeSoulseek())
+    conn.execute("UPDATE manual_search SET created_at = datetime('now', '-90 seconds')")
+    out = search_page.release_data(conn, main, "flac")
+    by = {r["peer"] or r["label"]: r for r in out["results"]}
+    assert 85 < out["age"] < 100 and by["Wonderful Life"]["lossy"] and by["Wonderful Life (Deluxe)"]["refused"] and not by["Wonderful Life (Deluxe)"]["lossy"]
+    a = by["alice"]
+    assert (a["queue"], a["speed"], a["folder"], a["lossy"], a["refused"]) == (0, 1953 * 1024, "Music/Will Paquin - Wonderful Life", False, False)
+    assert (a["bits"], a["khz"]) in ((16, 44.1), (24, 96.0)) and [t["size"] for t in a["tracks"]] == [30_000_000] * 2
+    assert by["bob"]["lossy"] and by["bob"]["queue"] == 9 and by["bob"]["bits"] is None and by["bob"]["tracks"] == []
+    assert not by["dave"]["lossy"] and by["Wonderful Life"]["queue"] is None and by["Wonderful Life"]["tracks"][0]["size"] is None
+
+
 def test_search_stores_results_and_a_soulseek_grab_takes_only_the_picked_files(conn):
     main = conn.execute("SELECT id FROM release WHERE title = 'Wonderful Life'").fetchone()[0]
     sk = FakeSoulseek()
