@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 import sqlite3
 
-from cadence.catalog import artistid, sync
+from cadence.catalog import artistid, artistids, sync
 from cadence.catalog.add import MAX_TIDAL_ID, AddError, clean_name
 from cadence.catalog.groups import regroup_artist
 from cadence.identity.normalize import norm_artist, norm_title, split_title
@@ -76,11 +76,13 @@ def _artist_for(conn: sqlite3.Connection, name: str, tidal_id: int | None, ident
     return cur.lastrowid, True
 
 
-def add_album(conn: sqlite3.Connection, release: ReleaseDTO, tracks: list[TrackDTO], artist_name: str | None = None) -> dict:
+def add_album(conn: sqlite3.Connection, release: ReleaseDTO, tracks: list[TrackDTO], artist_name: str | None = None,
+              ytm=None, musicbrainz=None) -> dict:
     """Put one Tidal album and its tracks in the ledger (`artist_name`: the spelling a new artist is created with, e.g. the
     name of the library folder that already exists; default Tidal's). {release_id, artist_id, artist_created, tracks, added,
     recordings: [recording id of each given track, in order]}. `added` is False (and nothing is written) when the album is
-    already there with all its tracks."""
+    already there with all its tracks. With `ytm` / `musicbrainz` (clients) the artist is also matched on those platforms when
+    it lacks their id (catalog/artistids.py; after the commit, fail soft, `warnings` says what was not matched)."""
     if not release.artists:
         raise AlbumAddError("Tidal lists no artist for this album")
     ref = release.artists[0]
@@ -118,19 +120,26 @@ def add_album(conn: sqlite3.Connection, release: ReleaseDTO, tracks: list[TrackD
     except BaseException:
         conn.rollback()
         raise
+    warnings = artistids.match_platforms(conn, artist_id, ytm=ytm, mb=musicbrainz)
     return {"release_id": rid, "artist_id": artist_id, "artist_created": created, "tracks": len(tracks), "added": True,
-            "recordings": recordings}
+            "recordings": recordings, "warnings": warnings}
 
 
 def add_external_album(conn: sqlite3.Connection, source: str, ref: str, title: str, artist: str, year: str | None,
-                       kind: str | None, tracks: list[dict], musicbrainz=None, identity: dict | None = None) -> dict:
+                       kind: str | None, tracks: list[dict], musicbrainz=None, identity: dict | None = None,
+                       tidal=None, ytm=None, mb_match=None) -> dict:
     """Put an album Tidal does not have in the ledger from a YouTube Music (`source` 'ytm') or MusicBrainz ('musicbrainz')
     tracklist: [{title, seconds, number, disc}]. Same return value as `add_album`. The release has no Tidal id and is
     `available = 0`; its tracks have `tidal_id` NULL. Track numbers are the candidate's when positive and unique per disc,
     else the next free one. An artist the ledger does not know by name is looked up in MusicBrainz (`musicbrainz`: a client
     with lookup_artists / artist_aliases; or the `identity` the caller already got from catalog/artistid.py), so a native
     spelling ("山下達郎") joins the artist the ledger has ("Tatsuro Yamashita") instead of becoming a second one; the
-    mbid and aliases are stored. MusicBrainz failing is not an error: `warnings` says so and the name is used as given."""
+    mbid and aliases are stored. MusicBrainz failing is not an error: `warnings` says so and the name is used as given.
+    Afterwards the artist is matched on the other platforms (catalog/artistids.py: Tidal for a NEW artist, YouTube Music
+    and MusicBrainz where it has no id; `tidal` / `ytm` / `mb_match` are the clients; `mb_match` is separate from `musicbrainz`, which only identifies before
+    the add), so an artist found through one
+    platform is not left unmatched on the others for good. Those lookups run after the album is committed and fail soft
+    (a warning says what was not matched)."""
     provider = PROVIDERS.get(source)
     if provider is None:
         raise AlbumAddError(f"{source} cannot identify an album that is added to the ledger")
@@ -208,6 +217,7 @@ def add_external_album(conn: sqlite3.Connection, source: str, ref: str, title: s
     except BaseException:
         conn.rollback()
         raise
+    warnings += artistids.match_platforms(conn, artist_id, tidal=tidal, tidal_new=created, ytm=ytm, mb=mb_match)
     return {"release_id": rid, "artist_id": artist_id, "artist_created": created and added, "tracks": len(tracks),
             "added": added, "recordings": recordings, "warnings": warnings}
 
