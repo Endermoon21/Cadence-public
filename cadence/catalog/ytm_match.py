@@ -570,13 +570,13 @@ def write_csv(proposals: list[Proposal], dest: Path, skipped: list[dict] | None 
 
 # ---------------------------------------------------------------- apply
 
-def make_backup(conn: sqlite3.Connection, folder, now: datetime | None = None) -> Path:
-    """A consistent, integrity-checked copy of the ledger named ytm-match-<UTC time>.db in `folder`. Not a name
+def make_backup(conn: sqlite3.Connection, folder, now: datetime | None = None, prefix: str = "ytm-match") -> Path:
+    """A consistent, integrity-checked copy of the ledger named <prefix>-<UTC time>.db in `folder`. Not a name
     `cadence backup` rotates away. Raises OSError / RuntimeError when it cannot be made."""
     now = now or datetime.now(timezone.utc)
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    path = db_backup(conn, folder / f"ytm-match-{now.strftime('%Y%m%dT%H%M%SZ')}.db")
+    path = db_backup(conn, folder / f"{prefix}-{now.strftime('%Y%m%dT%H%M%SZ')}.db")
     check = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     try:
         verdict_ = check.execute("PRAGMA integrity_check").fetchone()[0]
