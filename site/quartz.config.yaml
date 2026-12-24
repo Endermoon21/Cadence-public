@@ -72,3 +72,22 @@ plugins:
     enabled: false
   - source: "@quartz-community/darkmode"
     enabled: false
+  # the web of notes. No tag nodes: "#module" would tie every module into one knot. Colours and clumping are
+  # added by patch_graph.py
+  - source: "@quartz-community/graph"
+    enabled: true
+    options:
+      localGraph:
+        showTags: false
+      globalGraph:
+        showTags: false
+        enableRadial: false
+        repelForce: 0.6
+        centerForce: 1.3
+        linkDistance: 24
+        scale: 0.8
+        opacityScale: 1
+        fontSize: 0.95
+    layout:
+      position: right
+      priority: 10

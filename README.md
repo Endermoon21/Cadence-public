@@ -63,6 +63,10 @@ If you want to poke at it, the [**map**](https://cadence.endershare.org/map) is 
 
 ![The map: search, download, library and card as sleeves on a turning record](docs/img/map.png)
 
+The docs site also draws every note as one web. Open it and press **Ctrl + G** (**Cmd + G** on a Mac). Each colour is one package, so you can see who leans on who. The big dots in the middle are the ones everything goes through.
+
+![Every note as a dot, coloured and clumped by package](docs/img/web.png)
+
 ## Quick start
 
 **On a server** (any Linux box with Docker):

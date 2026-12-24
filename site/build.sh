@@ -19,4 +19,5 @@ cp "$root/site/quartz/styles/custom.scss" "$work/quartz/quartz/styles/custom.scs
 cd "$work/quartz"
 npm ci --no-audit --no-fund
 npx quartz plugin install --config "$root/site/quartz.config.yaml"
+python3 "$root/site/patch_graph.py" "$work/quartz"
 npx quartz build --config "$root/site/quartz.config.yaml" --directory "$work/vault" --output "$root/site/public"

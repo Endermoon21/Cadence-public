@@ -7,6 +7,7 @@ map of the code. [`build.sh`](build.sh) builds it straight from the repository, 
 |---|---|
 | `build.sh` | the whole build, into `site/public` (git-ignored). The Docker image and GitHub both run it |
 | `build_site.py` | reads `cadence/`, `tests/` and `docs/` and writes the vault Quartz renders (in the temp folder, or `--out DIR`) and the map's data. Standard library only |
+| `patch_graph.py` | colours and clumps the graph view by package. It stops the build if a Quartz upgrade moves the code it edits |
 | `notes/` | the hand-written pages. `{{mod:fetch.run}}` links to a module page and fails the build if that module is renamed or removed |
 | `quartz.config.yaml` | Quartz configuration: the app's night palette, local fonts |
 | `quartz/styles/custom.scss` | the app's look for Quartz |
