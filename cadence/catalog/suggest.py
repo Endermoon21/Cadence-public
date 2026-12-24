@@ -374,7 +374,7 @@ def ytm_fetcher(open_client: Callable, throttle: Throttle = YTM_THROTTLE) -> Cal
         try:
             client._call = _throttled(client._call, throttle, [deadline])
             client.pause = 0
-            hits = client.search_albums(f"{artist} {q}" if artist and kind == "album" else q)
+            hits = client.search_albums(f"{artist} {q}" if artist and kind == "album" else q, pictures=True)
             out = []
             if kind in ("artist", "all"):
                 seen = set()

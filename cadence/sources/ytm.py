@@ -146,20 +146,27 @@ class YtmClient:
             except sqlite3.Error:
                 pass
 
-    def search_albums(self, query: str, limit: int = SEARCH_LIMIT) -> list[dict]:
+    def search_albums(self, query: str, limit: int = SEARCH_LIMIT, *, pictures: bool = False) -> list[dict]:
         """[{browseId, title, year, type, artists: [{name}], thumb}] in YouTube's order (thumb: a picture's address). The cache key has no limit; the
-        list is cut to `limit` on the way out."""
+        list is cut to `limit` on the way out. `pictures`: answers kept from before Cadence saved the thumb don't have one, so
+        ask YouTube again for those. If it can't answer right now, you still get the old answer, just without pictures."""
         key = f"ytm:search:{_key(query)}"
         hit = self._cached(key)
-        if hit is not None:
+        old = bool(pictures and hit) and not any("thumb" in h for h in hit)
+        if hit is not None and not old:
             return hit[:limit]
-        found = self._call(f"album search '{query}'", lambda yt: yt.search(query, filter="albums", limit=limit))
+        try:
+            found = self._call(f"album search '{query}'", lambda yt: yt.search(query, filter="albums", limit=limit))
+        except Exception:
+            if old:
+                return hit[:limit]
+            raise
         out = [{"browseId": h.get("browseId"), "title": h.get("title") or "", "year": h.get("year"),
                 "type": h.get("type"), "artists": _artists(h.get("artists")), "thumb": _thumb(h.get("thumbnails"))}
                for h in (found if isinstance(found, list) else []) if isinstance(h, dict) and h.get("browseId")]
         if out:                  # an empty answer may be a hiccup: never keep it for 30 days
             self._store(key, out)
-        return out[:limit]
+        return (out or (hit if old else out))[:limit]
 
     def get_album(self, browse_id: str) -> dict:
         """{browseId, title, year, type, artists: [{name}], tracks: [{title, duration_seconds, trackNumber,

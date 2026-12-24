@@ -303,3 +303,41 @@ def test_a_busy_ledger_does_not_lose_an_answer_musicbrainz_or_youtube_music_gave
     yt = YtmClient(YT(), conn=conn, sleep=lambda s: None)
     assert yt.search_albums("harvest")[0]["title"] == "Harvest"
     assert conn.rolled == 2
+
+
+def test_a_youtube_answer_kept_from_before_pictures_is_asked_again_for_its_thumbs(tmp_path):
+    """The live ledger had hundreds of kept YouTube Music searches with no thumb at all, so those albums showed no cover."""
+    from cadence.ledger import db
+    from cadence.sources.ytm import YtmClient
+    conn = db.connect(str(tmp_path / "c.db"))
+    db.migrate(conn)
+    kept = [{"browseId": "B1", "title": "Harvest", "year": "1972", "type": "Album", "artists": [{"name": "Neil Young"}]}]
+    url = "https://lh3.googleusercontent.com/AbC_-0123456789xyz=w544-h544"
+
+    class Api:
+        asked, answer = 0, [{"browseId": "B1", "title": "Harvest", "artists": [{"name": "Neil Young"}], "thumbnails": [{"url": url}]}]
+
+        def search(self, q, filter, limit):
+            self.asked += 1
+            if isinstance(self.answer, Exception):
+                raise self.answer
+            return self.answer
+    api = Api()
+
+    def client():
+        return YtmClient(api, conn=conn, sleep=lambda s: None)
+    client()._store("ytm:search:harvest", kept)
+    assert client().search_albums("harvest") == kept and api.asked == 0       # whoever needs no picture keeps the old answer
+    good, api.answer = api.answer, OSError("down")
+    assert client().search_albums("harvest", pictures=True) == kept           # YouTube is down: old names beat no names
+    api.answer = []
+    assert client().search_albums("harvest", pictures=True) == kept
+    api.answer, api.asked = good, 0
+    fetch = suggest.ytm_fetcher(lambda: (client(), lambda: None), throttle=suggest.Throttle(0))
+    assert fetch("album", "harvest", None, float("inf"))[0]["art"] == "y/AbC_-0123456789xyz"
+    fetch("album", "harvest", None, float("inf"))
+    assert api.asked == 1                                                     # the new answer is kept, so it is asked only once
+    # an answer whose albums truly have no picture is not asked again either
+    client()._store("ytm:search:zuma", [{**kept[0], "thumb": None}])
+    client().search_albums("zuma", pictures=True)
+    assert api.asked == 1
