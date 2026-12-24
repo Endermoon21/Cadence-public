@@ -111,6 +111,8 @@ def fill_placed(conn, library, dirs, *, mb, caa, opts: metadata.Options | None =
                             raise
                         sleep(BUSY_WAIT)
                 if not plan.actions():
+                    if plan.status == "complete":
+                        out(f"metadata: {tag}: nothing to add, it has a cover, year and genre already")
                     if plan.status not in ("complete", "skipped"):
                         res["skipped"].append(f"{tag}: {plan.status} ({plan.note})")
                     continue

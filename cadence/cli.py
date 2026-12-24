@@ -518,6 +518,7 @@ def _fetch_execute(args, conn, plan, items, staging, library, fallbacks, source=
             return 1
     res = fetch_items(conn, session, gate, items, staging, library, dry_run=False, quality=args.quality, plan=plan,
                       fallbacks=fallbacks, retry_held=args.retry_held, hold_lossy=args.hold_lossy, source=source)
+    _fill_placed(conn, res.get("placed_dirs"))
     _announce(conn, res.get("placed_dirs"))
     if res["stopped"] == "paused":
         print(f"gate paused until {res['until']}")
@@ -2011,6 +2012,7 @@ def _request_runner(quality: str):
                               fallbacks=fresh, source=source, cancel=cancel, out=out)
             if why and res.get("tidal_skipped"):  # misses were left because Tidal was not asked: the request says so
                 res["tidal_skipped"] = why
+            _fill_placed(conn, res.get("placed_dirs"), out=out)
             _announce(conn, res.get("placed_dirs"))
             return res
     return run_fetch, None
@@ -2149,6 +2151,9 @@ def fetch_discography(conn, artist_id: int, types, *, quality: str = "LOSSLESS",
                 seen_tracks += len(items)
     finally:
         if dirs:
+            if not is_cancelled(cancel):  # you asked it to stop: `metadata fill` can do these later
+                say("adding covers, years and genres")
+                _fill_placed(conn, dirs, out=out)
             try:
                 _announce(conn, dirs, out=out)
             except Exception:
@@ -2451,6 +2456,8 @@ class ManualSources:
             except Exception:
                 pass  # the announcement is a courtesy: Cancelled must reach the caller as Cancelled, not as this failure
             raise
+        if r.kind != "dsd":  # a DSD copy lives outside the library, in the folder for the HiBy
+            _fill_placed(conn, res.get("placed_dirs"), out=out)
         _announce(conn, res.get("placed_dirs"), out=out)
         return {k: v for k, v in res.items() if k in _COUNTS and v}
 
