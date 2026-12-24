@@ -1,0 +1,30 @@
+# The public demo on a Docker host: `docker compose -f demo/compose.yaml up -d --build` from the repository root.
+# It listens on this machine only. Put a Cloudflare Tunnel (or another proxy) in front of it.
+# It gets no volumes, no secrets and no way into a real Cadence, and it's locked down because strangers use it.
+name: cadence-demo
+
+services:
+  demo:
+    build:
+      context: ..
+      dockerfile: demo/Dockerfile
+    image: cadence-demo:local
+    restart: unless-stopped
+    ports:
+      - "${CADENCE_DEMO_BIND:-127.0.0.1}:${CADENCE_DEMO_PORT:-8107}:8484"
+    # Docker's own default network, so it doesn't need a new one (some hosts run out of address ranges)
+    network_mode: bridge
+    environment:
+      CADENCE_WEB_HOSTS: ${CADENCE_DEMO_HOSTS:-demo.endershare.org}
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 768m
+    pids_limit: 200
+    cpus: 2
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
