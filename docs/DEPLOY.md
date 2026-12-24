@@ -1,9 +1,9 @@
 # Deploying Cadence to Unraid
 
-> Setting up a **new** server (any Linux host with Docker)? Use `deploy/install.sh`: see [INSTALL.md](INSTALL.md). This page is
-> about releasing new code to the existing Unraid install.
+> Setting up a **new** server (any Linux host with Docker)? You want `deploy/install.sh`: see [INSTALL.md](INSTALL.md). This page is
+> about getting new code onto the Unraid install you already have.
 
-One command, from a checkout on the Mac (or any machine that can `ssh` to Unraid (set `CADENCE_DEPLOY_HOST`, e.g. `root@192.168.1.10`, or put it in `~/.config/cadence-deploy/config`) without a prompt):
+It's one command, run from a checkout on the Mac. Any machine works as long as it can `ssh` to Unraid without a prompt (set `CADENCE_DEPLOY_HOST`, e.g. `root@192.168.1.10`, or put it in `~/.config/cadence-deploy/config`):
 
 ```sh
 deploy/deploy.sh            # checks only: builds the release from origin/main, copies it over, runs every check, changes nothing live
@@ -13,25 +13,25 @@ deploy/deploy.sh --rollback             # put the previous code back
 deploy/deploy.sh --rollback --with-db   # ...and the ledger as it was before that release
 ```
 
-`origin/main` is the source of truth: what runs on Unraid is a commit of it (the commit id is in
-`/mnt/cache/appdata/cadence/VERSION`). `--ref REF` deploys another branch, tag or sha. Only committed, tracked files go
-to the server; `data/`, `secrets/`, `*.env`, logs and anything else there that is not in git are never touched.
+`origin/main` is the source of truth. What runs on Unraid is always a commit from it, and you can read which one in
+`/mnt/cache/appdata/cadence/VERSION`. `--ref REF` deploys another branch, tag or sha. Only committed, tracked files go
+to the server. `data/`, `secrets/`, `*.env`, logs and anything else there that isn't in git are never touched.
 
 ## What `--apply` does
 
-1. **Builds the release**: `git archive` of the commit, with its sha256, copied to `$APPDATA/.deploy/` and checked there.
-2. **Runs the checks on Unraid** (the release's own `deploy/cadence/apply-release.sh`, so the checks are always the new ones).
-   Any failure stops before anything is touched. See the table below.
-3. **Stops** `cadence-serve` and `cadence-web` (a few seconds of downtime).
+1. **Builds the release**: a `git archive` of the commit with its sha256, copied to `$APPDATA/.deploy/` and checked there.
+2. **Runs the checks on Unraid**, using the release's own `deploy/cadence/apply-release.sh`, so you always get the new
+   checks. If one fails, it stops before touching anything. The table below lists them.
+3. **Stops** `cadence-serve` and `cadence-web`, so you get a few seconds of downtime.
 4. **Backs up** the ledger (SQLite online backup, integrity-checked, schema version verified) and every code file the
-   release will overwrite or remove, into `.deploy/releases/<time>-<sha>/` (the newest 5 are kept).
-5. **Copies the release over the code** and verifies every file against the release's checksums.
+   release is about to overwrite or remove, into `.deploy/releases/<time>-<sha>/` (the newest 5 are kept).
+5. **Copies the release over the code** and checks every file against the release's checksums.
 6. **Migrates and starts serve** with `deploy/cadence/run-cadence-serve.sh --apply` (which also takes its own
    `cadence.db.bak-v<old>-<time>` copy), then restarts `cadence-web`.
-7. **Verifies**: both containers answer, the ledger is at the release's newest migration.
-8. If anything after step 3 fails, it **puts everything back by itself**: old code, the ledger from the backup, and
-   restarts the old containers. The ledger the failed release produced is kept as `ledger-before-restore.db` in the
-   release folder. Nothing is half-applied.
+7. **Verifies** that both containers answer and the ledger is at the release's newest migration.
+8. If anything after step 3 fails, it **puts everything back by itself**: the old code, the ledger from the backup, and
+   the old containers. The ledger the failed release made is kept as `ledger-before-restore.db` in the release folder.
+   You're never left half-applied.
 
 ## The checks, and what to do when one stops you
 
@@ -47,20 +47,20 @@ to the server; `data/`, `secrets/`, `*.env`, logs and anything else there that i
 
 ## Adding a migration
 
-Migrations are `cadence/ledger/migrations/NNN_name.sql`, applied in order, once. Before numbering a new one, look at
-`origin/main` for the highest number and use the next. Once a migration is merged it is never edited or renumbered
-(the check above refuses it). Tests ask `db.head()` for the newest number, so there is no number to bump in them.
+Migrations are `cadence/ledger/migrations/NNN_name.sql`, applied in order, once. Before you number a new one, look at
+`origin/main` for the highest number and use the next. Once a migration is merged you never edit or renumber it (the
+check above refuses it). Tests ask `db.head()` for the newest number, so there's no number to bump in them.
 
 ## Rolling back
 
 * **Automatic**: during `--apply`, see step 8.
 * **Later**: `deploy/deploy.sh --rollback` puts the previous release's code back and restarts. The ledger stays as it
-  is: a migration only adds things, so the old code normally reads a newer ledger. If the old code will not start on it,
-  `--rollback --with-db` restores the ledger from before the release; that loses every change made to the ledger since
-  (new follows, picks, job rows).
-* **By hand** (the script itself is broken): in `.deploy/releases/<newest>/` are `prev-code.tgz` (untar it over
-  `/mnt/cache/appdata/cadence`), `added.list` (delete those files), `cadence.db` (the ledger before the release; stop
-  everything, remove `data/cadence.db-wal` and `-shm`, copy it over `data/cadence.db`), and `old.manifest`. Then
+  is, because a migration only adds things, so the old code can normally read a newer ledger. If the old code won't start
+  on it, `--rollback --with-db` restores the ledger from before the release. The catch is that you lose every change made
+  to the ledger since (new follows, picks, job rows).
+* **By hand** (if the script itself is broken): look in `.deploy/releases/<newest>/`. You'll find `prev-code.tgz` (untar
+  it over `/mnt/cache/appdata/cadence`), `added.list` (delete those files), `cadence.db` (the ledger before the release;
+  stop everything, remove `data/cadence.db-wal` and `-shm`, copy it over `data/cadence.db`) and `old.manifest`. Then run
   `deploy/cadence/run-cadence-serve.sh --apply` and `docker restart cadence-web`.
 
 ## Deploying without the Mac
@@ -84,7 +84,7 @@ Every 5 minutes it does this (`deploy/cadence/auto-update.sh`):
 
 ### What it deploys by itself, and what it holds for you
 
-It only ships a release by itself if the release is safe to ship while nobody is watching.
+It only ships by itself when that's safe with nobody watching.
 
 | The release... | What happens |
 |---|---|
@@ -95,14 +95,14 @@ It only ships a release by itself if the release is safe to ship while nobody is
 | arrives while a download is running, or another deploy has the lock | waits, and tries again 5 minutes later |
 | fails a check, or doesn't come up healthy | rolled back (code and ledger), you get a message, and it isn't tried again until there's a newer green commit |
 
-When something is held, look at what changed and then say yes in either of two ways:
+When something is held, look at what changed. Then you can say yes in either of two ways:
 
 ```sh
 /mnt/cache/appdata/cadence/deploy/cadence/auto-update.sh --approve    # on Unraid
 deploy/deploy.sh --apply                                              # from a checkout, like before
 ```
 
-Either one runs the full deploy with the backup, and the held release is gone from the waiting list once it's live.
+Either one runs the full deploy with the backup, and once it's live the held release drops off the waiting list.
 
 ### The switches
 
@@ -148,8 +148,8 @@ at the User Scripts log. Its own state lives in `.deploy/auto/` (`repo.git`, `pa
 
 * It won't deploy a migration without you. That's on purpose. A migration is the one thing a rollback can't fully undo
   if a lot happens before you notice.
-* It can't deploy while GitHub is down. The log says so, and the live code keeps running.
-* It doesn't touch the Mac scripts, `slskd` or `cadence.env`, same as `deploy.sh`.
+* It can't deploy while GitHub is down. The log tells you, and the live code keeps running.
+* It doesn't touch the Mac scripts, `slskd` or `cadence.env`, just like `deploy.sh`.
 
 ## What is on the server
 
@@ -169,24 +169,33 @@ at the User Scripts log. Its own state lives in `.deploy/auto/` (`repo.git`, `pa
 
 ## What this does not deploy
 
-* `deploy/mac/*` (the card sync helper): run on the Mac, copy by hand (`docs/PRODUCTION.md`, "Card copy on the Mac").
-* `deploy/slskd/run-slskd.sh`: the Soulseek/VPN containers; run it by hand after changing it.
+* `deploy/mac/*` (the card sync helper): it runs on the Mac, so copy it by hand (`docs/PRODUCTION.md`, "Card copy on the
+  Mac").
+* `deploy/slskd/run-slskd.sh`: the Soulseek/VPN containers. If you change it, run it by hand.
 * Cron entries and Unraid User Scripts (the `auto-update.sh` schedule is one: see "Deploying without the Mac").
 * Changes to `cadence.env` / `web.env` (secrets are never in git).
 
 ## Needs on Unraid
 
-`sqlite3`, `flock`, `tar`, `sha256sum`, `docker`, and the image `ytdlp-fallback:local`; an ssh key that works without a
-prompt. Nothing else is installed.
+You need `sqlite3`, `flock`, `tar`, `sha256sum`, `docker`, the image `ytdlp-fallback:local`, and an ssh key that works
+without a prompt. Nothing else gets installed.
 
 ## Tests
 
-`tests/test_auto_update.py` runs `auto-update.sh` the same way against a fake GitHub (a bare git repo with `main` and
-`green` branches) and a fake ntfy: a migration is held and `--approve` ships it, a code-only commit goes out by itself,
-a commit that isn't green is never deployed, a live commit that isn't in `green` is left alone, a busy server waits, a
-broken release is rolled back and not retried, a docs-only commit does nothing, and a manual rollback pauses it.
+`tests/test_auto_update.py` runs `auto-update.sh` the same way, against a fake GitHub (a bare git repo with `main` and
+`green` branches) and a fake ntfy. Here's what it proves:
+
+- a migration is held, and `--approve` ships it
+- a code-only commit goes out by itself
+- a commit that isn't green is never deployed
+- a live commit that isn't in `green` is left alone
+- a busy server waits
+- a broken release is rolled back and not retried
+- a docs-only commit does nothing
+- a manual rollback pauses it
 
 `tests/test_deploy_release.py` runs the real scripts under bash against a fake Unraid (a temp appdata, a real SQLite
-ledger, a fake `docker` and `ssh`): checks change nothing, apply migrates and swaps, a release that is older than the
-ledger / renumbers a migration / disagrees with hand edits / meets a running download is refused, a release that does not
-come up healthy rolls itself back, manual rollback with and without the ledger.
+ledger, a fake `docker` and `ssh`). It checks that the checks change nothing and that apply migrates and swaps. It also
+checks what gets refused: a release that's older than the ledger, renumbers a migration, disagrees with hand edits or
+meets a running download. Last off, a release that doesn't come up healthy rolls itself back, and manual rollback works
+with and without the ledger.

@@ -2,9 +2,9 @@
 
 # Cadence: full reference
 
-Cadence is a private music ledger and fetch system. It replaces Aurral and Lidarr. Tidal's catalogue is the source of truth, a SQLite ledger records what is owned, and a fetch planner works out what is missing and downloads it.
+Cadence is a private music ledger and fetch system. It replaces Aurral and Lidarr. Tidal's catalogue is the source of truth, a SQLite ledger records what you own, and a fetch planner works out what's missing and downloads it.
 
-This document is a snapshot as of **2026-10-27**, at commit `6968b87` on branch `fetch-ledger-planner`. Where it disagrees with the code, the code wins. `DESIGN.md`, `docs/M1_SPEC.md` and `docs/M2_SPEC.md` are the longer, older design records. `DESIGN.md` still says Python 3.12 and tiddl, which is out of date (see section 16).
+This is a snapshot from **2026-10-27**, at commit `6968b87` on branch `fetch-ledger-planner`. Where it disagrees with the code, the code wins. `DESIGN.md`, `docs/M1_SPEC.md` and `docs/M2_SPEC.md` are the longer, older design records. `DESIGN.md` still says Python 3.12 and tiddl, which is out of date (see section 16).
 
 ---
 
@@ -22,7 +22,7 @@ This document is a snapshot as of **2026-10-27**, at commit `6968b87` on branch 
 | Web UI, card sync, scheduler, notifications | Not built (they are in the design, milestones 3 to 6). |
 | M2 exit test (a real release seen by Music Assistant, Jellyfin and Navidrome) | **Not met.** |
 
-The library is almost all lossless, and that is the core constraint. Tidal licenses lossless per release, and about 23% of a random planned sample served lossless. Lidarr's own Tidal listing lands at about 27% FLAC, so most of the gap is the catalogue.
+The library is almost all lossless, and that's the limit everything runs into. Tidal licenses lossless per release, and about 23% of a random planned sample served lossless. Lidarr's own Tidal listing lands at about 27% FLAC, so most of the gap is the catalogue.
 
 ---
 
@@ -37,8 +37,8 @@ The library is almost all lossless, and that is the core constraint. Tidal licen
 
 **Hard rules**
 - Never delete a user file. Replacements go through a trash directory.
-- Dry run is the default for every pipeline stage.
-- Cadence runs beside Lidarr until cutover. Lidarr is stopped, not deleted, at cutover.
+- Every pipeline stage is a dry run by default.
+- Cadence runs beside Lidarr until cutover. At cutover Lidarr is stopped, not deleted.
 
 ---
 
@@ -95,13 +95,13 @@ data/                    local working files and an older DB snapshot (see secti
 | `/mnt/cache/appdata/cadence` | app code, `cadence.db`, `data/` backups and run logs (mounted as `/app`) |
 | `/app/secrets/token.json` | Tidal token file (inside the appdata mount). **Never print its contents.** |
 
-Containers use the image `ytdlp-fallback:local`, run as `--user 99:100`, with `HOME=/tmp`, `PYTHONPATH=/app/.pydeps:/app` and `CADENCE_TIDAL_TOKEN=/app/secrets/token.json`. Staging and library are on different filesystems, so cross-device placement is used there (section 8).
+Containers use the image `ytdlp-fallback:local`, run as `--user 99:100`, with `HOME=/tmp`, `PYTHONPATH=/app/.pydeps:/app` and `CADENCE_TIDAL_TOKEN=/app/secrets/token.json`. Staging and library are on different filesystems, so placing a file there is cross-device (section 8).
 
 ---
 
 ## 4. Ledger data model
 
-Plain SQLite in WAL mode. Migrations are numbered `.sql` files applied in order and recorded in `schema_version`.
+It's plain SQLite in WAL mode. Migrations are numbered `.sql` files, applied in order and recorded in `schema_version`.
 
 | Migration | Adds |
 |-----------|------|
@@ -113,36 +113,36 @@ Plain SQLite in WAL mode. Migrations are numbered `.sql` files applied in order 
 | 006_link_review | `link_review` (reason CHECK allows `ambiguous` and `no_longer_matches`; candidates as JSON) |
 
 Key rules:
-- **Recording clusters.** A cluster is `COALESCE(recording.canon_id, recording.id)`. Ownership and planning are per cluster, not per recording row.
-- **Ownership.** A cluster is owned when at least one `file` row has `recording_id` set to a recording in it, library-wide. Nothing else counts. Files matched by tags, names, durations or folders do not count.
-- **Track identity.** ISRC is the strongest key. Files without ISRC match on normalised (artist, title, duration).
-- **`file` has no Tidal id column.** The Tidal track id a fetch used is recorded only in the `fetch.placed` event.
+- **Recording clusters.** A cluster is `COALESCE(recording.canon_id, recording.id)`. Ownership and planning work per cluster, not per recording row.
+- **Ownership.** You own a cluster when at least one `file` row has `recording_id` set to a recording in it, anywhere in the library. Nothing else counts, so files matched by tags, names, durations or folders don't.
+- **Track identity.** ISRC is the strongest key. Files without one match on normalised (artist, title, duration).
+- **`file` has no Tidal id column.** The Tidal track id a fetch used is only recorded in the `fetch.placed` event.
 
-The local `data/cadence.db` is an older snapshot without `link_review`. Use a read-only copy of the live DB for current numbers (section 12).
+The local `data/cadence.db` is an older snapshot without `link_review`. If you want current numbers, use a read-only copy of the live DB (section 12).
 
 ---
 
 ## 5. Identity
 
-**Principle:** a track is identified by recording, and recordings are clustered. "Do I own it?" is a track-level question. Releases are views onto tracks.
+**The principle:** a track is identified by its recording, and recordings are clustered. "Do I own it?" is a question about one track. Releases are views onto tracks.
 
 ### 5.1 Clustering (`identity/grouping.py`)
 Recordings collapse into one cluster when:
-- Exact `norm_title` matches within **3 s** (`CLUSTER_TOLERANCE_S`), or
-- They share an ISRC (ISRC union).
-- Variant scope key and remaster preference are respected: live, instrumental, slowed and similar stay separate.
+- the exact `norm_title` matches within **3 s** (`CLUSTER_TOLERANCE_S`), or
+- they share an ISRC (ISRC union).
+- The variant scope key and remaster preference are respected, so live, instrumental, slowed and the like stay separate.
 
-Two extra passes were added and narrowed after review:
-- **Album-prefix pass.** A title like `Giant Steps (Alternate Take 8)` can merge with a plain same-album track only if the titles match after cutting the album prefix, within **1 s** (`ALBUM_TITLE_TOLERANCE_S`), and the track is at least **60 s** (`ALBUM_TITLE_MIN_DURATION_S`). It only merges within the same album group, and only singletons. The first version over-merged, so it was narrowed.
+Two extra passes were added, then narrowed after review:
+- **Album-prefix pass.** A title like `Giant Steps (Alternate Take 8)` can merge with a plain track on the same album only if the titles match after cutting the album prefix, within **1 s** (`ALBUM_TITLE_TOLERANCE_S`), and the track is at least **60 s** (`ALBUM_TITLE_MIN_DURATION_S`). It only merges within the same album group, and only singletons. The first version merged too much, so it was narrowed.
 - **Remaster-year pass.** `Song (2009 Remaster)` merges into `Song` within **3 s**, singletons only, with the same 60 s floor.
 
-`cadence regroup` recomputes groups and clusters without network. It writes `canon_id` only.
+`cadence regroup` recomputes groups and clusters without the network. It writes `canon_id` only.
 
 ### 5.2 Canonical recording
-The canonical recording of a cluster is the remaster with the latest year (year from the remaster tag, else the release date year; ties go to the latest date, then the highest id). Otherwise it is the earliest original.
+The canonical recording of a cluster is the remaster with the latest year (year from the remaster tag, else the release date year; ties go to the latest date, then the highest id). With no remaster, it's the earliest original.
 
 ### 5.3 Matching files (`identity/matcher.py`)
-`match_file` scores a file against candidate recordings. Ties are compared with **1e-6** tolerance (float ties were being missed without it). Candidates in the same cluster collapse to one.
+`match_file` scores a file against candidate recordings. Ties are compared with **1e-6** tolerance, because float ties were being missed without it. Candidates in the same cluster collapse to one.
 
 ### 5.4 Linking (`catalog/link.py`, `cadence link`)
 `cadence link` is the **only** identity resolver. The planner never matches files.
@@ -151,10 +151,10 @@ Rules:
 - A single closest recording links. On an equal distance the lowest id wins.
 - Two or more distinct clusters at the best rank is a **tie**. The file stays unmatched and gets a `link_review` row (reason `ambiguous`).
 - The same ISRC on recordings of different clusters is also a tie.
-- `cadence link --rematch` re-evaluates every file whose `match` is not `manual`. Manual links, including every fetched file, are never touched.
-- A file already linked keeps its link when a rematch finds a tie. Only a review row is written, so a tie never takes away something the user owns.
+- `cadence link --rematch` looks again at every file whose `match` isn't `manual`. Manual links, including every fetched file, are never touched.
+- A file that's already linked keeps its link when a rematch finds a tie. Only a review row is written, so a tie never takes away something you own.
 - A linked file that matches nothing on rematch (its tags changed) keeps its link. It gets a review row with reason `no_longer_matches`.
-- A unique rematch that moves a linked file to another recording is a correction. It is not reviewed.
+- A unique rematch that moves a linked file to another recording is a correction, so it isn't reviewed.
 - Resetting a file's link (`alias add`, or `import-legacy` seeing a changed artist) also deletes its `link_review` row.
 - `cadence link --review` lists review rows and changes nothing.
 
@@ -165,33 +165,33 @@ Run `cadence link --rematch` once after upgrading to this rule.
 ## 6. Catalogue source and the Tidal gate
 
 ### 6.1 Source (`sources/tidal.py`)
-- The only module allowed to import `tidalapi` (0.8.11).
+- This is the only module allowed to import `tidalapi` (0.8.11).
 - `load_session(token_path)` logs in from a tidal-dl-ng style token file. **Read-only**: refreshed tokens are never written back.
-- `install_timeout` mounts a transport adapter. Connect/read timeout is `(10, 30)`, because tidalapi's session has none. The adapter turns a 429 into `requests.HTTPError` so the gate sees it on every path, including token refresh.
+- `install_timeout` mounts a transport adapter with a connect/read timeout of `(10, 30)`, because tidalapi's session has none. The adapter turns a 429 into `requests.HTTPError`, so the gate sees it on every path, including token refresh.
 - Releases come from `artists/{id}/albums` with filters `None`, `EPSANDSINGLES` and `COMPILATIONS`. The first bucket wins on duplicates. Pages are 50 (albums) and 100 (tracks), capped at 40 pages per listing.
 - Responses are cached as JSON in `catalog_cache` with a 7-day age limit.
-- DTOs are built from raw JSON, not tidalapi objects. tidalapi drops `isrc` and `version` for non-streamable tracks, which would merge unavailable variants into the main recording.
+- DTOs are built from raw JSON, not tidalapi objects. The reason is that tidalapi drops `isrc` and `version` for non-streamable tracks, which would merge unavailable variants into the main recording.
 - Only **album artist == the artist** counts as the artist's own release. `get_other` also returns "appears on" releases.
 
 ### 6.2 Gate (`gate/bucket.py`)
-One token bucket for every Tidal call (sync, search, playback, download). Defaults: 1 request per 2 s, burst 3, from the `sync-catalog` flags.
+There's one token bucket for every Tidal call (sync, search, playback, download). The defaults are 1 request per 2 s with a burst of 3, from the `sync-catalog` flags.
 
-On 429 the gate pauses **all** Tidal work. The back-off ladder is 15 min, then 1 h, then 4 h. `Retry-After` is honoured if present, with a 60 s minimum. One notification per pause, not per job. Exit code 3 means paused.
+On a 429 the gate pauses **all** Tidal work. The back-off ladder is 15 min, then 1 h, then 4 h. `Retry-After` is honoured if it's there, with a 60 s minimum. You get one notification per pause, not per job. Exit code 3 means paused.
 
 ---
 
 ## 7. Fetch planner (`fetch/plan.py`)
 
-`cadence fetch` with no `--execute` is a dry run. It prints the plan and makes no network call, no login and no write.
+`cadence fetch` without `--execute` is a dry run. It prints the plan and makes no network call, no login and no write.
 
 ### 7.1 Buckets
-`plan_missing` returns a `Plan` with three buckets. Each cluster of the artist sits in exactly one:
+`plan_missing` returns a `Plan` with three buckets, and each cluster of the artist sits in exactly one:
 - `owned`: counted, not listed.
 - `items`: planned for download.
 - `skipped`: listed with a reason and the Tidal id, and counted per reason.
 
 ### 7.2 Scope
-- **Default `partial`**: a release group is in scope only if a linked file's recording is a track on a release of that group. Owning one song does not pull in a box set that also carries it.
+- **Default `partial`**: a release group is only in scope if a linked file's recording is a track on a release of that group. So owning one song doesn't pull in a box set that also has it.
 - **`--scope all`**: everything.
 - **`--release ID`**: an explicit request.
 
@@ -204,16 +204,16 @@ A missing cluster becomes one item, using the canonical recording's Tidal track.
 Only artists with `tidal_match` of `auto` or `manual` are planned.
 
 ### 7.5 Naming
-Target is `Artist/Album/NN - Title.ext`, from `ledger/naming.py`. Edition and remaster markers are stripped from the album folder. The title keeps Tidal's version (`Song (2009 Remaster)`). Multi-disc releases get a `D{disc}-` prefix. The disc count is Tidal's `numberOfVolumes`, floored by the highest disc number seen on the release.
+The target is `Artist/Album/NN - Title.ext`, from `ledger/naming.py`. Edition and remaster markers are stripped from the album folder, and the title keeps Tidal's version (`Song (2009 Remaster)`). Multi-disc releases get a `D{disc}-` prefix. The disc count is Tidal's `numberOfVolumes`, and at least the highest disc number seen on the release.
 
-Keep this layout. The FiiO card scripts depend on it.
+Keep this layout, because the FiiO card scripts depend on it.
 
 ### 7.6 Collisions
-A **collision** is a planned target whose path equals the path of a file the ledger links to a different recording. It is listed, not hidden, and it is a `conflict` at execute. It is never overwritten.
+A **collision** is a planned target whose path equals the path of a file the ledger links to a different recording. It's listed, not hidden, and it's a `conflict` at execute. It's never overwritten.
 
 A **duplicate target** (two planned tracks of different recordings with the same path, compared case-insensitively) is listed too. The later one is the conflict.
 
-Ambiguous unlinked files own nothing. Their clusters are planned. A candidate whose target equals the file's own path is a conflict. Any other candidate is a second copy.
+Ambiguous unlinked files own nothing, so their clusters are planned. A candidate whose target equals the file's own path is a conflict. Any other candidate is a second copy.
 
 ---
 
@@ -221,10 +221,10 @@ Ambiguous unlinked files own nothing. Their clusters are planned. A candidate wh
 
 ### 8.1 Per item
 1. If the target path is already linked to this recording, the item is `exists`. No Tidal call.
-2. If the target path is occupied by anything else, the item is a `conflict`. Nothing is fetched.
+2. If anything else is sitting at the target path, the item is a `conflict`. Nothing is fetched.
 3. Gate call: playback request (`playbackinfopostpaywall`, with the requested `audioquality`).
 4. Gate call: download to `staging/<target>.part`, then an atomic rename.
-5. Verify: ffmpeg decodes the file, and its duration is within **3 s** (`DURATION_TOLERANCE_S`) of Tidal's. Verify happens before any replace.
+5. Verify: ffmpeg decodes the file, and its duration has to be within **3 s** (`DURATION_TOLERANCE_S`) of Tidal's. This happens before any replace.
 6. Tag with mutagen: FLAC gets ALBUMARTIST (primary artist), TITLE, TRACKNUMBER, DISCNUMBER, ALBUM and ISRC. M4A gets the equivalent atoms.
 7. Place into the library.
 8. Insert the `file` row (`source=tidal`, `match=manual`, `match_score=1`, `quality_requested`, `quality_received`). Write the `fetch.placed` event. Commit.
@@ -232,22 +232,22 @@ Ambiguous unlinked files own nothing. Their clusters are planned. A candidate wh
 ### 8.2 Placement
 - **Same filesystem:** `os.link` (no-clobber), then unlink the staged copy.
 - **Different filesystem (Unraid staging vs library):** copy to a `.part` file in the library, fsync, check the size, `os.link` into place (no-clobber), and unlink the source only after the link is committed.
-- Preflight probes hard links. It refuses a staging directory inside or equal to the library.
+- Preflight probes hard links, and refuses a staging directory inside or equal to the library.
 - The executor never overwrites and never deletes.
 
 ### 8.3 Stream resolution (`fetch/stream.py`)
-- `resolve_stream` returns `StreamInfo`. It refuses encrypted streams, previews, non-stereo audio and manifest layouts it does not understand. It **never decrypts**.
-- Direct-URL manifests are downloaded as is.
+- `resolve_stream` returns `StreamInfo`. It refuses encrypted streams, previews, non-stereo audio and manifest layouts it doesn't understand, and it **never decrypts**.
+- Direct-URL manifests are downloaded as they are.
 - DASH (hi-res) manifests are fetched as init plus numbered segments by plain GET (capped at 5000 segments), then remuxed by ffmpeg with stream copy into `.flac` or `.m4a`.
 - Quality ladder: `HI_RES_LOSSLESS`, `LOSSLESS`, `HIGH`. LOW is not offered.
 
 ### 8.4 Quality gate
-- For LOSSLESS and HI_RES_LOSSLESS requests, a lossy (AAC) result is **held**: staged as `<stem> [tidal <id>].m4a`, logged as `fetch.held_lossy`, with no `file` row and no library write.
+- If you ask for LOSSLESS or HI_RES_LOSSLESS and get AAC, it's **held**: staged as `<stem> [tidal <id>].m4a`, logged as `fetch.held_lossy`, with no `file` row and nothing written to the library.
 - HIGH requests are exempt and place lossy files.
 - Once a FLAC replaces a held copy, the held AAC is removed (`fetch.stale_held_removed`), but only after the FLAC is in the library and its row is committed.
 
 ### 8.5 Other editions (the fallback, `6968b87`)
-Tidal licenses lossless per release. The same recording can be lossless on one edition and AAC on another.
+Tidal licenses lossless per release, so the same recording can be lossless on one edition and AAC on another.
 
 When a lossless request is served lossy, the executor asks the other Tidal tracks of the same recording:
 - Same version: `norm_title(title, version)` equals the planned one's, so a live cut that was merged in is never asked.
@@ -256,9 +256,9 @@ When a lossless request is served lossy, the executor asks the other Tidal track
 - Albums first, then the lowest Tidal id.
 - At most **`MAX_EDITION_PROBES` = 4** per item, one playback request each through the gate.
 
-The first lossless alternate is downloaded. The file keeps the planned path and ledger row. `fetch.placed` carries `tidal_track_id` (used) and `planned_tidal_track_id`. Each probe logs `fetch.edition_probe`. If none is lossless, the planned track is held and `fetch.held_lossy` lists `alternates_tried`.
+The first lossless alternate is downloaded. The file keeps the planned path and ledger row. `fetch.placed` carries `tidal_track_id` (used) and `planned_tidal_track_id`, and each probe logs `fetch.edition_probe`. If none is lossless, the planned track is held and `fetch.held_lossy` lists `alternates_tried`.
 
-HIGH requests never probe. A track already held in staging is probed again only for other editions; its own playback is not requested again.
+HIGH requests never probe. A track that's already held in staging only gets its other editions probed, and its own playback isn't asked for again.
 
 ### 8.6 Stops and exit codes
 | Exit | Meaning |
@@ -269,18 +269,18 @@ HIGH requests never probe. A track already held in staging is probed again only 
 | 3 | Paused: 429, or the gate is paused. |
 
 Other rules:
-- A 401 on one track's playback request logs `fetch.blocked` and continues, unless the body names the token or session, which stops the run (exit 1).
+- A 401 on one track's playback request logs `fetch.blocked` and carries on, unless the body names the token or session, which stops the run (exit 1).
 - Three dead connections in a row stop the run.
-- `--limit N` cuts attempts after planning. The CLI says how many planned items were not attempted.
+- `--limit N` cuts attempts after planning, and the CLI says how many planned items weren't attempted.
 
 ---
 
 ## 9. Quality and the account
 
 - **Default quality:** `HI_RES_LOSSLESS`. Lossy results are held for LOSSLESS and HI_RES_LOSSLESS requests.
-- **Account:** the token's account reports `PREMIUM` in the API. The owner says they have HiFi, and one screenshot of the Tidal app showed a Student plan. This is unresolved, so treat plan details as unverified until the owner confirms the subscription.
+- **Account:** the token's account reports `PREMIUM` in the API. The owner says they have HiFi, and one screenshot of the Tidal app showed a Student plan. That's unresolved, so treat plan details as unverified until the owner confirms the subscription.
 - **Measured:** famous tracks serve `HI_RES_LOSSLESS`. A random 30-track planned sample served lossless for 7 (23%). Lidarr's Tidal listing is about 27% FLAC and 73% AAC.
-- **Conclusion so far:** most of the lossy gap is Tidal's licensing.
+- **So far:** most of the lossy gap is Tidal's licensing.
 - **Dolby Atmos:** 4 tracks failed the duration check in the canary. Recommendation: skip Atmos as a variant. **Not built.**
 - **AAC 320 per-album opt-in:** proposed, **not built**. Lossless-only remains the policy.
 
@@ -288,7 +288,7 @@ Other rules:
 
 ## 10. CLI reference
 
-Every subcommand takes `--help`. The main ones:
+Every subcommand takes `--help`. These are the main ones:
 
 | Command | What it does | Network |
 |---------|--------------|---------|
@@ -319,7 +319,7 @@ Environment variables: `CADENCE_DB`, `CADENCE_LIBRARY` (default for `--library`)
 - **Key files:** `test_grouping.py`, `test_groups.py`, `test_matcher.py`, `test_link_review.py`, `test_fetch_plan.py`, `test_fetch_run.py`, `test_fetch_stream.py`, `test_tidal_source.py`, `test_gate.py`, `test_will_paquin_e2e.py`.
 - **Real-library checks:** run read-only against `m1/data/library_scan.jsonl`. Nothing is written to the library.
 
-Development workflow: edits are test-first, and a reviewer pass runs after each non-trivial change. Earlier review rounds found silent drops, owned-track duplicates, false merges, deletion ordering and held-copy overwrite. Each has a regression test.
+The way of working: tests first, then a reviewer pass after each change that isn't trivial. Earlier review rounds found silent drops, owned-track duplicates, false merges, deletion ordering and held-copy overwrite. Each has a regression test.
 
 ---
 
@@ -333,28 +333,28 @@ Development workflow: edits are test-first, and a reviewer pass runs after each 
 5. Confirm the suite on the Mac first.
 
 ### 12.2 Reading the live DB safely
-Copy with `scp` to a local snapshot, then open read-only and immutable (WAL mode):
+Copy it with `scp` to a local snapshot, then open it read-only and immutable (WAL mode):
 
 ```python
 sqlite3.connect("file:<path>?mode=ro&immutable=1", uri=True)
 ```
 
-Do not open the live file in write mode while a fetch is running.
+Don't open the live file in write mode while a fetch is running.
 
 ### 12.3 Running a fetch on Unraid
 - Dry run first: `cadence fetch` with `--library`/`--staging`, no `--execute`. Check the collisions and the conflict count.
 - Execute only with the owner's explicit go-ahead.
 - Run detached, with output to a log under `data/`. The last run used `data/fetch-full2-2026-10-27.txt`, and its container was stopped at exit 137 (SIGKILL) before it finished.
-- To restart, first confirm the current settings: lossless only, held AAC kept, edition fallback on. **The owner has not yet confirmed a restart.**
+- Before you restart, confirm the current settings: lossless only, held AAC kept, edition fallback on. **The owner hasn't confirmed a restart yet.**
 
 ### 12.4 Stopping safely
-Stopping a run leaves it resumable: placed files are committed and held copies stay in staging. Check the staging directory and the `fetch.*` events before restarting.
+You can stop a run and pick it up later. Placed files are committed and held copies stay in staging. Check the staging directory and the `fetch.*` events before you restart.
 
 ---
 
 ## 13. Local data
 
-`data/` on the Mac holds working files, not authoritative data:
+`data/` on the Mac holds working files, not data you can rely on:
 - `cadence.db` and its WAL/SHM files: an **older snapshot** (no `link_review` table, 30 linked files). Refresh from Unraid before using it for numbers.
 - `unraid_snapshot.db`: a copy taken from Unraid for read-only checks.
 - `fetch-list-2026-10-26.csv`, `gaps-2026-10-26.csv`, `one_short-2026-10-26.csv`: planning exports.
@@ -365,12 +365,12 @@ Stopping a run leaves it resumable: placed files are committed and held copies s
 ## 14. Known issues and open items
 
 **Fallback (`6968b87`), unfixed**
-- A commit that fails after the file is placed is reported as failed. The file is in the library, so the report is wrong.
+- If a commit fails after the file is placed, it's reported as failed. The problem is the file is in the library, so the report is wrong.
 - An auth stop during an edition probe is reported as "not attempted".
 - Some note text says "not fetched again" where it should say something else.
 
 **Conflicts and review**
-- About **38 to 42 conflicts** from duplicate-target and linked-collision cases need human review.
+- About **38 to 42 conflicts** from duplicate-target and linked-collision cases need a person to look at them.
 - Held files from before the `[tidal <id>]` rename (unprefixed `.m4a`) are not recognised as held.
 - A track Tidal blocks (401) prints `blocked`, but the exit code is unchanged (pre-existing).
 
@@ -386,7 +386,7 @@ Stopping a run leaves it resumable: placed files are committed and held copies s
 
 **Known limitations**
 - The dry run lists every skipped track on its own line. It is long for an artist with many releases the owner does not own.
-- A library folder spelled differently (`DECADE` vs `Decade`) is not reused. New files go to the ledger-named folder.
+- A library folder spelled differently (`DECADE` vs `Decade`) isn't reused. New files go to the folder the ledger names.
 - An ambiguous unlinked file owns nothing, so every candidate cluster is planned. Run `cadence link` and check `cadence link --review` before `fetch --execute`.
 
 ---

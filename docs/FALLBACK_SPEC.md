@@ -1,34 +1,34 @@
 # Fallback sources: OrpheusDL and Soulseek (slskd)
 
-Status: spec for implementation on branch `fetch-ledger-planner` after `6968b87`.
+Status: this is the spec for implementing it on branch `fetch-ledger-planner` after `6968b87`.
 
 ## Why and where
 
-Tidal licenses lossless per release. Today a track that Tidal serves lossy (after the edition probes) is **held** in
-staging as AAC. Fallbacks are tried at exactly that point, in the order configured, to get a lossless copy of the same
-recording from somewhere else. Nothing else in the pipeline changes:
+Tidal licenses lossless per release. So today, when Tidal serves a track lossy (even after the edition probes), it's
+**held** in staging as AAC. That's exactly where fallbacks come in. They're tried in the order you configured, to get a
+lossless copy of the same recording from somewhere else. Nothing else in the pipeline changes:
 
-- Only for `LOSSLESS` / `HI_RES_LOSSLESS` requests. `HIGH` never calls a fallback.
-- Only when `item.duration_s` is known. Fallback sources are matched by search, so the planned length is the anchor.
-  Unknown duration: log `fetch.fallback_skipped` and hold as today.
-- Dry run unchanged except one line naming the configured fallbacks.
-- Never overwrite, never delete a user file. The slskd download is **copied** into staging and left where slskd put it.
-  The OrpheusDL temp dir is created by Cadence inside staging and may be removed by Cadence after the copy.
+- They only run for `LOSSLESS` / `HI_RES_LOSSLESS` requests. `HIGH` never calls a fallback.
+- They only run when `item.duration_s` is known. Fallback sources are matched by search, so the planned length is the
+  anchor. If the duration is unknown, log `fetch.fallback_skipped` and hold as today.
+- A dry run is unchanged, except for one line naming the configured fallbacks.
+- Never overwrite, and never delete a user file. The slskd download is **copied** into staging and left where slskd put
+  it. Cadence makes the OrpheusDL temp dir itself, inside staging, so it may remove it after the copy.
 
 ## Hook points in `cadence/fetch/run.py` `_fetch_one`
 
-1. The `elif already_held:` branch (no lossless edition, held copy already in staging): try fallbacks before returning
-   `held_lossy`.
+1. The `elif already_held:` branch (there's no lossless edition and a held copy is already in staging): try fallbacks
+   before returning `held_lossy`.
 2. The lossy-held branch (`if lossy and quality in (...)`): try fallbacks before logging `fetch.held_lossy`.
    If a fallback places a FLAC, the existing tail removes the held `.m4a` after the commit (same rules as now).
-   If all miss, hold as today, and add `"fallbacks_tried": [names]` to the `fetch.held_lossy` data.
+   If they all miss, hold as today, and add `"fallbacks_tried": [names]` to the `fetch.held_lossy` data.
 
-Refactor the placement tail (dest / `_taken` / mkdir / `_move_into_library` / `_insert_file` / `fetch.placed` / staged
-cleanup / stale held removal) into one helper used by both the Tidal path and the fallback path, so behaviour stays
-identical. `_insert_file` takes a `source` argument (`'tidal'` default). `fetch.placed` data gains `"source"` always and,
-for fallbacks, `"fallback_ref"` and `"planned_tidal_track_id"`.
+Move the placement tail (dest / `_taken` / mkdir / `_move_into_library` / `_insert_file` / `fetch.placed` / staged
+cleanup / stale held removal) into one helper that both the Tidal path and the fallback path use, so they behave the same.
+`_insert_file` takes a `source` argument (`'tidal'` default). `fetch.placed` data always gains `"source"` and, for
+fallbacks, `"fallback_ref"` and `"planned_tidal_track_id"`.
 
-The fallback target is `item.target(".flac")`; re-check `_taken` for it (conflict / exists rules unchanged).
+The fallback target is `item.target(".flac")`. Check `_taken` for it again (the conflict / exists rules don't change).
 
 ## New module `cadence/fetch/fallback.py`
 
@@ -47,57 +47,68 @@ class Fallback(Protocol):
     def acquire(self, item: FetchItem, workdir: Path, gate: Gate) -> Acquired: ...  # raises FallbackMiss
 ```
 
-`_try_fallbacks(...)` in run.py, per fallback in order:
+`_try_fallbacks(...)` in run.py does this for each fallback, in order:
 - workdir = `tempfile.mkdtemp(dir=staging/".fallback", prefix=f"{name}-{tidal_track_id}-")`
-- `acquire`; `FallbackMiss` or any other Exception (except `GatePaused`, `AuthStop`) -> log `fetch.fallback_miss`
-  (source, reason) and commit, then next fallback.
-- Accept only a `.flac` file (suffix, and `mutagen.flac.FLAC` must open it). Otherwise miss "not FLAC".
-- ISRC guard: if the file already has an ISRC tag and `item.isrc` is set and they differ (case-insensitive, stripped),
-  miss "ISRC mismatch". Read this **before** `_tag` overwrites it.
+- `acquire`. A `FallbackMiss` or any other Exception (except `GatePaused`, `AuthStop`) -> log `fetch.fallback_miss`
+  (source, reason), commit, then try the next fallback.
+- Only accept a `.flac` file (by suffix, and `mutagen.flac.FLAC` must open it). Otherwise it's a miss, "not FLAC".
+- ISRC guard: if the file already has an ISRC tag, `item.isrc` is set and they differ (case-insensitive, stripped), it's
+  a miss, "ISRC mismatch". Read this **before** `_tag` overwrites it.
 - Copy (`shutil.copy2`) to `staged.with_name(staged.name + ".part")` where
-  `staged = staging / Path(rel).with_name(f"{stem} [{name}].flac")`; verify with `_verify(part, ffmpeg,
-  item.duration_s)` (verify is mandatory for fallbacks even if `verify=False`; requires ffmpeg). A failed verify
-  deletes only the `.part` and is a miss. Then `os.replace(part, staged)`, `_tag`, `_file_facts`; lossy -> miss.
-- Place with the shared helper, `source=name`. Status `placed`, note `via {name} ({ref})`.
-- Orpheus workdir: `shutil.rmtree` after the copy (Cadence created it). Soulseek: nothing is removed.
+  `staged = staging / Path(rel).with_name(f"{stem} [{name}].flac")`, then verify with `_verify(part, ffmpeg,
+  item.duration_s)`. Fallbacks are always verified, even with `verify=False` (so they need ffmpeg). A failed verify
+  deletes only the `.part` and counts as a miss. Then `os.replace(part, staged)`, `_tag`, `_file_facts`. Lossy -> miss.
+- Place it with the shared helper, `source=name`. Status `placed`, note `via {name} ({ref})`.
+- Orpheus workdir: `shutil.rmtree` after the copy (Cadence made it). Soulseek: nothing is removed.
 
 ### OrpheusDL (`OrpheusFallback`)
 
-Runs the user's own OrpheusDL checkout as a subprocess. Cadence never reads OrpheusDL's `config/settings.json`
-(credentials stay there; `download_quality` must be set to `hifi` or `lossless` there by the user).
+This runs your own OrpheusDL checkout as a subprocess. Cadence never reads OrpheusDL's `config/settings.json`. The
+credentials stay there, and you have to set `download_quality` to `hifi` or `lossless` there yourself.
 
 Config (env): `CADENCE_ORPHEUS_DIR` (required; must contain `orpheus.py`), `CADENCE_ORPHEUS_PYTHON` (default
 `python3`), `CADENCE_ORPHEUS_MODULE` (required, e.g. `qobuz`, `deezer`, `tidal`), `CADENCE_ORPHEUS_TIMEOUT`
 (seconds, default 900).
 
-Command, run with `cwd=CADENCE_ORPHEUS_DIR`, stdin `DEVNULL`, captured output, timeout:
+Run the command with `cwd=CADENCE_ORPHEUS_DIR`, stdin `DEVNULL`, captured output and a timeout:
 - module `tidal`: `[python, "orpheus.py", "-o", workdir, "download", "tidal", "track", str(item.tidal_track_id)]`,
   executed through `gate.call` (it is Tidal traffic and must respect the shared Tidal gate).
 - any other module: `[python, "orpheus.py", "-o", workdir, "luckysearch", module, "track", f"{item.artist} {item.title}"]`
   (luckysearch takes the first result and never prompts; correctness is enforced by the duration/ISRC/lossless checks).
 
-OrpheusDL's exit code is unreliable (several failure paths call bare `exit()` = 0). Ignore it for success; success is
-"exactly one `*.flac` file under workdir after the run". Zero -> miss (include last 200 chars of stderr/stdout).
-More than one -> miss "ambiguous output". Timeout -> miss. The subprocess runner is injectable for tests.
+The catch with OrpheusDL is that you can't trust its exit code (several failure paths call bare `exit()` = 0). So ignore
+it. Success means "exactly one `*.flac` file under workdir after the run". Zero -> miss (include the last 200 chars of
+stderr/stdout). More than one -> miss "ambiguous output". Timeout -> miss. The subprocess runner is injectable for tests.
 
 ### Soulseek via slskd (`SoulseekFallback`)
 
-Talks to a running slskd over its REST API. Base `f"{url}/api/v0"`, header `X-API-Key: <key>`. The key is never
+This talks to a running slskd over its REST API. Base `f"{url}/api/v0"`, header `X-API-Key: <key>`. The key is never
 logged, printed or put in event data or exception messages.
 
 Config (env): `CADENCE_SLSKD_URL` (required), `CADENCE_SLSKD_API_KEY` (required), `CADENCE_SLSKD_DOWNLOADS`
 (required: slskd's downloads directory as seen from where Cadence runs), `CADENCE_SLSKD_TIMEOUT` (seconds per file,
 default 900), `CADENCE_SLSKD_MAX_CANDIDATES` (default 3).
 
-VPN gate: **slskd must run behind gluetun** (Mullvad; see `deploy/slskd/run-slskd.sh`), so Soulseek traffic never leaves
-the home IP. Cadence asks gluetun's control server, never the VPN itself. Extra env:
-`CADENCE_GLUETUN_URL` (e.g. `http://192.168.1.10:8010`) and `CADENCE_GLUETUN_API_KEY` (sent as `X-API-Key`; never logged or
-printed), both required when soulseek is enabled. The only opt-out is `CADENCE_SLSKD_VPN=off`, set explicitly; any other
-value of that variable is a config error (exit 2). `GET /v1/vpn/status` must answer `{"status": "running"}` (`GET
-/v1/publicip/ip` gives the exit address, which `check()` prints and logs as `fetch.vpn_up`). It is re-checked before every
-`acquire()`; if the tunnel is not running (or gluetun cannot be asked) `acquire()` raises `VpnDown`, `fetch.vpn_down` is
-logged once, Soulseek is skipped for the rest of the run (Tidal and the other fallbacks carry on) and the summary line
-shows `{n} vpn down`. Timeouts are `(10, 30)` and redirects are never followed (also for slskd). `CADENCE_SLSKD_URL` and `CADENCE_GLUETUN_URL` must have the same hostname (slskd runs inside gluetun's network) unless `CADENCE_SLSKD_VPN=off`; a mismatch is a config error (exit 2). The status is also re-checked between candidates. A VPN that is down at preflight switches off only Soulseek (`fetch.vpn_down`, one printed line); a rejected gluetun key or any other Soulseek `check()` problem still stops setup. The shared network namespace (the kill switch) is the real guarantee; Cadence's check only catches an obvious outage.
+The VPN gate is the important part. **slskd must run behind gluetun** (Mullvad; see `deploy/slskd/run-slskd.sh`), so
+Soulseek traffic never leaves from your home IP. Cadence asks gluetun's control server, never the VPN itself.
+
+- Extra env: `CADENCE_GLUETUN_URL` (e.g. `http://192.168.1.10:8010`) and `CADENCE_GLUETUN_API_KEY` (sent as `X-API-Key`,
+  never logged or printed). Both are required when soulseek is enabled.
+- The only opt-out is `CADENCE_SLSKD_VPN=off`, set explicitly. Any other value of that variable is a config error
+  (exit 2).
+- `GET /v1/vpn/status` must answer `{"status": "running"}` (`GET /v1/publicip/ip` gives the exit address, which
+  `check()` prints and logs as `fetch.vpn_up`).
+- It's checked again before every `acquire()`. If the tunnel isn't running (or gluetun can't be asked), `acquire()`
+  raises `VpnDown`, `fetch.vpn_down` is logged once, and Soulseek is skipped for the rest of the run (Tidal and the other
+  fallbacks carry on). The summary line shows `{n} vpn down`.
+- Timeouts are `(10, 30)` and redirects are never followed (also for slskd).
+- `CADENCE_SLSKD_URL` and `CADENCE_GLUETUN_URL` must have the same hostname (slskd runs inside gluetun's network) unless
+  `CADENCE_SLSKD_VPN=off`. A mismatch is a config error (exit 2).
+- The status is also checked again between candidates.
+- A VPN that's down at preflight switches off only Soulseek (`fetch.vpn_down`, one printed line). A rejected gluetun key,
+  or any other Soulseek `check()` problem, still stops setup.
+
+The shared network namespace (the kill switch) is the real guarantee. Cadence's check only catches an obvious outage.
 
 `check()`: downloads dir exists; `GET /api/v0/application` answers 200 (401 -> "slskd rejected the API key").
 
