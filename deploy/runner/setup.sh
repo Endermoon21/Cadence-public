@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 docker compose build
-for r in runner-1 runner-2; do
+for r in runner-1 runner-2 runner-3; do
   if docker compose run --rm -T --entrypoint test "$r" -f /state/.runner </dev/null; then continue; fi
   if [ -z "${RUNNER_TOKEN:-}" ]; then read -rsp "Registration token: " RUNNER_TOKEN; echo; fi
   export RUNNER_TOKEN

@@ -1,8 +1,9 @@
 # Runs this repository's GitHub checks on our own machine. Set it up with deploy/runner/setup.sh (see README.md).
 #
 #   docker     a Docker daemon of its own for the install check, so that check can't see or touch the host's containers
-#   runner-1   takes any job, and is the only one that can use that daemon
-#   runner-2   takes any job except the install check
+#   runner-1   does the install check and nothing else; the only one that can use that daemon
+#   runner-2   everything else
+#   runner-3   everything else
 #
 # Nothing here publishes a port: the runners call out to GitHub. network_mode: bridge means compose makes no network of
 # its own, so this also starts on a host whose Docker has run out of address ranges.
@@ -55,7 +56,7 @@ services:
     environment:
       <<: *env
       RUNNER_NAME: cadence-1
-      RUNNER_LABELS: cadence,cadence-docker
+      RUNNER_LABELS: cadence-docker
       DOCKER_HOST: unix:///run/cadence-docker/docker.sock
     volumes:
       - state-1:/state
@@ -73,10 +74,23 @@ services:
       - state-2:/state
       - work-2:/home/runner/_work
 
+  runner-3:
+    <<: *runner
+    network_mode: bridge
+    environment:
+      <<: *env
+      RUNNER_NAME: cadence-3
+      RUNNER_LABELS: cadence
+    volumes:
+      - state-3:/state
+      - work-3:/home/runner/_work
+
 volumes:
   docker-socket:
   docker-data:
   state-1:
   state-2:
+  state-3:
   work-1:
   work-2:
+  work-3:
