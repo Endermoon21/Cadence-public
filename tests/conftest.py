@@ -17,3 +17,10 @@ def _small_free_space_margin(monkeypatch):
     and the tests' tiny files would all be refused. The test of the stop itself fakes disk_usage."""
     from cadence.card import fiio
     monkeypatch.setattr(fiio, "FREE_MARGIN", 1024 ** 2)
+
+
+@pytest.fixture(autouse=True)
+def _no_metadata_after_a_download(monkeypatch):
+    """A finished download asks MusicBrainz for what the album lacks (catalog/onadd.py); tests must not. The tests of that
+    step turn it back on and bring their own MusicBrainz."""
+    monkeypatch.setenv("CADENCE_FILL_ON_ADD", "0")

@@ -176,6 +176,83 @@ def test_the_grab_hook_fills_logs_and_can_be_turned_off(tmp_path, monkeypatch):
     assert cli._fill_placed(conn, [], out=lambda *_: None) is None
 
 
+@pytest.fixture
+def told(monkeypatch, tmp_path):
+    """What happened after a download, in order: ("fill", dirs) and ("announce", dirs)."""
+    monkeypatch.setenv("CADENCE_LIBRARY", str(tmp_path / "lib"))
+    monkeypatch.setenv("CADENCE_STAGING", str(tmp_path / "staging"))
+    seen = []
+    monkeypatch.setattr(cli, "_fill_placed", lambda conn, dirs, out=print: seen.append(("fill", list(dirs or []))))
+    monkeypatch.setattr(cli, "_announce", lambda conn, dirs, out=print: seen.append(("announce", list(dirs or []))))
+    monkeypatch.setattr(cli, "_gate", lambda conn: None)
+    return seen
+
+
+@pytest.mark.parametrize("kind, expected", [("flac", ["fill", "announce"]), ("dsd", ["announce"])])
+def test_a_folder_picked_by_hand_is_filled_too_but_not_a_dsd_copy(told, monkeypatch, kind, expected):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from cadence.fetch import getalbum, manual
+    conn = fresh()
+    monkeypatch.setattr(manual, "get", lambda conn, rid: (1, SimpleNamespace(source="soulseek", kind=kind)))
+    monkeypatch.setattr(manual, "grab", lambda *a, **k: {"placed": 1, "placed_dirs": ["A/B"]})
+    monkeypatch.setattr(getalbum, "_held", lambda *a, **k: nullcontext())
+    src = cli.ManualSources("LOSSLESS")
+    monkeypatch.setattr(src, "soulseek", lambda *a: None)
+    monkeypatch.setattr(src, "dsd_dir", lambda: None)
+    assert src.grab(conn, 5, out=lambda *_: None)["placed"] == 1
+    assert told == [(what, ["A/B"]) for what in expected]
+
+
+@pytest.mark.parametrize("stop", [False, True])
+def test_a_discography_is_filled_once_at_the_end_unless_you_cancelled_it(told, monkeypatch, stop):
+    import threading
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from cadence.fetch import getalbum
+    from cadence.fetch import plan as planmod
+    from cadence.fetch.cancel import Cancelled
+    items = [SimpleNamespace(release_id=i, release=f"Album {i}") for i in (1, 2)]
+    monkeypatch.setattr(planmod, "discography_items", lambda *a, **k: (items, None))
+    monkeypatch.setattr(getalbum, "_held", lambda *a, **k: nullcontext())
+    monkeypatch.setattr(cli, "_disco_low_disk", lambda *a: False)
+    cancel, stages = threading.Event(), []
+
+    def fetch(conn, session, gate, its, *a, **k):
+        if stop:
+            cancel.set()
+        return {"placed": 1, "placed_dirs": [f"A/{its[0].release}"]}
+
+    def run():
+        return cli.fetch_discography(fresh(), 1, None, cancel=cancel, stage=stages.append, out=lambda *_: None, fetch=fetch,
+                                     setup=lambda conn, quality: (None, None, [], "/s", "/l"))
+    if stop:
+        with pytest.raises(Cancelled):
+            run()
+        assert told == [("announce", ["A/Album 1"])]
+    else:
+        assert run()["placed"] == 2
+        both = ["A/Album 1", "A/Album 2"]
+        assert told == [("fill", both), ("announce", both)] and stages[-1] == "adding covers, years and genres"
+
+
+def test_an_approved_request_is_filled_too(told, monkeypatch):
+    monkeypatch.setenv("CADENCE_SOURCE", "tidal")
+    monkeypatch.delenv("CADENCE_FALLBACKS", raising=False)
+
+    class Gate:
+        def paused_until(self):
+            return None
+    monkeypatch.setattr(cli, "_gate", lambda conn: Gate())
+    monkeypatch.setattr(cli, "_login", lambda gate, token: "session")
+    monkeypatch.setattr(cli, "fetch_items", lambda *a, **k: {"placed": 1, "placed_dirs": ["A/B"]})
+    run, err = cli._request_runner("LOSSLESS")
+    assert err is None and run(fresh(), [])["placed"] == 1
+    assert told == [("fill", ["A/B"]), ("announce", ["A/B"])]
+
+
 # ---- the Add page's search answer ----
 
 def test_an_artist_nobody_has_a_photo_of_is_drawn_from_their_albums_covers():
