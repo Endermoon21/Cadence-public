@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "httpx"]
+dev = ["pytest", "httpx", "pillow"]
 web = ["fastapi", "jinja2", "uvicorn"]
 
 [project.scripts]
