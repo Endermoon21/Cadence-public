@@ -44,7 +44,7 @@
       const A = rings(r(W / 2)), B = rings(r(cx)), y = H / 2 - 18, k = B[1].r / 340, w = 210 * k;
       Object.assign(G, { side, C: [[W / 2, y], [cx, y], [cx, y]], size: [0, clamp((B[0].r - B[0].s / 2 - 46) * 1.7, 90, 190), w], hub: A[0].r - A[0].s / 2 - 13, R: [A, B], r0: w * .76, th: [15 * k, 28 * k, 38 * k], gap: 9 * k, block: 6 * Math.max(.8, k), band: 12, lines: 1, base: 0, dir: 1 });
     }
-    strips.clear(); rings.clear(); labels.clear(); air.W = 0; air.size(); for (const p of stack) for (const b of p.all.values()) b.s = 0;
+    strips.clear(); labels.clear(); air.W = 0; air.size(); for (const p of stack) for (const b of p.all.values()) b.s = 0;
     const h = small ? 0 : clamp(G.R[0][0].r - 66, 96, 140), st = el.ask.style; if (small) st.cssText = ''; else st.cssText = `left:${W / 2 - h}px;top:${G.C[0][1] - 50}px;width:${2 * h}px`;      // clear of the names on the inner ring
     el.say.style.cssText = small ? '' : `left:${W / 2 - h * .9}px;top:${G.C[0][1] + 12}px;width:${h * 1.8}px`;
     el.plate.style.cssText = small ? '' : `width:${side() - 28}px;top:${clamp(H * .12, 66, 150)}px;--room:${H - clamp(H * .12, 66, 150)}px`; return true;
@@ -410,15 +410,30 @@
   }
   // how a cover is cut into its songs: rows of [first song, how many], the same number of pieces as there are songs
   const grids = new Map(); function grid(n) { let g = grids.get(n); if (!g) { const rows = Math.max(1, Math.round(Math.sqrt(n))); g = []; for (let r = 0, k = 0; r < rows; r++) { const m = Math.round((r + 1) * n / rows) - k; g.push([k, m]); k += m; } grids.set(n, g); } return g; }
-  // a copy as a ring: one length for each song, cut from that song's part of the cover
-  const rings = new Map();
-  function ringPic(T, s, r, h, id) {
-    const k = id + '|' + (r | 0) + '|' + (h | 0) + '|' + s.join(''); let v = rings.get(k); if (v && v.T === T) return v; if (rings.size > 40) rings.clear(); const z = dpr(), R = r + h + 2, n = s.length, g = grid(n), rows = Math.max(2, Math.round(h / G.block)), q = h / rows; v = document.createElement('canvas'); v.T = T; v.width = v.height = Math.ceil(R * 2 * z); const x = v.getContext('2d'); x.scale(z, z); x.translate(R, R); x.rotate(-Math.PI / 2);
+  // a copy as a ring: one length for each song, cut from that song's part of the cover. It is painted once, as short arcs
+  // packed into one small picture, and turned arc by arc. One square picture of the whole ring is mostly empty middle, and
+  // blending a couple of dozen of those on every frame made the page crawl.
+  const ARC = 80;    // the longest arc in one piece, in CSS pixels
+  function ringPic(k, T, s, r, h) {
+    const z = dpr(), key = (r | 0) + '|' + h + '|' + G.block + '|' + z + '|' + s.join(''); let v = k.pic; if (v && v.T === T && v.key === key) return v;
+    const n = s.length, g = grid(n), rows = Math.max(2, Math.round(h / G.block)), q = h / rows, span = ARC / (r + h), parts = [];      // [from, to, paint], round the ring
     g.forEach(([k0, m], gy) => { for (let gx = 0; gx < m; gx++) {
-      const j = k0 + gx, pad = (n > 1 ? n > 60 ? 1 : 3 : 0) / r, a0 = j / n * TAU + pad, a1 = (j + 1) / n * TAU - pad; if (!s[j]) { x.strokeStyle = 'rgba(255,255,255,.34)'; x.lineWidth = 1.5; x.setLineDash([3, 5]); x.beginPath(); x.arc(0, 0, r + h / 2, a0, a1); x.stroke(); x.setLineDash([]); continue; }
-      const cn = Math.max(n > 60 ? 1 : 3, Math.round((a1 - a0) * (r + h / 2) / G.block)), w = (a1 - a0) / cn; for (let i = 0; i < cn; i++) for (let y = 0; y < rows; y++) { x.fillStyle = piece(T, (gx + i / cn) / m, (gx + (i + 1) / cn) / m, (gy + 1 - (y + 1) / rows) / g.length, (gy + 1 - y / rows) / g.length); const e = i < cn - 1 ? .6 / r : 0; x.beginPath(); x.arc(0, 0, r + y * q + q + (y < rows - 1 ? .4 : 0), a0 + i * w, a0 + (i + 1) * w + e); x.arc(0, 0, r + y * q, a0 + (i + 1) * w + e, a0 + i * w, true); x.fill(); }
-    } }); rings.set(k, v); return v;
+      const j = k0 + gx, pad = (n > 1 ? n > 60 ? 1 : 3 : 0) / r, a0 = j / n * TAU + pad, a1 = (j + 1) / n * TAU - pad;
+      if (!s[j]) { const c = Math.ceil((a1 - a0) / span); for (let i = 0; i < c; i++) { const from = a0 + (a1 - a0) * i / c, to = a0 + (a1 - a0) * (i + 1) / c; parts.push([from, to, x => { x.strokeStyle = 'rgba(255,255,255,.34)'; x.lineWidth = 1.5; x.setLineDash([3, 5]); x.lineDashOffset = (from - a0) * (r + h / 2); x.beginPath(); x.arc(0, 0, r + h / 2, from, to); x.stroke(); x.setLineDash([]); }]); } continue; }
+      const cn = Math.max(n > 60 ? 1 : 3, Math.round((a1 - a0) * (r + h / 2) / G.block)), w = (a1 - a0) / cn; for (let i = 0; i < cn; i++) parts.push([a0 + i * w, a0 + (i + 1) * w, x => { for (let y = 0; y < rows; y++) { x.fillStyle = piece(T, (gx + i / cn) / m, (gx + (i + 1) / cn) / m, (gy + 1 - (y + 1) / rows) / g.length, (gy + 1 - y / rows) / g.length); const e = i < cn - 1 ? .6 / r : 0; x.beginPath(); x.arc(0, 0, r + y * q + q + (y < rows - 1 ? .4 : 0), a0 + i * w, a0 + (i + 1) * w + e); x.arc(0, 0, r + y * q, a0 + (i + 1) * w + e, a0 + i * w, true); x.fill(); } }]);
+    } });
+    // the parts into pieces no longer than the span, each with the smallest box that holds it when its middle points up
+    const pieces = [], Ro = r + h + 1.5; let W = 1, H = 0;
+    for (let i = 0; i < parts.length;) {
+      let e = i + 1; while (e < parts.length && parts[e][1] - parts[i][0] <= span) e++;
+      const mid = (parts[i][0] + parts[e - 1][1]) / 2, half = Math.min(Math.PI / 2, (parts[e - 1][1] - parts[i][0]) / 2 + 1.5 / r), w = Math.ceil(2 * Ro * Math.sin(half) * z) + 2, ht = Math.ceil((Ro - (r - 1.5) * Math.cos(half)) * z) + 2;
+      pieces.push({ a: mid, sy: H, w, h: ht, dx: -w / 2 / z, dy: -(Ro + 1 / z), from: i, to: e }); W = Math.max(W, w); H += ht; i = e;
+    }
+    const c = v ? v.c : document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
+    for (const p of pieces) { x.setTransform(z, 0, 0, z, p.w / 2, p.sy + Ro * z + 1); x.rotate(-Math.PI / 2 - p.a); for (let i = p.from; i < p.to; i++) parts[i][2](x); }
+    return k.pic = { T, key, c, z, pieces };
   }
+  function turnRing(v, f) { for (const p of v.pieces) { x.save(); x.rotate(p.a); x.drawImage(v.c, 0, p.sy, p.w, p.h, p.dx * f, p.dy * f, p.w / v.z * f, p.h / v.z * f); x.restore(); } }
 
   // ---- the sky: rings of light round the middle; flying in pulls them past you -------------------------------------
   let rush = 0; const air = new Look.Sky(document.querySelector('.sky'), (w, h, base, phase, swing, cell) => {
@@ -461,7 +476,8 @@
     if (F && !F.done && !j && p === top() && !still) { for (let i = 0; i < 3; i++) { const u = (t * .45 + i / 3) % 1; x.globalAlpha = al * (1 - u) * .6; x.strokeStyle = '#fff'; x.lineWidth = 2; x.setLineDash([3, 7]); x.beginPath(); x.arc(X, Y, (G.r0 + u * (G.small ? 85 : G.r0)) * sc, 0, TAU); x.stroke(); x.setLineDash([]); } }
     p.rings = p.rings.filter(k => {
       const sel = !!j || (F && F.copies[F.i] === k.c), hot = F && F.copies[S.co] === k.c; k.o += ((k.out ? 0 : 1) - k.o) * ez(k.out ? 6 : 7); k.r += (k.t - k.r) * ez(6); k.b += ((sel ? 1 : hot ? .9 : .58) - k.b) * ez(12); if (!still) k.a += dt * (.03 + Math.min(k.c.sp, 6) * .075); if (k.out && k.o < .03) return false; if (k.r > room + 40) return true;
-      const s = j && !k.out ? left : k.c.s || left || [1], v = ringPic(T, s, k.t, k.h, it.key + k.c.who), R = (k.t + k.h + 2) * sc * k.r / k.t; x.save(); x.translate(X, Y); x.rotate(k.a); x.globalAlpha = al * k.o; x.strokeStyle = 'rgba(4,8,14,.8)'; x.lineWidth = (k.h + 5) * sc; x.beginPath(); x.arc(0, 0, (k.r + k.h / 2) * sc, 0, TAU); x.stroke(); x.globalAlpha = al * k.o * k.b; x.imageSmoothingEnabled = true; x.drawImage(v, -R, -R, R * 2, R * 2);
+      const s = j && !k.out ? left : k.c.s || left || [1], v = ringPic(k, T, s, k.t, k.h); x.save(); x.translate(X, Y); x.rotate(k.a); x.globalAlpha = al * k.o; x.strokeStyle = 'rgba(4,8,14,.8)'; x.lineWidth = (k.h + 5) * sc; x.beginPath(); x.arc(0, 0, (k.r + k.h / 2) * sc, 0, TAU); x.stroke(); const f = sc * k.r / k.t; x.globalAlpha = al * k.o; x.imageSmoothingEnabled = true; turnRing(v, f);
+      if (k.b < .995) { x.globalAlpha = al * k.o * (1 - k.b); x.strokeStyle = '#04080E'; x.lineWidth = k.h * f + 1; x.beginPath(); x.arc(0, 0, (k.t + k.h / 2) * f, 0, TAU); x.stroke(); }      // a ring that is not the chosen one is dimmed on top: drawn see-through, the joins between its arcs would show
       if (j && !k.out && (j.st === 'run' || j.st === 'running') && !still) { const i = s.indexOf(1), n = s.length; if (i >= 0) { x.globalAlpha = al * (.25 + .25 * Math.sin(t * 4)); x.strokeStyle = '#fff'; x.lineWidth = k.h * sc; x.beginPath(); x.arc(0, 0, (k.r + k.h / 2) * sc, i / n * TAU - Math.PI / 2 + 3 / k.t, (i + 1) / n * TAU - Math.PI / 2 - 3 / k.t); x.stroke(); } }
       x.restore(); if (sel) { x.globalAlpha = al * k.o; x.strokeStyle = '#fff'; x.lineWidth = 2.5; const e = Math.min(4, G.gap * p.fit * .45); for (const q of [k.r - e, k.r + k.h + e]) { x.beginPath(); x.arc(X, Y, q * sc, 0, TAU); x.stroke(); } } return true;
     }); x.globalAlpha = 1;
