@@ -22,6 +22,7 @@ _DATE = re.compile(r"(\d{4})(?:-(\d\d)(?:-(\d\d))?)?")
 _DIGITS = re.compile(r"(\d+)")
 ART_TTL_S = 30 * 86400         # a picture found inside a file is looked for again after this long
 _ART_TURN = threading.BoundedSemaphore(1)
+WIDE = "wave.png"              # a picture drawn at the wave's own shape, kept in the show's art folder (podcast_art)
 
 
 def _when(text) -> str:
@@ -60,9 +61,25 @@ def _card(conn: sqlite3.Connection) -> tuple[str, dict[str, str]]:
     return p["label"], out
 
 
-def feed(conn: sqlite3.Connection | None) -> dict:
-    """{ledger, device, shows: [{id, folder, name, bytes, card, added, eps: [[title, season, number, date, seconds, bytes]]}]},
-    shows by name, episodes in listening order. Seconds are 0 when the file did not say."""
+def _wide(db_path, folder: str) -> str | None:
+    """A show's own wide picture, when somebody has put one in its art folder."""
+    if not db_path or folder.startswith(".") or "/" in folder:
+        return None
+    path = os.path.join(podcast_art.default_art_root(str(db_path)), folder, WIDE)
+    return path if os.path.isfile(path) and not os.path.islink(path) else None
+
+
+def _changed(path: str | None) -> int:
+    try:
+        return int(os.path.getmtime(path)) if path else 0
+    except OSError:
+        return 0
+
+
+def feed(conn: sqlite3.Connection | None, db_path=None) -> dict:
+    """{ledger, device, shows: [{id, folder, name, bytes, card, added, wide, eps: [[title, season, number, date, seconds, bytes]]}]},
+    shows by name, episodes in listening order. Seconds are 0 when the file did not say; wide is when the show's wide
+    picture last changed, 0 when it has none."""
     if conn is None:
         return {"ledger": False, "device": "", "shows": []}
     try:
@@ -77,7 +94,7 @@ def feed(conn: sqlite3.Connection | None) -> dict:
     for s in shows:
         mine = sorted(eps.get(s["id"], []), key=_order)
         out.append({"id": s["id"], "folder": s["folder"], "name": s["name"], "bytes": sum(e["size"] for e in mine), "card": card.get(s["folder"], "off"),
-                    "added": max((e["added_at"] for e in mine), default="")[:10],
+                    "added": max((e["added_at"] for e in mine), default="")[:10], "wide": _changed(_wide(db_path, s["folder"])),
                     "eps": [[e["title"], e["season"], e["number"], _when(e["published"]), e["duration_s"] or 0, e["size"]] for e in mine]})
     return {"ledger": True, "device": device, "shows": out}
 
@@ -92,6 +109,16 @@ def _file(path) -> bytes | None:
     except OSError:
         return None
     return data if artwork._is_image(data) else None
+
+
+def wide_art(conn: sqlite3.Connection | None, show_id: int, *, db_path) -> bytes | None:
+    """The show's wide picture for the wave, None when it has none. It is beside the ledger, so no disk is woken."""
+    try:
+        row = conn and conn.execute("SELECT folder FROM podcast_show WHERE id = ?", (show_id,)).fetchone()
+    except sqlite3.Error:
+        row = None
+    path = _wide(db_path, row["folder"]) if row else None
+    return _file(path) if path else None
 
 
 def art(conn: sqlite3.Connection | None, show_id: int, *, db_path, covers_dir: Path, link, now=time.time):

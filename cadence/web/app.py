@@ -983,7 +983,7 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
     @app.get("/api/podcasts")
     def api_podcasts(request: Request):
         """Every show with its episodes and where it stands on the card (see pods.feed)."""
-        body = json.dumps(with_conn(pods.feed), ensure_ascii=False, separators=(",", ":")).encode()
+        body = json.dumps(with_conn(lambda c: pods.feed(c, db_path)), ensure_ascii=False, separators=(",", ":")).encode()
         etag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
         headers = {"Cache-Control": "no-cache", "ETag": etag}
         if request.headers.get("if-none-match") == etag:
@@ -1135,6 +1135,11 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
     def podcast_cover(request: Request, show_id: int):
         """A podcast show's picture (see pods.art); 404 keeps the page's own drawing."""
         return _picture(request, with_conn(lambda c: pods.art(c, show_id, db_path=db_path, covers_dir=covers_dir, link=link)), age=86400)
+
+    @app.get("/cover/podcast/{show_id:int}/wave.png")
+    def podcast_wide(request: Request, show_id: int):
+        """A show's wide picture for the wave (see pods.wide_art); 404 keeps the square one."""
+        return _picture(request, with_conn(lambda c: pods.wide_art(c, show_id, db_path=db_path)), age=86400)
 
     @app.get("/cover/{kind}/{ref}.jpg")
     def remote_cover(request: Request, kind: str, ref: str):
