@@ -68,8 +68,9 @@ def test_touching_a_session_only_moves_updated_at_of_a_requested_one(ledger):
         session.set_state(conn, UUID, state, "msg")
         conn.execute(f"UPDATE card_session SET updated_at = {old}")
         conn.commit()
+        was = conn.execute("SELECT updated_at FROM card_session").fetchone()[0]   # read back: "an hour ago" moves when a second ticks over
         assert session.touch_requested(conn, UUID) is False
-        assert conn.execute(f"SELECT updated_at = {old} AS same FROM card_session").fetchone()["same"] == 1, state
+        assert conn.execute("SELECT updated_at FROM card_session").fetchone()[0] == was, state
     session.set_state(conn, UUID, "requested", "preparing the files on the server")
     conn.execute(f"UPDATE card_session SET updated_at = {old}, wait_until = datetime('now', '-5 minutes')")
     conn.commit()
