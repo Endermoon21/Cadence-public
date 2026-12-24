@@ -42,9 +42,10 @@ def _letter(norm_name: str, name: str) -> str:
     return "#"
 
 
-def artists(conn: sqlite3.Connection | None) -> list[list]:
+def artists(conn: sqlite3.Connection | None, photos: bool = False) -> list[list]:
     """Every artist, A to Z: [id, name, letter, releases, songs, owned, lossy, runs, cover release id or 0, when their newest
-    file arrived, plays in the last year, 1 when Cadence does not know which Tidal artist they are or 2 when it found none]."""
+    file arrived, plays in the last year, 1 when Cadence does not know which Tidal artist they are or 2 when it found none]. With `photos` on, an artist with a MusicBrainz id gets "artist/<id>" instead of the release id, so
+    the page asks for their photo."""
     if conn is None:
         return []
     own = _owned(conn)
@@ -59,11 +60,11 @@ def artists(conn: sqlite3.Connection | None) -> list[list]:
     art.update(data.artist_art(conn))                 # better: the release you own most of
     added, plays = data.artist_added(conn), data.artist_plays(conn)
     out = []
-    for a in conn.execute("SELECT id, name, norm_name, tidal_match FROM artist ORDER BY norm_name"):
+    for a in conn.execute("SELECT id, name, norm_name, tidal_match, mbid FROM artist ORDER BY norm_name"):
         s = "".join(own.get(c, MISSING) for c in songs.get(a["id"], ()))
         lossy = s.count(LOSSY)
         out.append([a["id"], a["name"], _letter(a["norm_name"], a["name"]), releases.get(a["id"], 0), len(s), s.count(HAVE) + lossy,
-                    lossy, _runs(s), art.get(a["id"], 0), added.get(a["id"], 0), plays.get(a["id"], 0),
+                    lossy, _runs(s), f"artist/{a['id']}" if photos and a["mbid"] else art.get(a["id"], 0), added.get(a["id"], 0), plays.get(a["id"], 0),
                     {"ambiguous": 1, "none": 2}.get(a["tidal_match"], 0)])
     return out
 

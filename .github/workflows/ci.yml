@@ -30,6 +30,9 @@ jobs:
     runs-on: [self-hosted, cadence-docker]
     steps:
       - uses: actions/checkout@v4
+      # Docker Hub limits how often one address can ask it for images. With a copy already here, the build carries on when
+      # it says no.
+      - run: docker pull -q "$(sed -n 's/^FROM //p' Dockerfile)" || true
       - run: mkdir -p "$RUNNER_TEMP/music" && deploy/install.sh --root "$RUNNER_TEMP/cadence" --library "$RUNNER_TEMP/music"
       - run: |
           curl -fsS http://127.0.0.1:8765/healthz

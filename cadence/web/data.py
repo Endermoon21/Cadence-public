@@ -896,17 +896,24 @@ def find_artists(conn: sqlite3.Connection | None, q: str, limit: int = 4) -> lis
     return out[:limit]
 
 
-def add_suggest_library(conn: sqlite3.Connection | None, q: str) -> list[dict]:
+def photo_ref(conn: sqlite3.Connection | None, artist_id: int) -> str | None:
+    """"artist/<id>", the picture name the page asks /cover/ for when this artist can have a photo (they have a MusicBrainz
+    id), else None."""
+    row = conn.execute("SELECT mbid FROM artist WHERE id = ?", (artist_id,)).fetchone() if conn is not None else None
+    return f"artist/{artist_id}" if row and row["mbid"] else None
+
+
+def add_suggest_library(conn: sqlite3.Connection | None, q: str, photos: bool = False) -> list[dict]:
     """The instant half of the Add page's type-ahead: up to 5 albums and 3 artists already in the ledger."""
     out = [{"kind": "album", "title": r["title"], "artist": r["artist"], "year": r["year"], "type": r["type"],
             "key": r["key"], "own": r["own"], "owned": r["owned"], "total": r["total"], "id": r["id"]}
            for r in find_releases(conn, q, limit=5)]
-    out += [{"kind": "artist", "name": a["name"], "id": a["id"], "releases": a["releases"], "art_id": _artist_cover(conn, a["id"])}
+    out += [{"kind": "artist", "name": a["name"], "id": a["id"], "releases": a["releases"], "art_id": (photos and photo_ref(conn, a["id"])) or artist_cover(conn, a["id"])}
             for a in find_artists(conn, q, 3)]
     return out
 
 
-def _artist_cover(conn: sqlite3.Connection | None, artist_id: int) -> int | None:
+def artist_cover(conn: sqlite3.Connection | None, artist_id: int) -> int | None:
     """A release of this artist whose cover the page can show (the one you own most of, with a cover id first), or None."""
     if conn is None:
         return None
