@@ -347,7 +347,7 @@ table.tbl { width: 100%; border-collapse: collapse; }
 /* real album art over the sprite (a 404 removes the img and the sprite shows). Nothing owned: dim and wash out the art,
    since the sprite's fill-from-the-bottom is hidden. */
 .cover .art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.cover.unowned .art { filter: grayscale(.6) brightness(.72); }
+.cover.unowned .art { filter: grayscale(.6) brightness(.72); } .cover.found .art { filter: none; }   /* a search result is not dimmed: you came to look at it */
 .newmark { position: absolute; left: 8px; top: 8px; background: var(--foam); --edge: var(--foam); --hi: transparent; --lo: transparent; color: var(--pond-deep); font-family: var(--font-pixel); font-size: 14px; font-weight: 600; line-height: 1; padding: 3px 6px; }
 .group { font-size: 20px; color: var(--teal-light); } .shelfgrid > .group { grid-column: 1 / -1; margin-top: 10px; } .shelfgrid > .group:first-child { margin-top: 0; }
 
@@ -444,7 +444,8 @@ html[data-text="large"] .shell { zoom: 1.12; } html[data-text="larger"] .shell {
 .finder .btn { min-height: 54px; padding: 0 26px; } .finder.is-going .btn { filter: saturate(.4); } .finder.is-going .combo-ico { color: var(--teal); animation: breathe 1s infinite; }
 .suggest { position: absolute; left: 0; right: 0; top: calc(100% + 6px); background: var(--surface); padding: 6px; --cast: 8px 8px 0 rgba(0,0,0,.35); max-height: min(70vh, 560px); overflow: auto; }
 .suggest ul { list-style: none; margin: 0; padding: 0; } .sg-group { padding: 10px 10px 4px; color: var(--reed-text); }
-.sg { display: grid; grid-template-columns: 24px 1fr auto; align-items: center; gap: 12px; min-height: 52px; padding: 6px 10px; cursor: pointer; } .sg[aria-selected="true"] { background: var(--raised); }
+.sg { display: grid; grid-template-columns: 40px 1fr auto; align-items: center; gap: 12px; min-height: 52px; padding: 6px 10px; cursor: pointer; } .sg[aria-selected="true"] { background: var(--raised); }
+.sg-thumb { position: relative; width: 40px; height: 40px; display: grid; place-items: center; background: var(--raised); overflow: hidden; } .sg-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .sg .sg-ico { width: 18px; height: 18px; color: var(--teal-light); } .sg-artist .sg-ico { color: var(--lily); } .sg-main { display: flex; flex-direction: column; min-width: 0; }
 .sg-title, .sg-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .sg-title { color: var(--foam); } .sg-sub { font-size: 14px; color: var(--reed-text); }
 .sg mark { background: none; color: inherit; font-weight: 700; } .sg-side { display: flex; gap: 4px; align-items: center; }
@@ -469,7 +470,7 @@ html[data-text="large"] .shell { zoom: 1.12; } html[data-text="larger"] .shell {
 @media (max-width: 760px) {
   .addtabs { width: 100%; } .addtab { flex: 1; justify-content: center; padding: 0 8px; min-height: 42px; }
   .finder .btn { padding: 0 16px; } .finder input[type="search"] { font-size: 17px; padding: 0 10px 0 40px; } .finder .combo-ico { left: 13px; } .finder .combo { position: static; }
-  .suggest { max-height: 62vh; } .sg { grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px; padding: 6px 8px; } .suggest-foot { display: none; } .fcard-foot .chip.act { width: 100%; justify-content: center; min-height: 40px; }
+  .suggest { max-height: 62vh; } .sg { grid-template-columns: 36px minmax(0, 1fr) auto; gap: 10px; padding: 6px 8px; } .suggest-foot { display: none; } .fcard-foot .chip.act { width: 100%; justify-content: center; min-height: 40px; }
   .dl-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name name" "bar bar" "stage act"; row-gap: 6px; padding: 4px 0; }
   .dl-row .dl-name { grid-area: name; } .dl-row .meter { grid-area: bar; } .dl-row .dl-stage { grid-area: stage; } .dl-row .chip { grid-area: act; }
   .dl-list.done .dl-row { grid-template-areas: none; } .dl-list.done .dl-row .dl-name { grid-area: auto; }

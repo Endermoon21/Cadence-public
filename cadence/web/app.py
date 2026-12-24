@@ -497,6 +497,11 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
     def _clip(v: str | None, n: int = 200) -> str:
         return " ".join((v or "").split())[:n]
 
+    def _pictures(row: dict) -> list[str]:
+        """The names of the pictures a catalogue row says it has (`t/<id>`, `g/<id>`...), at most four: only ones of the fixed shape
+        /cover/<kind>/<id>.jpg takes, because they end up in an address."""
+        return [a for a in (row.get("art") or []) if isinstance(a, str) and orbit._ART.fullmatch(a)][:4] if isinstance(row.get("art"), list) else []
+
     def _find_args(q: str, artist: str, album: str) -> tuple[str, str | None, str | None]:
         """(q, artist, album) of an Add search: a picked suggestion sends artist (+ album); typed text sends q."""
         q, artist, album = _clip(q), _clip(artist) or None, _clip(album) or None
@@ -554,6 +559,7 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
                     rows = [r for r in rows if all(w in fold(r["title"]).split() for w in words) or sim(album, r["title"]) >= 0.75]
                 for r in rows:
                     r["key"] = "|".join(album_key(r["artist"], r["title"]))
+                    r["art"] = _pictures(r)
                 ctx["rows"] = [r for r in rows if r["key"] not in have]
                 ctx["hidden"] = len(rows) - len(ctx["rows"])
                 ctx["sources"] = out.get("sources") or {}
@@ -667,17 +673,17 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
             if kind == "album" and r.get("title") and r.get("artist"):
                 rows.append({"kind": "album", "title": _clip(r["title"]), "artist": _clip(r["artist"]), "year": _clip(r.get("year"), 4) or None,
                              "type": _clip(r.get("type"), 20) or None, "sources": [s for s in r.get("sources") or [] if isinstance(s, str)][:3],
-                             "key": "|".join(album_key(r["artist"], r["title"]))})
+                             "key": "|".join(album_key(r["artist"], r["title"])), "art": _pictures(r)})
             elif kind == "artist" and r.get("name"):
                 rows.append({"kind": "artist", "name": _clip(r["name"]), "detail": _clip(r.get("detail"), 120) or None,
-                             "sources": [s for s in r.get("sources") or [] if isinstance(s, str)][:3]})
+                             "sources": [s for s in r.get("sources") or [] if isinstance(s, str)][:3], "art": _pictures(r)})
         if kind == "album":  # the album credits double as artist names: "neil yo" should offer Neil Young himself
             seen: set[str] = set()
             for r in list(rows):
                 name = r["artist"]
                 if fold(name) not in seen and (fold(name).startswith(fold(q)) or sim(q, name) >= 0.8):
                     seen.add(fold(name))
-                    rows.append({"kind": "artist", "name": name, "detail": None, "sources": r["sources"]})
+                    rows.append({"kind": "artist", "name": name, "detail": None, "sources": r["sources"], "art": r["art"][:1]})
                 if len(seen) == 2:
                     break
         return JSONResponse({"results": rows, "sources": out.get("sources") or {}}, headers={"Cache-Control": "no-store"})

@@ -51,7 +51,7 @@
 {# An album only the catalogues know: a pixel cover from its title, which catalogues list it, and Find copies. #}
 {% macro catcard(r) %}
 <article class="release fcard" data-state="catalog">
-  <div class="cover notch unowned" aria-hidden="true">{{ (r.artist ~ ' ' ~ r.title)|cover(0, 0) }}</div>
+  <div class="cover notch unowned found" aria-hidden="true">{{ (r.artist ~ ' ' ~ r.title)|cover(0, 0) }}{% for a in (r.art or [])|reverse %}<img class="art" src="/cover/{{ a }}.jpg" alt="" loading="lazy" decoding="async" onerror="this.remove()">{% endfor %}</div>
   <h3>{{ r.title }}</h3>
   <span class="sub">{{ r.artist }} &middot; {{ 'EP' if (r.type or '')|lower == 'ep' else (r.type or 'album')|capitalize }}{% if r.year %} &middot; {{ r.year }}{% endif %}</span>
   {% set names = [] %}{% for s in r.sources if s in SRC %}{% if names.append(SRC[s]) %}{% endif %}{% endfor %}

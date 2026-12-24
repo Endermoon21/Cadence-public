@@ -257,7 +257,7 @@ class Plan:
     genre: str | None = None
     cover: bytes | None = None
     cover_kind: str = "jpg"
-    cover_source: str = ""         # "archive" | "folder"
+    cover_source: str = ""         # "archive" | "tidal" | "folder"
     release_date: str | None = None
     write_group: bool = False
     files_missing: dict = field(default_factory=dict)   # rel path -> set of {"date", "genre", "art"}
@@ -265,7 +265,7 @@ class Plan:
     def actions(self) -> list[str]:
         out = []
         if "cover" in self.need and self.cover:
-            out.append(f"cover.{self.cover_kind} from the Cover Art Archive")
+            out.append(f"cover.{self.cover_kind} from " + ("Tidal" if self.cover_source == "tidal" else "the Cover Art Archive"))
         if "embed" in self.need and self.cover:
             out.append(f"embed the cover in {sum(1 for v in self.files_missing.values() if 'art' in v)} file(s)")
         if "date" in self.need and self.date:
@@ -316,8 +316,9 @@ def find_group(conn: sqlite3.Connection, mb, f: Folder) -> tuple[str | None, str
     return next(iter(groups)), "matched", "search"
 
 
-def plan_folder(conn: sqlite3.Connection, library: Path, f: Folder, opts: Options, mb, caa) -> Plan:
-    """What `f` could get. Asks MusicBrainz / the archive (read-only); writes nothing."""
+def plan_folder(conn: sqlite3.Connection, library: Path, f: Folder, opts: Options, mb, caa, fallback_cover=None) -> Plan:
+    """What `f` could get. Asks MusicBrainz / the archive (read-only); writes nothing. `fallback_cover(folder) -> bytes | None`
+    is asked only when the folder needs a cover and the archive has none (or MusicBrainz knows no such release)."""
     p = Plan(f)
     if f.skip:
         p.status, p.note = "skipped", f.skip
@@ -348,6 +349,7 @@ def plan_folder(conn: sqlite3.Connection, library: Path, f: Folder, opts: Option
                     p.need.add(key)
     if opts.ledger and f.release_id and not (f.release_date or "").strip():
         p.need.add("release_date")
+    want_cover = "cover" in p.need
     if not p.need:
         return p                                   # nothing to fill (a missing MusicBrainz link alone is not worth a lookup)
     if p.need & {"cover", "date", "genre", "release_date"}:
@@ -382,6 +384,11 @@ def plan_folder(conn: sqlite3.Connection, library: Path, f: Folder, opts: Option
                 "SELECT 1 FROM release_source WHERE release_id = ? AND provider = 'mb'", (f.release_id,)).fetchone()
     else:
         p.status = "local"
+    if want_cover and not p.cover and fallback_cover is not None:
+        data = fallback_cover(f)
+        if data and image_kind(data):
+            p.cover, p.cover_kind, p.cover_source = data, image_kind(data), "tidal"
+            p.need.add("cover")
     if "embed" in p.need and not p.cover and pic_path:   # the folder's own picture goes into the files that lack one
         try:
             data = pic_path.read_bytes()

@@ -80,6 +80,24 @@
     s.appendChild(p); return s;
   }
 
+  // the picture of a suggestion over its little icon: your own cover (/cover/<release id>.jpg) or the catalogues' (/cover/<kind>/<id>.jpg).
+  // Pictures are stacked, the one to prefer on top; one that does not exist removes itself and shows the next, then the icon.
+  function pictures(r) {
+    if (r.id != null) { var own = r.kind === 'album' ? r.id : r.art_id; return own ? ['/cover/' + own + '.jpg'] : []; }
+    return (r.art || []).filter(function (a) { return /^[a-z]\/[A-Za-z0-9_-]+$/.test(a); }).map(function (a) { return '/cover/' + a + '.jpg'; });
+  }
+  function thumb(r) {
+    var box = el('span', 'sg-thumb'), urls = pictures(r);
+    box.appendChild(icon(r.kind));
+    urls.slice(0, 4).reverse().forEach(function (u) {
+      var im = document.createElement('img');
+      im.alt = ''; im.loading = 'lazy'; im.decoding = 'async'; im.src = u;
+      im.onerror = function () { im.remove(); };
+      box.appendChild(im);
+    });
+    return box;
+  }
+
   function render() {
     var rows = build(), q = state.q;
     state.rows = rows;
@@ -92,7 +110,7 @@
       var li = el('li', 'sg' + (r.kind === 'artist' ? ' sg-artist' : ''));
       li.id = 'sg-' + i; li.setAttribute('role', 'option'); li.setAttribute('aria-selected', i === state.active ? 'true' : 'false');
       li.dataset.i = i;
-      li.appendChild(icon(r.kind));
+      li.appendChild(thumb(r));
       var main = el('span', 'sg-main'), title = el('span', 'sg-title'), sub = el('span', 'sg-sub');
       if (r.kind === 'album') {
         title.appendChild(mark(r.title, q));

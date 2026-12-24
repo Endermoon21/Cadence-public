@@ -359,9 +359,31 @@ def test_catalogue_suggestions_go_through_serve_and_add_artists_from_the_credits
     out = c.get("/api/suggest/catalog", params={"q": "neil yo"}).json()
     assert fake.calls == [("/suggest", {"kind": "album", "q": "neil yo", "limit": 8})]
     assert out["results"][0]["title"] == "Harvest" and out["results"][0]["key"] == "neil young|harvest"
-    assert {"kind": "artist", "name": "Neil Young", "detail": None, "sources": ["tidal", "musicbrainz", "<b>"]} in out["results"]
+    assert {"kind": "artist", "name": "Neil Young", "detail": None, "sources": ["tidal", "musicbrainz", "<b>"], "art": []} in out["results"]
     assert "error" in TestClient(create_app(seeded, serve_link=_FakeServe(error="Could not reach"))).get(
         "/api/suggest/catalog", params={"q": "harvest"}).json()
+
+
+def test_search_results_carry_cover_art(seeded):
+    """The type-ahead and the results list show covers: library albums by release id, library artists by one of their releases,
+    catalogue rows by the pictures serve names (only ones of a fixed shape get through, because they end up in an address)."""
+    good, odd = "t/0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9", "g/11111111-2222-3333-4444-555555555555"
+    fake = _FakeServe([{"kind": "album", "title": "Harvest", "artist": "Neil Young", "year": "1972", "type": "album", "sources": ["tidal"],
+                        "art": [good, odd, "../../etc/passwd", "t/<script>", 5, "x/short"]},
+                       {"title": "Zuma", "artist": "Neil Young", "sources": ["ytm"], "art": "not a list"}])
+    c = TestClient(create_app(seeded, serve_link=fake))
+    rows = c.get("/api/suggest/catalog", params={"q": "neil yo"}).json()["results"]
+    harvest = next(r for r in rows if r["kind"] == "album" and r["title"] == "Harvest")
+    assert harvest["art"] == [good, odd] and next(r for r in rows if r.get("title") == "Zuma")["art"] == []
+    assert next(r for r in rows if r["kind"] == "artist")["art"] == [good]          # the artist is drawn from their album
+    html = c.get("/add/catalog", params={"q": "neil"}).text
+    harvest_card = html.split("Harvest")[0].rsplit("<article", 1)[1]
+    assert harvest_card.index(odd) < harvest_card.index(good)                       # the first picture is the one on top (last in the markup)
+    assert f'src="/cover/{good}.jpg"' in html and "passwd" not in html and "<script>" not in html
+    assert 'class="cover notch unowned found"' in html
+    lib = c.get("/api/suggest/library", params={"q": "artist 2"}).json()["results"]
+    assert next(r for r in lib if r["kind"] == "artist")["art_id"]
+    assert all(r["id"] for r in c.get("/api/suggest/library", params={"q": "gam"}).json()["results"] if r["kind"] == "album")
 
 
 def test_catalogue_results_drop_albums_the_ledger_has_and_say_which_source_was_slow(seeded):

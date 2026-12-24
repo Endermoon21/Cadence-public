@@ -901,8 +901,19 @@ def add_suggest_library(conn: sqlite3.Connection | None, q: str) -> list[dict]:
     out = [{"kind": "album", "title": r["title"], "artist": r["artist"], "year": r["year"], "type": r["type"],
             "key": r["key"], "own": r["own"], "owned": r["owned"], "total": r["total"], "id": r["id"]}
            for r in find_releases(conn, q, limit=5)]
-    out += [{"kind": "artist", "name": a["name"], "id": a["id"], "releases": a["releases"]} for a in find_artists(conn, q, 3)]
+    out += [{"kind": "artist", "name": a["name"], "id": a["id"], "releases": a["releases"], "art_id": _artist_cover(conn, a["id"])}
+            for a in find_artists(conn, q, 3)]
     return out
+
+
+def _artist_cover(conn: sqlite3.Connection | None, artist_id: int) -> int | None:
+    """A release of this artist whose cover the page can show (the one you own most of, with a cover id first), or None."""
+    if conn is None:
+        return None
+    row = conn.execute("SELECT rel.id FROM release rel WHERE rel.artist_id = ? AND rel.role = 'own' "
+                       "ORDER BY (rel.cover IS NOT NULL) DESC, (SELECT COUNT(*) FROM track t JOIN file f ON f.recording_id = t.recording_id "
+                       "WHERE t.release_id = rel.id) DESC, rel.release_date DESC, rel.id LIMIT 1", (artist_id,)).fetchone()
+    return row[0] if row else None
 
 
 def add_downloads(conn: sqlite3.Connection | None) -> dict:
