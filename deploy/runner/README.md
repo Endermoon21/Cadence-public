@@ -12,7 +12,8 @@ the same job for a self-hosted one.
 ## What's here
 
 - `Dockerfile`: the runner itself, plus the tools the checks need (ffmpeg, rsync, sqlite3, ssh, the Docker client).
-- `compose.yaml`: two runners, so two jobs can go at once, and a separate Docker daemon for the install check.
+- `compose.yaml`: three runners, so three jobs can go at once. One of them only does the install check, and it gets a
+  Docker daemon of its own.
 - `setup.sh`: builds it, signs the runners up with GitHub and starts them.
 
 Nothing listens for connections. The runners call out to GitHub and ask for work.
@@ -32,8 +33,18 @@ It lasts an hour and it's only needed once. Then, on the machine:
 deploy/runner/setup.sh     # asks for the token
 ```
 
-You can see both runners, `cadence-1` and `cadence-2`, on that same Runners page. They start again by themselves after
+You can see the runners, `cadence-1` to `cadence-3`, on that same Runners page. They start again by themselves after
 a reboot. To update them, pull the repo and run `setup.sh` again. It won't ask for a token the second time.
+
+## Running the tests yourself
+
+You don't have to wait for the VM. `pip install -e '.[dev,web]' pytest-xdist`, then:
+
+```sh
+pytest -n auto              # everything, one worker per core: about 3 minutes on 4 cores
+pytest --lf                 # only what failed last time
+pytest tests/test_web.py    # one file
+```
 
 ## Pick the machine carefully
 
@@ -52,8 +63,8 @@ your machine. GitHub's own runners are free for public repos anyway.
 - **Checks sit on "Queued" or "Waiting for a runner".** The machine is off, or the runners stopped. Look at
   `docker compose ps` and `docker compose logs --tail 50 runner-1` in this folder. GitHub gives up on a job after a day.
 - **"not registered yet" in the logs.** Run `setup.sh`. GitHub also forgets a runner that's been offline for two weeks.
-  In that case run `docker compose down`, remove the `cadence-runner_state-1` and `cadence-runner_state-2` volumes, and
-  run `setup.sh` with a new token.
+  In that case run `docker compose down`, remove that runner's volume (`cadence-runner_state-1` for
+  `cadence-1`), and run `setup.sh` with a new token. Do the same if you change a runner's labels.
 - **The disk is filling up.** `docker compose down`, then `docker volume rm cadence-runner_docker-data`. That's only the
   install check's cache, so the next run is just slower.
 - **You want GitHub's machines back.** Set `runs-on: ubuntu-latest` in `.github/workflows/`, and put back the
