@@ -3,9 +3,12 @@ on:
   push:
     branches: [main]
   pull_request:
+permissions:
+  contents: read
+# Every job runs on our own machine, set up by deploy/runner (ffmpeg, rsync and sqlite3 are in its image).
 jobs:
   pytest:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, cadence]
     strategy:
       matrix:
         python-version: ["3.11", "3.13"]
@@ -14,14 +17,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-          cache: pip
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: pip install -e '.[dev,web]'
       - run: python -m pytest -q
 
   docker-install:
     # The new-server path: deploy/install.sh builds the real image and starts serve, web and jobs.
-    runs-on: ubuntu-latest
+    # Only one runner has the cadence-docker label, so two of these never fight over the ports.
+    runs-on: [self-hosted, cadence-docker]
     steps:
       - uses: actions/checkout@v4
       - run: mkdir -p "$RUNNER_TEMP/music" && deploy/install.sh --root "$RUNNER_TEMP/cadence" --library "$RUNNER_TEMP/music"
@@ -33,13 +35,15 @@ jobs:
           deploy/install.sh --no-build   # a second run changes nothing and stays healthy
       - if: failure()
         run: docker compose ps -a && docker compose logs --tail 80
+      - if: always()   # the machine is still here afterwards, so leave it as we found it
+        run: docker compose down --volumes --remove-orphans && docker image prune -f
 
   mark-green:
     # The updater on Unraid (deploy/cadence/auto-update.sh) follows the `green` branch, so it only ever sees a commit
     # whose tests passed. It reads that branch with a read-only deploy key; nothing else can move it.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [pytest, docker-install]
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, cadence]
     permissions:
       contents: write
     steps:
