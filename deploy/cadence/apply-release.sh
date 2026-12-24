@@ -239,7 +239,8 @@ applied=$(sql 'SELECT version FROM schema_version ORDER BY version')
 pending=""
 for f in $(ls "$NEW_MIG"/[0-9][0-9][0-9]_*.sql | LC_ALL=C sort); do
   v=$((10#$(basename "$f" | cut -c1-3)))
-  if ! printf '%s\n' "$applied" | grep -qx "$v"; then pending="$pending $v"; fi
+  # no pipe into grep -q: under pipefail, grep can exit first, printf dies of SIGPIPE and an applied version looks pending
+  if ! grep -qx "$v" <<<"$applied"; then pending="$pending $v"; fi
 done
 for v in $applied; do
   nf=$(ls "$NEW_MIG"/$(printf '%03d' "$v")_*.sql 2>/dev/null | head -1)
@@ -258,7 +259,7 @@ for n in $(docker ps --format '{{.Names}}|{{.Image}}' 2>/dev/null | awk -F'|' -v
   # A container of the same image that mounts no Cadence appdata (the old ytdlp-fallback daemon) runs no Cadence
   # code and holds no grab: it is not a download this deploy could cut short. One whose mounts can't be read counts.
   m=$(docker inspect -f '{{range .Mounts}}{{.Source}}|{{end}}' "$n" 2>/dev/null) || m="?"
-  if [ "$m" != "?" ] && [ -n "$m" ] && ! printf '%s' "$m" | grep -qF -e "$APPDATA" -e "${APPDATA#/mnt/*/}"; then
+  if [ "$m" != "?" ] && [ -n "$m" ] && ! grep -qF -e "$APPDATA" -e "${APPDATA#/mnt/*/}" <<<"$m"; then
     ok "ignored container $n: same image, but it mounts no Cadence appdata"; continue
   fi
   busy="$busy container:$n"
