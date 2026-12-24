@@ -73,6 +73,9 @@ the "fetch the release and call it" part moves from the Mac to Unraid.
 moves a branch called `green` to that commit. Unraid only ever follows `green`, so it never sees a commit whose tests
 failed, and it doesn't need to ask GitHub anything. It just runs `git fetch`.
 
+Those checks run on our own machine ([`deploy/runner`](../deploy/runner/README.md)). If it's off, `green` stops moving and so
+do the deploys.
+
 Every 5 minutes it does this (`deploy/cadence/auto-update.sh`):
 
 1. Fetches `main` and `green` from GitHub over ssh, with a read-only deploy key. If `green` is what's already live, it

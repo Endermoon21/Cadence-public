@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, cadence]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

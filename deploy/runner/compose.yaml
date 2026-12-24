@@ -1,0 +1,82 @@
+# Runs this repository's GitHub checks on our own machine. Set it up with deploy/runner/setup.sh (see README.md).
+#
+#   docker     a Docker daemon of its own for the install check, so that check can't see or touch the host's containers
+#   runner-1   takes any job, and is the only one that can use that daemon
+#   runner-2   takes any job except the install check
+#
+# Nothing here publishes a port: the runners call out to GitHub. network_mode: bridge means compose makes no network of
+# its own, so this also starts on a host whose Docker has run out of address ranges.
+name: cadence-runner
+
+x-runner: &runner
+  build: .
+  image: cadence-runner:local
+  init: true
+  restart: unless-stopped
+  cpu_shares: 256        # everything else on the machine goes first when it's busy (the default is 1024)
+  mem_limit: 4g
+  logging: &logging
+    driver: json-file
+    options: {max-size: 10m, max-file: "3"}
+
+x-env: &env
+  RUNNER_URL: https://github.com/Endermoon21/cadence
+  RUNNER_MANUALLY_TRAP_SIG: "1"      # finish or cancel the job properly on `docker compose stop`
+
+services:
+  docker:
+    image: docker:29-dind
+    privileged: true                 # a daemon inside a container needs it
+    network_mode: bridge
+    restart: unless-stopped
+    cpu_shares: 256
+    mem_limit: 4g
+    command: [dockerd, --host=unix:///run/cadence-docker/docker.sock, --group=123]
+    environment:
+      DOCKER_HOST: unix:///run/cadence-docker/docker.sock
+    volumes:
+      - docker-socket:/run/cadence-docker
+      - docker-data:/var/lib/docker
+      - work-1:/home/runner/_work    # same path as in runner-1, so the folders a check mounts exist here too
+      - ./daemon.json:/etc/docker/daemon.json:ro
+    healthcheck:
+      test: [CMD, docker, info]
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 30s
+    logging: *logging
+
+  runner-1:
+    <<: *runner
+    network_mode: service:docker     # so 127.0.0.1:8765 is the Cadence the install check just started
+    depends_on:
+      docker: {condition: service_healthy}
+    environment:
+      <<: *env
+      RUNNER_NAME: cadence-1
+      RUNNER_LABELS: cadence,cadence-docker
+      DOCKER_HOST: unix:///run/cadence-docker/docker.sock
+    volumes:
+      - state-1:/state
+      - work-1:/home/runner/_work
+      - docker-socket:/run/cadence-docker
+
+  runner-2:
+    <<: *runner
+    network_mode: bridge
+    environment:
+      <<: *env
+      RUNNER_NAME: cadence-2
+      RUNNER_LABELS: cadence
+    volumes:
+      - state-2:/state
+      - work-2:/home/runner/_work
+
+volumes:
+  docker-socket:
+  docker-data:
+  state-1:
+  state-2:
+  work-1:
+  work-2:
