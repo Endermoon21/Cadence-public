@@ -65,6 +65,9 @@ your machine. GitHub's own runners are free for public repos anyway.
 - **"not registered yet" in the logs.** Run `setup.sh`. GitHub also forgets a runner that's been offline for two weeks.
   In that case run `docker compose down`, remove that runner's volume (`cadence-runner_state-1` for
   `cadence-1`), and run `setup.sh` with a new token. Do the same if you change a runner's labels.
+- **`429 Too Many Requests` from Docker Hub.** It limits anonymous downloads per address, and everything at home shares
+  one. The install check asks Google's mirror of Docker Hub first (`daemon.json`), and it keeps the last base image it
+  got, so this should only show up if both of those miss. Wait a few hours, then run the job again.
 - **The disk is filling up.** `docker compose down`, then `docker volume rm cadence-runner_docker-data`. That's only the
   install check's cache, so the next run is just slower.
 - **You want GitHub's machines back.** Set `runs-on: ubuntu-latest` in `.github/workflows/`, and put back the
