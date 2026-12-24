@@ -1,25 +1,26 @@
-"""Per-album search with Soulseek as the primary source (phase 1: read-only, nothing is downloaded or written).
+"""Search for one album, with Soulseek as the main source (phase 1: read-only, so nothing gets downloaded or written).
 
-The owner types "artist album". Soulseek folders are searched first and listed as the main results; YouTube Music,
-MusicBrainz and Tidal are only asked to identify the album and give its expected tracklist, so each folder can be scored
-for completeness ("12 of 12 tracks matched").
+You type "artist album". Soulseek folders are searched first and listed as the main results. YouTube Music, MusicBrainz
+and Tidal are only asked to identify the album and give its expected tracklist, so each folder can be scored on how
+complete it is ("12 of 12 tracks matched").
 
-  1. One slskd search (behind the VPN, as for the fallback: `_require_vpn` first, a down VPN reports Soulseek off and the
-     catalogue part still runs). Responses are grouped by (peer, folder); locked files and non-audio files are dropped, and
-     so are folders with fewer than 3 audio files unless a catalogue candidate says the album is a single or an EP, or the
-     folder is named for the question (every significant word of it, artist and title, is in the folder path or the file
-     names: `small_by_name`, shown as "small release, matched by name").
-  2. Catalogue candidates, best effort and independent: each source that fails is reported and the others go on. They are
-     ranked by how well title and artist fit what was asked.
-  3. Completeness: the files of a folder are matched one-to-one to the tracks of each top candidate (the tiers of
+  1. One slskd search, behind the VPN like the fallback (`_require_vpn` first; if the VPN is down, Soulseek is reported
+     off and the catalogue part still runs). Responses are grouped by (peer, folder). Locked files and non-audio files are
+     dropped. So are folders with fewer than 3 audio files, unless a catalogue candidate says the album is a single or an
+     EP, or the folder is named for what you asked (every significant word of the artist and title is in the folder path
+     or the file names: `small_by_name`, shown as "small release, matched by name").
+  2. Catalogue candidates, best effort and independent. A source that fails is reported and the others carry on. They're
+     ranked by how well title and artist fit what you asked.
+  3. Completeness: a folder's files are matched one-to-one to the tracks of each top candidate (the tiers of
      catalog/ytm_match.match_files: title and length within 3 s, ...), and the candidate that explains the most is used.
-     With no catalogue answer completeness is "unknown" and the folder is still listed.
+     With no catalogue answer, completeness is "unknown" and the folder is still listed.
   4. Folders are ranked by completeness, then lossless, then exact file count (a folder with more audio files than the
-     tracklist has tracks, bonus tracks, comes after the exact ones: the structure gate), bit depth, a free upload slot, a
-     short queue and speed.
+     tracklist has tracks, so bonus tracks, comes after the exact ones: the structure gate), bit depth, a free upload
+     slot, a short queue and speed.
 
-Every name that comes from a peer or a catalogue is untrusted: control characters are removed and lengths are capped here,
-and the pages show them as text only. Everything is injectable (no network in tests)."""
+Every name that comes from a peer or a catalogue is untrusted. Control characters are removed and lengths are capped here,
+and the pages only ever show them as text. Everything can be injected (no network in tests).
+"""
 from __future__ import annotations
 
 import copy

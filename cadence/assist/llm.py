@@ -1,11 +1,14 @@
-"""A small local language model behind an OpenAI-compatible chat endpoint: llama.cpp's server, Ollama (/v1), LM Studio,
-vLLM. Nothing is sent anywhere else. A 4B model at 4-bit (Qwen3.5 4B is the default pick; Gemma 4 E4B, Phi-4-mini)
-runs on CPU in ~4-5 GB.
+"""Talks to a small local language model through an OpenAI-compatible chat endpoint: llama.cpp's server, Ollama (/v1),
+LM Studio or vLLM.
 
-Thinking is turned off (reasoning_effort "none"): every question is a short pick-from-a-list, and on CPU a thinking
-model spends minutes reasoning before it answers. CADENCE_LLM_THINK=1 lets the model think.
+Nothing gets sent anywhere else. A 4B model at 4-bit runs on CPU in about 4-5 GB (Qwen3.5 4B is the default pick, and
+there's also Gemma 4 E4B and Phi-4-mini).
 
-The model only ever proposes; callers check every answer against hard facts before showing it."""
+Thinking is turned off (reasoning_effort "none"). Every question is just a short pick from a list, and on a CPU a
+thinking model spends minutes reasoning before it answers. If you want it to think anyway, set CADENCE_LLM_THINK=1.
+
+The model only ever proposes. Whoever asks it checks every answer against hard facts before showing it to you.
+"""
 from __future__ import annotations
 
 import json

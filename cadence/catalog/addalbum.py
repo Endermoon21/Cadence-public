@@ -1,15 +1,19 @@
-"""Add ONE album to the ledger (what "Get this album" starts from), without syncing an artist's whole catalogue.
+"""Adds ONE album to the ledger, without syncing the artist's whole catalogue. It's what "Get this album" starts from.
 
-`add_album` is for an album that is on Tidal: the release and its tracks go in through the same helpers a catalogue sync
-uses (sync._upsert_release / _upsert_track / _upsert_recording), under a trusted Tidal artist id (`tidal_match = 'manual'`),
-and nothing is hidden (`_hide_unlisted` is never called: one album says nothing about the rest of the catalogue).
-`add_external_album` is for an album Tidal does not have (identity from YouTube Music or MusicBrainz): the artist is
-recorded with `tidal_match = 'none'`, the release as `release_source` provider 'ytm' / 'mb' with `available = 0` and its
-tracks with `tidal_id` NULL, so `plan_missing` (which only plans artists matched to Tidal, and only tracks with a Tidal id)
-and therefore `fetch` and requests never try Tidal for it; only Soulseek supplies its files.
+There are two ways in:
 
-Both are idempotent (a second run with the same album changes nothing and logs nothing), write in one transaction, and
-log an `album.add` event. They never write a file."""
+- `add_album` is for an album that's on Tidal. The release and its tracks go in through the same helpers a catalogue sync
+  uses (sync._upsert_release / _upsert_track / _upsert_recording), under a trusted Tidal artist id
+  (`tidal_match = 'manual'`). Nothing gets hidden: `_hide_unlisted` is never called, because one album says nothing about
+  the rest of the catalogue.
+- `add_external_album` is for an album Tidal doesn't have (its identity comes from YouTube Music or MusicBrainz). The
+  artist is recorded with `tidal_match = 'none'`, the release as `release_source` provider 'ytm' / 'mb' with
+  `available = 0`, and its tracks with `tidal_id` NULL. `plan_missing` only plans artists matched to Tidal, and only
+  tracks with a Tidal id. So `fetch` and requests never try Tidal for it, and only Soulseek supplies its files.
+
+Both are safe to run twice: the second run with the same album changes nothing and logs nothing. They write in one
+transaction and log an `album.add` event. They never write a file.
+"""
 from __future__ import annotations
 
 import re

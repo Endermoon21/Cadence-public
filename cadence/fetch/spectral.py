@@ -1,14 +1,17 @@
-"""Is this FLAC really lossless, or a lossy file (MP3, Opus, Vorbis ...) re-encoded as FLAC?
+"""Is this FLAC really lossless, or is it a lossy file (MP3, Opus, Vorbis ...) re-encoded as FLAC?
 
-Lossy encoders throw away the top of the spectrum above a fixed cutoff (MP3 128k ~16 kHz, 320k ~20 kHz, Opus 20 kHz),
-so a transcode shows a cliff: the level above some frequency falls by tens of dB within a kHz or two. Real recordings
-roll off gradually. The level above each probe frequency is measured with ffmpeg alone (a steep high-pass cascade, then
-astats), on a stretch from the middle of the track, so no extra dependency is needed. Measured on pink noise: a real FLAC
-drops under 6 dB across any 2 kHz window from 15 to 21 kHz; MP3 128k-320k and Opus 160k transcodes drop 30-50 dB.
+Lossy encoders throw away the top of the spectrum above a fixed cutoff (MP3 128k ~16 kHz, 320k ~20 kHz, Opus 20 kHz). So a
+transcode shows a cliff: the level above some frequency drops by tens of dB within a kHz or two. Real recordings roll off
+gradually.
 
-The check is advisory evidence, not proof: a real recording whose master was low-passed can look like a transcode. It
-is therefore used only where a wrong file is likely and a miss is cheap, i.e. on Soulseek downloads, where a rejected
-file just means the next candidate is tried."""
+The level above each probe frequency is measured with ffmpeg alone (a steep high-pass cascade, then astats), on a stretch
+from the middle of the track, so there's no extra dependency. Measured on pink noise, a real FLAC drops under 6 dB across
+any 2 kHz window from 15 to 21 kHz. MP3 128k-320k and Opus 160k transcodes drop 30-50 dB.
+
+The catch is that this is evidence, not proof. A real recording whose master was low-passed can look like a transcode. So
+it's only used where a wrong file is likely and a miss is cheap, which means Soulseek downloads. A rejected file there just
+means the next candidate gets tried.
+"""
 from __future__ import annotations
 
 import re

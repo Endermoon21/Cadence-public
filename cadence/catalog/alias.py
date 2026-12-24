@@ -1,6 +1,6 @@
-"""Artist aliases: tags that are another name for an artist already in the ledger (`cadence alias`).
+"""Artist aliases, for when a tag is just another name for an artist that's already in the ledger (`cadence alias`).
 
-Helpers here never commit; the caller owns the transaction.
+The helpers here never commit. Whoever calls them owns the transaction.
 """
 from __future__ import annotations
 

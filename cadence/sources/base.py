@@ -1,4 +1,4 @@
-"""Provider-neutral DTOs and the catalog source protocol."""
+"""Data objects that don't depend on any provider, and the protocol a catalog source follows."""
 from __future__ import annotations
 
 import json

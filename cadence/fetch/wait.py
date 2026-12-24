@@ -1,9 +1,10 @@
-"""Spacing out the tries for tracks that had no lossless copy anywhere (ledger table lossless_wait, migration 013).
+"""Spaces out the tries for tracks that had no lossless copy anywhere (ledger table lossless_wait, migration 013).
 
-When Tidal serves a track only lossy and every fallback misses, the fetch saves nothing (`no_lossless`) and the track
-stays missing. Asking Tidal and Soulseek / OrpheusDL again on every run rarely finds anything new, so the track waits:
-a plain fetch leaves it out until `lossless.retry_days` (default 14) have passed since its last try, and says so.
-When a lossless copy of the recording is placed, the wait ends. Ledger only."""
+When Tidal only serves a track lossy and every fallback misses, the fetch saves nothing (`no_lossless`) and the track stays
+missing. Asking Tidal and Soulseek / OrpheusDL again on every run rarely finds anything new. So the track waits: a plain
+fetch leaves it out until `lossless.retry_days` (default 14) have passed since the last try, and tells you so. Once a
+lossless copy of the recording is placed, the wait ends. Ledger only.
+"""
 from __future__ import annotations
 
 import sqlite3

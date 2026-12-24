@@ -1,6 +1,8 @@
-"""Tell the media servers about new files once a run has placed them: Music Assistant, Jellyfin, Navidrome, and an
-optional Home Assistant webhook. Each is on when its variables are set; none of them can fail a fetch (an error is
-logged as `hook.failed` and the next one is still called).
+"""Tells your media servers about new files once a run has placed them: Music Assistant, Jellyfin, Navidrome, and an optional
+Home Assistant webhook.
+
+Each one is on when its variables are set. None of them can fail a fetch: an error gets logged as `hook.failed` and the next
+one is still called.
 
   CADENCE_MA_URL, CADENCE_MA_TOKEN             Music Assistant: POST <url>/api {"command": "music/sync"}
   CADENCE_JELLYFIN_URL, CADENCE_JELLYFIN_TOKEN Jellyfin: POST /Library/Media/Updated for each placed album folder
@@ -8,7 +10,7 @@ logged as `hook.failed` and the next one is still called).
   CADENCE_NAVIDROME_URL, _USER, _PASSWORD      Navidrome: Subsonic startScan (token = md5(password + salt))
   CADENCE_HA_WEBHOOK                           Home Assistant: POST {"event": "cadence_placed", "albums": [...]}
 
-Tokens and passwords only ever go in headers or the salted Subsonic token; they are never logged or put in events.
+Tokens and passwords only ever go in headers or the salted Subsonic token. They're never logged or put in events.
 """
 from __future__ import annotations
 

@@ -1,13 +1,20 @@
 """The /find page of `cadence serve`: search for one album, Soulseek first, and get it ("Get this album").
 
-The page is static. A search runs as a background job on the server (one at a time) and the page polls /find/job/<id>;
-everything a peer or a catalogue says arrives as JSON and is put in the page with textContent / createElement, never as
-HTML (a folder named `<script>` is just text). Layout: Soulseek folders as cards first (peer, folder, a bar of how many
-tracks of the album the folder has, format and quality chips, size, queue and speed), then a collapsed "Catalog matches"
-section with the candidate tracklists. "Get this album" on a card asks the server for a preview of what would happen (made
-from the search result the server kept: the browser only names a folder and an identity), shows it in a confirm panel, and
-only after the confirm starts the job, whose progress is a slim bar with one line of text ("3 of 12 - file") and two small
-buttons: Cancel download and Close (the download goes on in the server when the window closes)."""
+The page is static. A search runs as a background job on the server (one at a time) and the page keeps asking
+/find/job/<id> how it's going. Everything a peer or a catalogue says arrives as JSON and goes into the page with
+textContent / createElement, never as HTML (a folder named `<script>` is just text).
+
+What you see:
+
+1. Soulseek folders as cards first: peer, folder, a bar for how many of the album's tracks the folder has, format and
+   quality chips, size, queue and speed.
+2. Then a collapsed "Catalog matches" section with the candidate tracklists.
+
+"Get this album" on a card asks the server for a preview of what would happen. It's made from the search result the server
+kept, so the browser only names a folder and an identity. The preview shows in a confirm panel, and the job only starts
+after you confirm. Its progress is a slim bar with one line of text ("3 of 12 - file") and two small buttons: Cancel
+download and Close. The download carries on in the server when you close the window.
+"""
 from __future__ import annotations
 
 from cadence.inbox.search_page import _page, DL_JS

@@ -1,13 +1,17 @@
-"""Duplicate finder: recordings the library holds more than once, and which copy to keep. Read-only.
+"""The duplicate finder: recordings your library holds more than once, and which copy to keep. It only reads.
 
-A duplicate is two or more linked files of one recording cluster (`COALESCE(canon_id, id)`, the planner's notion of
-"the same song"). Unlinked files are not compared: `cadence link` is the only identity resolver. Kinds:
-  lossy_twin:  a lossless copy exists beside a lossy one (typically after `cadence upgrade`): the lossy one can go.
-  same_album:  two files of the cluster in one album folder (a re-rip, a second download under another name).
-  editions:    files on different releases (the single and the album, an original and a remaster): often wanted,
-               so listed only with everything=True.
-The keeper is the best file: lossless over lossy over unknown, then bit depth, sample rate, a Tidal / tagged source,
-then size. Nothing is deleted, moved or renamed here; the report says which paths could go."""
+A duplicate is two or more linked files of one recording cluster (`COALESCE(canon_id, id)`, which is the planner's idea of
+"the same song"). Unlinked files aren't compared, because `cadence link` is the only thing that resolves identity.
+
+There are three kinds:
+  lossy_twin:  a lossless copy sits beside a lossy one (usually after `cadence upgrade`). The lossy one can go.
+  same_album:  two files of the cluster in one album folder (a re-rip, or a second download under another name).
+  editions:    files on different releases (the single and the album, an original and a remaster). You often want both, so
+               these are only listed with everything=True.
+
+The keeper is the best file: lossless over lossy over unknown, then bit depth, sample rate, a Tidal / tagged source, then
+size. Nothing is deleted, moved or renamed here. The report just says which paths could go.
+"""
 from __future__ import annotations
 
 import sqlite3

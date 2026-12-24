@@ -1,9 +1,12 @@
-"""Free-form requests the strict parser (inbox/parse.py) could not pin down, read by the local model.
+"""For free-form requests the strict parser (inbox/parse.py) couldn't pin down. The local model reads them instead.
 
-The model is asked twice, each time choosing from what the ledger has: first which artist (from the Tidal-matched
-artists and aliases), then which of that artist's releases, or "the newest", "the rest", "everything". Any name it gives
-that is not on the list it was shown is a refusal, never a fuzzy match. The result is an ordinary Intent, marked as the
-model's reading so the notification says so; it is still only a dry-run plan until the owner approves."""
+The model gets asked twice, and both times it can only choose from what the ledger has. First, which artist (from the
+Tidal-matched artists and aliases). Second, which of that artist's releases, or "the newest", "the rest", "everything".
+
+If it gives a name that wasn't on the list it was shown, that's a refusal. It's never fuzzy matched. What comes out is an
+ordinary Intent, marked as the model's reading so the notification tells you. It's still only a dry-run plan until you
+approve it.
+"""
 from __future__ import annotations
 
 import json

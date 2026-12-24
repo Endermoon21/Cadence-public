@@ -1,6 +1,8 @@
-"""Releases MusicBrainz lists for an artist that the ledger does not have. Read-only: the only write is
-MusicBrainz's own response cache in `catalog_cache`. Titles are compared on their base form, so a
-"(Deluxe Edition)" or remaster marker does not make an owned album look missing."""
+"""Releases that MusicBrainz lists for an artist and your ledger doesn't have.
+
+It's read-only. The only thing written is MusicBrainz's own response cache in `catalog_cache`. Titles are compared on
+their base form, so a "(Deluxe Edition)" or remaster marker doesn't make an album you own look missing.
+"""
 from __future__ import annotations
 
 import csv

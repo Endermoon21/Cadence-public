@@ -1,11 +1,15 @@
-"""Add an artist to the ledger from a Tidal search (phase 1 of docs/ADD_FROM_INDEXERS_PLAN.md).
+"""Adds an artist to the ledger from a Tidal search (phase 1 of docs/ADD_FROM_INDEXERS_PLAN.md).
 
-Tidal is the only indexer that can create an artist: `search` lists Tidal's matches, `add_artist` puts the chosen one in
-the ledger with a trusted Tidal id (`tidal_match = 'manual'`) and syncs its catalogue. Adding writes the ledger only;
-nothing is downloaded. Soulseek and OrpheusDL only supply files for releases the ledger already knows, so for them
-there is just a status (`source_status`): ready, or why not.
+Tidal is the only indexer that can create an artist. `search` lists Tidal's matches, and `add_artist` puts the one you
+chose in the ledger with a trusted Tidal id (`tidal_match = 'manual'`) and syncs its catalogue. Adding only writes the
+ledger. Nothing gets downloaded.
 
-Everything Tidal returns is untrusted text: callers escape it (the /add page builds its DOM with textContent)."""
+Soulseek and OrpheusDL only supply files for releases the ledger already knows. So for them there's just a status
+(`source_status`): ready, or why not.
+
+Everything Tidal returns is untrusted text, so whoever calls this has to escape it (the /add page builds its DOM with
+textContent).
+"""
 from __future__ import annotations
 
 import os

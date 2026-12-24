@@ -1,9 +1,12 @@
-"""Fallback sources for tracks Tidal serves lossy: OrpheusDL (a subprocess) and Soulseek (a running slskd).
+"""Fallback sources for tracks Tidal only serves lossy: OrpheusDL (a subprocess) and Soulseek (a running slskd).
 
-A fallback only produces a local audio file; run.py checks it (FLAC, ISRC, decode, duration) and places it. Sources are
-matched by search, so the planned length is the anchor. Nothing here writes outside the workdir it is given, and nothing
-deletes a file. The slskd and gluetun API keys are only ever sent as headers: they are never logged, printed or put in an
-exception. slskd must run behind gluetun (a Mullvad VPN); Soulseek is refused unless the tunnel is up."""
+A fallback only produces a local audio file. run.py checks it (FLAC, ISRC, decode, duration) and places it. Sources are
+matched by search, so the planned length is the anchor.
+
+Nothing here writes outside the workdir it's given, and nothing deletes a file. The slskd and gluetun API keys are only
+ever sent as headers. They're never logged, printed or put in an exception. slskd has to run behind gluetun (a Mullvad
+VPN), and Soulseek is refused unless the tunnel is up.
+"""
 from __future__ import annotations
 
 import os

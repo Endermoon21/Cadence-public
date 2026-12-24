@@ -1,10 +1,12 @@
-"""Read-only FLAC signature scan.
+"""Scans FLAC signatures without changing anything.
 
-Reads the first 42 bytes of every .flac under a folder: the `fLaC` magic and the STREAMINFO block, whose
-last 16 bytes are the MD5 of the decoded audio. An all-zero MD5 means the encoder never wrote a signature, so
-a later `flac -t` cannot prove the file is intact. `deep=True` additionally runs `flac -t -s` when the binary
-exists. Nothing here writes to, renames or repairs an audio file; the optional CSV is created exclusively and
-refuses to replace a file that is already there."""
+It reads the first 42 bytes of every .flac under a folder: the `fLaC` magic and the STREAMINFO block. The last 16 bytes
+of that block are the MD5 of the decoded audio. If it's all zeros, the encoder never wrote a signature, so a later
+`flac -t` can't prove the file is intact. With `deep=True` it also runs `flac -t -s`, if you have the binary.
+
+Nothing here writes to, renames or repairs an audio file. The CSV is optional, and it won't replace a file that's
+already there.
+"""
 from __future__ import annotations
 
 import csv

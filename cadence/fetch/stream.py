@@ -1,15 +1,20 @@
-"""Turn a Tidal track id into plain-HTTP download URLs. Never decrypts anything.
+"""Turns a Tidal track id into plain-HTTP download URLs. It never decrypts anything.
 
-Reads the playbackinfo endpoint through the session's own request layer (`session.request.request`), so this
-module does not import tidalapi (only cadence/sources may). tidalapi 0.8.11's Stream.get_stream_manifest is not
-used because it (a) takes the quality from the session-wide config, (b) hard-codes encryption "NONE" for DASH
-manifests, (c) counts DASH segments wrongly unless exactly one <S> carries @r, and (d) splits the MPD text on one
-exact XML declaration. The manifest is parsed here instead; the JSON field names are the ones Stream.parse reads.
+It reads the playbackinfo endpoint through the session's own request layer (`session.request.request`), so this module
+doesn't import tidalapi (only cadence/sources may). tidalapi 0.8.11's Stream.get_stream_manifest isn't used because it:
 
-Two manifest kinds exist:
+(a) takes the quality from the session-wide config
+(b) hard-codes encryption "NONE" for DASH manifests
+(c) counts DASH segments wrongly unless exactly one <S> carries @r
+(d) splits the MPD text on one exact XML declaration
+
+The manifest is parsed here instead. The JSON field names are the ones Stream.parse reads.
+
+There are two kinds of manifest:
   application/vnd.tidal.bts  JSON with one direct file URL (LOSSLESS, HIGH).
-  application/dash+xml       MPD: an init segment plus numbered fragmented-MP4 segments (HI_RES_LOSSLESS);
-                             plain GETs, joined by the caller (ffmpeg remux), no DRM."""
+  application/dash+xml       MPD: an init segment plus numbered fragmented-MP4 segments (HI_RES_LOSSLESS). Plain GETs,
+                             joined by the caller (ffmpeg remux), no DRM.
+"""
 from __future__ import annotations
 
 import base64

@@ -1,12 +1,17 @@
 """Podcasts: audio files you already have, kept in their OWN folder (CADENCE_PODCASTS), apart from the music library.
 
-A show is one directory directly under the podcasts root; an episode is one audio file under it (Show/Season N/episode.mp3).
-Nothing here touches the music tables (artist, release, file ...): podcasts are never artists, albums or completeness.
-No network. Every function takes the ledger connection and the root, so tests need neither a server nor the environment.
+A show is one folder directly under the podcasts root. An episode is one audio file under it (Show/Season N/episode.mp3).
+Nothing here touches the music tables (artist, release, file ...), so podcasts are never artists, albums or completeness. No
+network. Every function takes the ledger connection and the root, so tests need neither a server nor the environment.
 
-Safety rules, all enforced here: nothing is written outside the root, an existing file is never overwritten or modified,
-symlinks and hidden files are ignored, and a folder / file name from outside is checked before it is joined to a path.
-Helpers commit once at the end of an operation (the caller owns nothing half-done); a failure rolls back.
+The safety rules, all enforced here:
+
+- nothing is written outside the root
+- an existing file is never overwritten or modified
+- symlinks and hidden files are ignored
+- a folder or file name from outside is checked before it's joined to a path
+
+The helpers commit once at the end of an operation (the caller never owns anything half-done), and a failure rolls back.
 """
 from __future__ import annotations
 

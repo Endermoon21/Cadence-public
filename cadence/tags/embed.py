@@ -1,8 +1,9 @@
-"""Fill in missing year, genre and cover tags of one audio file, and never change one that is already there.
+"""Fills in a missing year, genre and cover tag on one audio file, and never changes one that's already there.
 
-`probe` says what a file has; `fill` adds only what is empty (an existing date, genre or picture is left exactly as it is) and
-returns what it added. FLAC, MP3 and M4A are written; any other format (Ogg, Opus, WAV, DSD ...) is reported as unsupported and
-left alone. The write is in place through mutagen, so only the tag blocks change; the audio is not re-encoded."""
+`probe` says what a file has. `fill` only adds what's empty (an existing date, genre or picture is left exactly as it is) and
+returns what it added. FLAC, MP3 and M4A get written. Any other format (Ogg, Opus, WAV, DSD ...) is reported as unsupported
+and left alone. The write is in place through mutagen, so only the tag blocks change and the audio isn't re-encoded.
+"""
 from __future__ import annotations
 
 from pathlib import Path

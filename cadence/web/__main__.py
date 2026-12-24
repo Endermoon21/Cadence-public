@@ -1,5 +1,6 @@
-"""`python -m cadence.web [--host H] [--port P]`: serve the UI. Binds to localhost unless told otherwise; put it
-behind Tailscale Serve for phone access (DESIGN.md §12)."""
+"""`python -m cadence.web [--host H] [--port P]`: serves the UI. It binds to localhost unless you tell it otherwise. Put it
+behind Tailscale Serve if you want it on your phone (DESIGN.md §12).
+"""
 import argparse
 
 import uvicorn

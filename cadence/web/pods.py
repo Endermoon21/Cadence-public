@@ -1,7 +1,9 @@
-"""What the Podcasts page draws: every show with all its episodes, and where each stands on the player's card. Read-only.
+"""What the Podcasts page draws: every show with all its episodes, and where each one stands on your player's card. It only
+reads.
 
-Only the ledger is read. What needs the podcasts folder itself (folders that are not shows yet, a rescan, an upload, a
-picture inside a file) is `cadence serve`'s to do and is asked for when somebody asks for it (web/app.py, /podcasts/*)."""
+Only the ledger is read. Anything that needs the podcasts folder itself (folders that aren't shows yet, a rescan, an upload,
+a picture inside a file) is `cadence serve`'s job, and it's asked for when somebody wants it (web/app.py, /podcasts/*).
+"""
 from __future__ import annotations
 
 import hashlib

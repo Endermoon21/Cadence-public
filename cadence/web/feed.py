@@ -1,10 +1,13 @@
-"""What the Activity wall shows: one entry per album, newest first, with every song and whether it is in the library.
-Read-only, like data.py.
+"""What the Activity wall shows: one entry per album, newest first, with every song and whether it's in your library. It only
+reads, like data.py.
 
-An entry is a download (`job` row) or an album whose songs were placed without one (the scheduled fetch), found through
-the `fetch.placed` lines of the event log. A placed song is committed to the ledger one at a time, so a square that is
-lit on the wall is a song that is really there. The page asks again every couple of seconds while something comes in, so
-the slow part (which release a name or a folder is) is remembered in `memo`, a dict the app keeps."""
+An entry is a download (`job` row), or an album whose songs were placed without one (the scheduled fetch), found through the
+`fetch.placed` lines of the event log. A placed song is committed to the ledger one at a time, so a square that's lit on the
+wall is a song that's really there.
+
+The page asks again every couple of seconds while something is coming in. So the slow part (which release a name or a folder
+is) gets remembered in `memo`, a dict the app keeps.
+"""
 from __future__ import annotations
 
 import json

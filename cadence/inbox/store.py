@@ -1,5 +1,6 @@
-"""Pending requests and their single-use approve / reject tokens. Only SHA-256 digests of tokens are stored; a token is
-good once, for its own request, while that request is pending and unexpired."""
+"""Pending requests and their single-use approve / reject tokens. Only SHA-256 digests of tokens are stored. A token works
+once, for its own request, while that request is pending and hasn't expired.
+"""
 from __future__ import annotations
 
 import hashlib

@@ -1,15 +1,18 @@
-"""The plug-in-first card sync: what is on the card, and the hand-off between the FiiO page and the Mac helper.
+"""The plug-in-first card sync. It keeps track of what's on the card and hands off between the FiiO page and the Mac helper.
 
-1. The card is plugged into the Mac. The helper reads its Music folder and calls `card plugged` (the album list on
-   stdin): the albums are stored and the card's session becomes 'waiting', until `wait_until`.
-2. The FiiO page shows the card and its albums next to the ticks. "Sync to card" makes the session 'requested' and
-   builds the card copy on the server; a good build makes it 'ready'.
-3. The helper polls with `card wait`. 'ready' (or the deadline passing while still 'waiting') starts its copy and makes
-   the session 'copying'; while it copies it sends `card progress` (files and bytes done, the file in hand) every couple
-   of seconds, which the page shows; its closing `card seen` makes it 'done' or 'failed', and `card albums` stores the
-   new list.
+Here's how it goes:
 
-Only the ledger is written here, never a file."""
+1. You plug the card into the Mac. The helper reads its Music folder and calls `card plugged` (with the album list on
+   stdin). The albums are stored and the card's session becomes 'waiting', until `wait_until`.
+2. The FiiO page shows the card and its albums next to the ticks. "Sync to card" makes the session 'requested' and builds
+   the card copy on the server. A good build makes it 'ready'.
+3. The helper keeps asking with `card wait`. When it's 'ready' (or the deadline passes while it's still 'waiting'), it
+   starts copying and the session becomes 'copying'. While it copies, it sends `card progress` (files and bytes done, and
+   the file it's on) every couple of seconds, which the page shows. Its closing `card seen` makes it 'done' or 'failed',
+   and `card albums` stores the new list.
+
+Only the ledger gets written here, never a file.
+"""
 from __future__ import annotations
 
 import json

@@ -1,22 +1,25 @@
-"""What to fetch: one item per unowned recording cluster, using the canonical recording's Tidal track.
+"""Decides what to fetch: one item per recording cluster you don't own, using the canonical recording's Tidal track.
 
-Reads the ledger only. A cluster (`COALESCE(canon_id, id)`, set by `cadence regroup` with the latest-remaster rule,
-identity/grouping.py) is owned when at least one `file` row has `recording_id` set to a recording in it, library-wide.
-Nothing else counts: `cadence link` is the only identity resolver, so a file it did not link (including one it put
-in `link_review` as ambiguous) owns nothing here. The planner never matches files by tags, names, durations or
-folders. The policy is duplicate-or-conflict: a track with only an unlinked file is planned, and if its target path is
-taken the executor (run.py) reports `conflict`; the planner does not look at the disk. The one path check it makes is
-on the ledger: a planned target equal to the path of a file linked to another recording stays planned and is listed
-in `Plan.collisions`, so the plan says up front what the executor will report as a conflict. Never skipped, never overwritten.
+It only reads the ledger. A cluster (`COALESCE(canon_id, id)`, set by `cadence regroup` with the latest-remaster rule,
+identity/grouping.py) is owned when at least one `file` row has `recording_id` set to a recording in it, anywhere in the
+library. Nothing else counts. `cadence link` is the only thing that resolves identity, so a file it didn't link (including
+one it put in `link_review` as ambiguous) doesn't own anything here. The planner never matches files by tags, names,
+durations or folders.
+
+The policy is duplicate-or-conflict. A track with only an unlinked file is planned, and if its target path is taken, the
+executor (run.py) reports `conflict`. The planner doesn't look at the disk. The one path check it makes is on the ledger: a
+planned target that equals the path of a file linked to another recording stays planned and is listed in `Plan.collisions`.
+So the plan tells you up front what the executor will report as a conflict. Never skipped, never overwritten.
 
 Every recording cluster of the artist ends up in exactly one bucket of the returned `Plan`: owned (counted), planned
-(`items`) or skipped with a reason (`skipped`); none disappears silently. A cluster is counted once however many
-editions carry it, but `owned` is counted per artist that carries the cluster, not per cluster. One shared by several artists is planned under one only (the recording row's artist, else the first);
-the others skip it with R_SHARED.
+(`items`) or skipped with a reason (`skipped`). None of them disappears quietly. A cluster is counted once no matter how
+many editions carry it, but `owned` is counted per artist that carries the cluster, not per cluster. One shared by several
+artists is only planned under one (the recording row's artist, else the first), and the others skip it with R_SHARED.
 
-Scope (default 'partial'): only release groups where something is already owned: a linked file whose recording is
-itself a track of the release (not merely in the same cluster as one, which would pull in a box set). The album
-folder is the release title without remaster/edition markers."""
+Scope (default 'partial'): only release groups where you already own something. That means a linked file whose recording is
+itself a track of the release, not just in the same cluster as one (which would pull in a box set). The album folder is the
+release title without remaster/edition markers.
+"""
 from __future__ import annotations
 
 import sqlite3

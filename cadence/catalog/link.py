@@ -1,4 +1,4 @@
-"""Link library files to catalog recordings. Never touches match='manual'."""
+"""Links your library files to catalog recordings. It never touches match='manual'."""
 from __future__ import annotations
 
 import json

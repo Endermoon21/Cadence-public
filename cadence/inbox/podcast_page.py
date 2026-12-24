@@ -1,9 +1,11 @@
 """The /podcasts page of `cadence serve`: shows you already have on disk, kept apart from the music library.
 
-The page is static HTML; its data (shows, folders, file names: all untrusted) arrives as JSON from /podcasts/data and goes in
-through textContent / createElement / option.value only, never as HTML. One file is uploaded as the raw request body with
-XMLHttpRequest (fetch has no upload progress), headers X-Filename and X-Show percent-encoded, plus X-Cadence-Upload: 1 so a
-page on another site cannot post to it."""
+The page is static HTML. Its data (shows, folders and file names, all untrusted) arrives as JSON from /podcasts/data and
+goes in through textContent / createElement / option.value only, never as HTML.
+
+One file is uploaded as the raw request body with XMLHttpRequest (fetch has no upload progress). The headers X-Filename and
+X-Show are percent-encoded, and X-Cadence-Upload: 1 is added so a page on another site can't post to it.
+"""
 from __future__ import annotations
 
 from cadence.inbox.search_page import _page

@@ -1,8 +1,13 @@
-"""FastAPI app for the koi-pond UI. Server-rendered Jinja; HTMX swaps fragments; no build step.
+"""The FastAPI app for the koi-pond UI. Server-rendered Jinja, HTMX swaps fragments, and there's no build step.
 
-The UI reads the ledger (opened read-only); downloads are `serve`'s to start, and are forwarded to it. What it writes itself are
-small choices: which albums and shows go on the player's card (POST /player/pick and /player/picks, same rules as `cadence card pick`),
-whom you follow and which releases to get on their day. Deleting, putting back and emptying the Trash are forwarded to `serve` too. Each needs a JSON body from this site. Run it with `python -m cadence.web` (see __main__.py)."""
+The UI reads the ledger (opened read-only). Downloads are `serve`'s job to start, and get forwarded to it.
+
+The only things it writes itself are small choices: which albums and shows go on your player's card (POST /player/pick and
+/player/picks, same rules as `cadence card pick`), who you follow, and which releases to get on their day. Deleting, putting
+back and emptying the Trash are forwarded to `serve` too. Each needs a JSON body from this site.
+
+Run it with `python -m cadence.web` (see __main__.py).
+"""
 from __future__ import annotations
 
 import datetime as dt

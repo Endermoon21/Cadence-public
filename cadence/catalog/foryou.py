@@ -1,15 +1,18 @@
-"""Music picked for the owner: artists they do not have, and albums they miss by artists they play (`cadence for-you`).
+"""Music picked for you: artists you don't have, and albums you're missing by artists you play (`cadence for-you`).
 
-  1. Seeds: the artists played most in the last year (catalog/listening.py), topped up from the library by how many songs
-     are owned, so there are picks before there is any history.
-  2. ListenBrainz says who is played in the same sittings as each seed.
-  3. An artist several seeds lead to beats one that a single seed leads to, and an artist everybody plays counts for less:
-     without that, the same few famous names follow from almost anything.
-  4. Out go artists the library has, followed artists, and everything the owner said "Not for me" to.
+It works like this:
+
+  1. Seeds: the artists you played most in the last year (catalog/listening.py), topped up from your library by how many
+     songs you own, so there are picks before there's any history.
+  2. ListenBrainz says who gets played in the same sittings as each seed.
+  3. An artist that several seeds lead to beats one only a single seed leads to. An artist everybody plays counts for
+     less. Without that, the same few famous names follow from almost anything.
+  4. Out go artists your library already has, artists you follow, and everything you said "Not for me" to.
   5. No seed gives more than PER_SEED picks. Each new artist comes with their most played album.
 
-A refresh replaces the picks only when it found some; when ListenBrainz is down, yesterday's stay. Names from the providers
-are untrusted text: they are stored and shown, never run or used as paths."""
+A refresh only replaces the picks if it found some. When ListenBrainz is down, yesterday's stay. Names from the providers
+are untrusted text: they're stored and shown, never run or used as paths.
+"""
 from __future__ import annotations
 
 import json

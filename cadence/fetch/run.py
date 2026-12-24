@@ -1,7 +1,8 @@
-"""Fetch the planned tracks: Tidal gate -> staging -> verify -> tag -> place -> ledger row.
+"""Fetches the planned tracks: Tidal gate -> staging -> verify -> tag -> place -> ledger row.
 
-Writes only under `staging_dir` and `library_root` and never deletes or overwrites anything. A dry run (the
-default) prints the plan and touches neither the network nor the disk. Tracks are committed one at a time."""
+It only writes under `staging_dir` and `library_root`, and never deletes or overwrites anything. A dry run (the default)
+prints the plan and touches neither the network nor the disk. Tracks are committed one at a time.
+"""
 from __future__ import annotations
 
 import errno

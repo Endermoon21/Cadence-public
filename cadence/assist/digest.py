@@ -1,9 +1,10 @@
-"""The nightly digest: what happened since the last one, as one ntfy message.
+"""The nightly digest: one ntfy message that says what happened since the last one.
 
-The facts (counts and names) come from the event log and the ledger and are always the body. When a local model is
-configured it writes a one- or two-sentence opening line from those facts; that line is used only if every number in it
-is one of the facts' numbers, so it can colour the summary but not invent anything. Without a model, or when its line
-fails that check, the digest is the facts alone."""
+The body is always the facts, so counts and names from the event log and the ledger. If you've set up a local model, it
+writes a one or two sentence opening line from those facts. The catch is that the line only gets used if every number in
+it is one of the facts' numbers. It can colour the summary, but it can't invent anything. No model, or a line that fails
+the check? You just get the facts.
+"""
 from __future__ import annotations
 
 import json

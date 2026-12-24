@@ -1,10 +1,13 @@
-"""Read-only Cover Art Archive client (stdlib only): the front cover of a MusicBrainz release group.
+"""A read-only Cover Art Archive client (stdlib only) for the front cover of a MusicBrainz release group.
 
 `https://coverartarchive.org/release-group/<mbid>/front-500` answers with a redirect to the image itself (hosted at
-archive.org) when any release of the group has a front picture, and 404 when none has. The archive asks for no key and
-publishes no hard limit; this client still keeps one request every `interval` seconds and names the program in its
-User-Agent (no personal address is sent). The opener, sleep and clock are injectable so tests never touch the network.
-What comes back is untrusted: it is accepted only when it starts like a JPEG or a PNG and is at most MAX_BYTES."""
+archive.org) when any release of the group has a front picture, and 404 when none has.
+
+The archive asks for no key and publishes no hard limit. This client still keeps to one request every `interval` seconds and
+names the program in its User-Agent (no personal address is sent). The opener, sleep and clock can be injected, so tests
+never touch the network. What comes back is untrusted: it's only accepted if it starts like a JPEG or a PNG and is at most
+MAX_BYTES.
+"""
 from __future__ import annotations
 
 import re

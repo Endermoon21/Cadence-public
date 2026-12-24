@@ -1,15 +1,19 @@
-"""One downloader at a time per ledger.
+r"""One downloader at a time per ledger.
 
-A scheduled `fetch` or `upgrade`, an approved request on `serve`'s worker and a manual grab all download and place
-files. Placement is already safe against a race (it never overwrites), but two at once would fetch the same track
-twice and each would have its own Tidal rate gate. So each takes an exclusive lock on a file beside the ledger
-(`<db>.fetch.lock`, flock: released by the OS if the process dies). The CLI's `fetch` gives up at once when it is
-held (cron simply tries again next time); the server's worker and `grab` wait for it.
+A scheduled `fetch` or `upgrade`, an approved request on `serve`'s worker and a manual grab all download and place files.
+Placement is already safe against a race (it never overwrites). But two at once would fetch the same track twice, and each
+would have its own Tidal rate gate.
 
-The lock file also says who holds it, as one JSON line: {"pid": N, "artists": [artist ids] | null, "since": unix seconds}.
-`artists` are the artists the holder will place files for; null (the default) = unknown, which blocks everything. The
-server's delete / undo use it (`holder`) to go ahead while a download for a DIFFERENT artist is running. The older format
-was just "PID\n": it is still read, as an unknown set of artists.
+So each one takes an exclusive lock on a file beside the ledger (`<db>.fetch.lock`, flock: the OS releases it if the
+process dies). The CLI's `fetch` gives up straight away when it's held (cron just tries again next time). The server's
+worker and `grab` wait for it.
+
+The lock file also says who's holding it, as one JSON line:
+{"pid": N, "artists": [artist ids] | null, "since": unix seconds}
+
+`artists` are the artists the holder will place files for. null (the default) means unknown, which blocks everything. The
+server's delete / undo use this (`holder`) to go ahead while a download for a DIFFERENT artist is running. The older format
+was just "PID\n". It still gets read, as an unknown set of artists.
 """
 from __future__ import annotations
 

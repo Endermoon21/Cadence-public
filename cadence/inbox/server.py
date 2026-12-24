@@ -1,4 +1,6 @@
-"""`cadence serve`: a small HTTP endpoint for Home Assistant and the ntfy buttons (standard library only).
+"""`cadence serve`: a small HTTP server for Home Assistant and the ntfy buttons (standard library only).
+
+Here are all its routes. There are no others.
 
   POST /api/requests            Bearer CADENCE_API_KEY, {"text": "...", "source": "home-assistant"} -> plan + notify
   GET  /api/requests/<id>       Bearer CADENCE_API_KEY -> the request's state and result
@@ -8,90 +10,103 @@
   GET  /card                    the FiiO card checkboxes (open /card?key=CADENCE_API_KEY once per browser: a cookie)
   POST /card/pick               cookie or Bearer, {"scope": "artist"|"album", "key": "...", "mode": ...} -> the state
   GET  /api/card/manifest       Bearer -> the files of every chosen album that fits the budget (for a card agent)
-  GET  /search?q=...            manual search: find a release, or a song by title (cookie, as for /card)
-  GET  /search/<release id>     its last results; POST .../run searches the sources again
-  POST /search/grab/<result id> queue the fetch of one result on the worker (the owner's go-ahead); an optional
+  GET  /search?q=...            manual search: find a release, or a song by title (cookie, like /card)
+  GET  /search/<release id>     its last results. POST .../run searches the sources again
+  POST /search/grab/<result id> queue the fetch of one result on the worker (your go-ahead). An optional
                                 {"tracks": [ids]} (at most 200) fetches just those of the tracks it covers
                                 (GET /search/<release id>?track=ID&popup=1: one track pre-ticked, compact page, a
                                 "Grabbing just" banner and a Grab button per covered track)
-  GET  /add                     add an artist from Tidal (cookie, as for /card); GET /add/sources: Soulseek and
-                                OrpheusDL status; POST /add/search {"q"}: Tidal's artists; POST /add/artist
-                                {"tidal_id"} (one from a search): add and sync the catalogue in the background;
-                                GET /add/job/<id>: its progress (lanes per provider: Tidal, MusicBrainz, YouTube Music; a
-                                merge line; the discography step). {"tidal_id", "discography": true, "types": [...]} also
-                                queues the artist's discography once the catalogue is in; {"providers": false} is Tidal
-                                only. Without "discography" adding writes the ledger only and never downloads.
-                                {"tidal_id", "artist_id"}: that artist of yours is this one (the artist page's "Which artist?").
-  POST /artist/candidates       cookie or Bearer, {"artist_id"}: the Tidal artists it could be, with what each released and how much
-                                of that you own. POST /release/get {"release_id"}: queue the missing songs of one release
-                                (New releases' "Get it"; the ones wanted on their day are queued by `wishes`). POST /release/tracks {"release_id"}: ask Tidal once more for the track list of a
-                                release that came without; {"tracks": N}. Both read Tidal through the gate and download nothing.
-  GET  /find                    find one album (cookie, as for /add): Soulseek folders first, scored against the tracklist
-                                from Tidal / YouTube Music / MusicBrainz; POST /find/search {"q", "artist", "album"} starts
-                                ONE search at a time; GET /find/job/<id>: its state and result. The search is
-                                read-only. POST /find/candidate {"job", "candidate"}: compare that search's folders with one catalogue
-                                release the owner picked (its tracklist is read now if the search did not); the answer is the
-                                search again, rescored. POST /find/preview {"job", "folder", "candidate", "override"}: what getting that
-                                folder as an album would do (read-only, from the search result kept here); POST /find/get
-                                {same + "confirm": true}: add the album to the ledger and queue the download of the folder (a job too).
-                                POST /find/tidal/preview {"job", "candidate"} and /find/tidal/get {same + "confirm": true}: when Soulseek has
-                                no usable folder, the same for fetching the album from Tidal (its tracklist is the search's own).
+  GET  /add                     add an artist from Tidal (cookie, like /card). GET /add/sources: Soulseek and
+                                OrpheusDL status. POST /add/search {"q"}: Tidal's artists. POST /add/artist
+                                {"tidal_id"} (one from a search): add and sync the catalogue in the background.
+                                GET /add/job/<id>: its progress (lanes per provider: Tidal, MusicBrainz, YouTube Music, a
+                                merge line, and the discography step). {"tidal_id", "discography": true, "types": [...]}
+                                also queues the artist's discography once the catalogue is in. {"providers": false} is
+                                Tidal only. Without "discography", adding only writes the ledger and never downloads.
+                                {"tidal_id", "artist_id"}: that artist of yours is this one (the artist page's "Which
+                                artist?").
+  POST /artist/candidates       cookie or Bearer, {"artist_id"}: the Tidal artists it could be, with what each released and
+                                how much of that you own.
+  POST /release/get             {"release_id"}: queue the missing songs of one release (New releases' "Get it". The ones
+                                wanted on their day are queued by `wishes`).
+  POST /release/tracks          {"release_id"}: ask Tidal once more for the track list of a release that came without.
+                                Answers {"tracks": N}. Both of these read Tidal through the gate and download nothing.
+  GET  /find                    find one album (cookie, like /add): Soulseek folders first, scored against the tracklist
+                                from Tidal / YouTube Music / MusicBrainz. POST /find/search {"q", "artist", "album"} starts
+                                ONE search at a time. GET /find/job/<id>: its state and result. The search is
+                                read-only. POST /find/candidate {"job", "candidate"}: compare that search's folders with
+                                one catalogue release you picked (its tracklist is read now if the search didn't). The
+                                answer is the search again, rescored. POST /find/preview {"job", "folder", "candidate",
+                                "override"}: what getting that folder as an album would do (read-only, from the search
+                                result kept here). POST /find/get {same + "confirm": true}: add the album to the ledger and
+                                queue the download of the folder (a job too). POST /find/tidal/preview {"job",
+                                "candidate"} and /find/tidal/get {same + "confirm": true}: when Soulseek has no usable
+                                folder, the same thing for fetching the album from Tidal (its tracklist is the search's
+                                own).
   GET  /card/status             cookie: the build's progress and the card plugged into the Mac (session, albums)
   POST /card/sync               cookie: build the card copy, then let the waiting Mac helper copy it to the card
-  POST /card/keep               cookie: tick every library album that is on the card now
-  GET  /lossy                   hand-pick lossy library files (cookie, as for /find); GET /lossy/data: the lossy `file` rows;
-                                POST /trash/plan {"ids"}: what moving them to the quarantine folder would do (read-only);
-                                POST /trash/move {"ids", "note", "confirm": true}: move them (restorable, never deleted)
-                                GET /lossy/data?all=1: every library file, not only the lossy ones (each row has "lossy")
-                                POST /trash/delete {"ids": [<= 300]}: one-click delete of files of ANY kind into the trash
-                                (restorable; answers {"batch", "moved", "bytes", "failed", "no_lossless", "skipped"})
-  GET  /trash                   the Trash bin; GET /trash/data[?batch=ID]: it as JSON (with "totals" of what can be restored);
-                                POST /trash/restore {"batch": id | "items": [ids], "confirm": true}: put files back;
-                                POST /trash/empty {"confirm": true}: permanently delete everything in the trash (same-origin).
-                                /trash/delete, /trash/restore and /jobs/cancel alone also answer the koi web UI (CORS, see
-                                _CORS_POST; so does /jobs/clear-queue). All of these answer 503 unless the server has a trash folder (CADENCE_TRASH); the
-                                moves and restores take the fetch lock and answer 409 while a download holds it.
-  GET  /podcasts                the Podcasts page (cookie); GET /podcasts/data: {"enabled", "message", "shows", "unregistered"} as JSON;
-                                GET /podcasts/art?show=<folder>: the show's picture as a JPEG, 404 when it has none (the koi page asks once
-                                and keeps it);
-                                POST /podcasts/add {"folder"}: register one folder of the podcasts root as a show; POST /podcasts/scan {}:
-                                register new files of the shows already added. POST /podcasts/upload: ONE audio file as the raw body
-                                (headers X-Filename and X-Show percent-encoded, Content-Length, X-Cadence-Upload: 1; at most 2 GiB, 413
-                                beyond). The write routes answer 503 unless CADENCE_PODCASTS is a folder and 409 while another upload or
-                                scan runs; no CORS. Podcasts live in their own tables and folder (cadence/podcasts.py), never in the music ones.
+  POST /card/keep               cookie: tick every library album that's on the card now
+  GET  /lossy                   pick lossy library files by hand (cookie, like /find). GET /lossy/data: the lossy `file`
+                                rows. POST /trash/plan {"ids"}: what moving them to the quarantine folder would do
+                                (read-only). POST /trash/move {"ids", "note", "confirm": true}: move them (restorable,
+                                never deleted). GET /lossy/data?all=1: every library file, not only the lossy ones (each
+                                row has "lossy"). POST /trash/delete {"ids": [<= 300]}: one-click delete of files of ANY
+                                kind into the trash (restorable, answers {"batch", "moved", "bytes", "failed",
+                                "no_lossless", "skipped"})
+  GET  /trash                   the Trash bin. GET /trash/data[?batch=ID]: it as JSON (with "totals" of what can be
+                                restored). POST /trash/restore {"batch": id | "items": [ids], "confirm": true}: put files
+                                back. POST /trash/empty {"confirm": true}: permanently delete everything in the trash
+                                (same-origin). From the trash routes, only /trash/delete and /trash/restore answer the koi web UI
+                                too (CORS, see _CORS_POST). So do /jobs/cancel and /jobs/clear-queue. All of these answer
+                                503 unless the server has a trash folder (CADENCE_TRASH). The moves and restores take the
+                                fetch lock and answer 409 while a download holds it.
+  GET  /podcasts                the Podcasts page (cookie). GET /podcasts/data: {"enabled", "message", "shows",
+                                "unregistered"} as JSON. GET /podcasts/art?show=<folder>: the show's picture as a JPEG, 404
+                                when it has none (the koi page asks once and keeps it). POST /podcasts/add {"folder"}:
+                                register one folder of the podcasts root as a show. POST /podcasts/scan {}: register new
+                                files of the shows you already added. POST /podcasts/upload: ONE audio file as the raw body
+                                (headers X-Filename and X-Show percent-encoded, Content-Length, X-Cadence-Upload: 1, at most
+                                2 GiB, 413 beyond that). The write routes answer 503 unless CADENCE_PODCASTS is a folder,
+                                and 409 while another upload or scan runs. No CORS. Podcasts live in their own tables and
+                                folder (cadence/podcasts.py), never in the music ones.
   POST /jobs/cancel             cookie or Bearer, {"job": <id>}: cancel a running or queued manual download (find/get or
-                                search/grab) by the `job_row` id those answers carry; GET /jobs/<id>: that download's row
+                                search/grab) by the `job_row` id those answers carry. GET /jobs/<id>: that download's row
                                 (state, stage, "done"/"total" when the stage says so). Every such download also has a row in
                                 the ledger's `job` table, which the koi Activity page shows.
-  POST /jobs/clear-queue        cookie or Bearer, {}: cancel every QUEUED download (not the running one); {"cleared": N}.
-  POST /artist/preview          cookie or Bearer, {"artist_id", "types": [album|ep|single|compilation] (default album, ep)}: what
-                                downloading the artist's whole missing discography would take (read-only, ledger only, no Tidal
-                                call): {"artist", "matched", "releases", "tracks", "by_type", "already_queued", "reason"}.
-  POST /artist/queue            same body + "confirm": true: queue it in the download line below (202 {"job_row", "position",
-                                "releases", "tracks"}); 400 nothing to do / unmatched / more than DISCO_ALBUMS_MAX albums or
-                                DISCO_TRACKS_MAX tracks, 409 when that artist is already queued or downloading, 503 when the
-                                line is full. The run plans again when its turn comes (a re-queue later only gets what is missing),
-                                one album at a time, oldest first. Both answer the koi web UI too (CORS, see _CORS_POST).
-                                find/get and search/grab share ONE first-in-first-out download queue (at most DOWNLOAD_QUEUE_MAX,
-                                else 503); their 202 answers carry "position" (downloads ahead of this one, 0 = next), and
-                                GET /find/job/<id> and GET /jobs/<id> show "state", "position" (while queued) and "queue_length".
+  POST /jobs/clear-queue        cookie or Bearer, {}: cancel every QUEUED download (not the running one). {"cleared": N}.
+  POST /artist/preview          cookie or Bearer, {"artist_id", "types": [album|ep|single|compilation] (default album, ep)}:
+                                what downloading the artist's whole missing discography would take (read-only, ledger only,
+                                no Tidal call): {"artist", "matched", "releases", "tracks", "by_type", "already_queued",
+                                "reason"}.
+  POST /artist/queue            same body + "confirm": true: queue it in the download line below (202 {"job_row",
+                                "position", "releases", "tracks"}). 400 means nothing to do, unmatched, or more than
+                                DISCO_ALBUMS_MAX albums or DISCO_TRACKS_MAX tracks. 409 when that artist is already queued
+                                or downloading. 503 when the line is full. The run plans again when its turn comes (queue it
+                                again later and you only get what's missing), one album at a time, oldest first. Both answer
+                                the koi web UI too (CORS, see _CORS_POST).
+                                find/get and search/grab share ONE first-in-first-out download queue (at most
+                                DOWNLOAD_QUEUE_MAX, else 503). Their 202 answers carry "position" (downloads ahead of this
+                                one, 0 = next), and GET /find/job/<id> and GET /jobs/<id> show "state", "position" (while
+                                queued) and "queue_length".
   GET  /search/<id>/data[?kind=dsd|flac]
                                 cookie or Bearer: one release's stored manual-search results as JSON (what /search/<id>
-                                shows), with how many tracks miss a FLAC and a DSD copy; read-only, searches nothing.
+                                shows), with how many tracks miss a FLAC and a DSD copy. Read-only, searches nothing.
   GET  /suggest?q=&kind=album|artist|all|releases[&artist=][&limit=][&quick=1]
                                 cookie or Bearer: type-ahead names from Tidal, MusicBrainz and YouTube Music for the koi Add
                                 page (catalog/suggest.py): {"results": [{kind, title, artist, year, type | name, detail,
-                                sources, score}], "sources": {name: ok|late|busy|skipped|error}}. Read-only; answers within
-                                a few seconds with whatever arrived; 429 when too many are in flight.
+                                sources, score}], "sources": {name: ok|late|busy|skipped|error}}. Read-only, answers within
+                                a few seconds with whatever arrived, 429 when too many are in flight.
   POST /card/build              cookie: build the card copy from the ticks now (card build --execute --prune, in the
-                                background, one at a time); GET /card/build: its progress. The Mac copies it to the
-                                card when the card is plugged in.
+                                background, one at a time). GET /card/build: its progress. The Mac copies it to the card
+                                when the card is plugged in.
 
-Approve / reject need no API key: the single-use token in the body is the authority, and it only ever decides its own
-pending request. Approved requests run one at a time on a single worker thread, each with its own ledger connection.
-The card page's cookie is derived from the API key (not the key itself), HttpOnly and SameSite=Strict, so another site
-cannot tick boxes through the owner's browser. Bind it to the LAN / Tailscale address (the default is 127.0.0.1);
-there are no other routes."""
+Approve and reject don't need the API key. The single-use token in the body is the authority, and it only ever decides its
+own pending request. Approved requests run one at a time on a single worker thread, each with its own ledger connection.
+
+The card page's cookie is worked out from the API key (it isn't the key itself), and it's HttpOnly and SameSite=Strict, so
+another site can't tick boxes through your browser. Bind the server to the LAN or Tailscale address (the default is
+127.0.0.1).
+"""
 from __future__ import annotations
 
 import hashlib

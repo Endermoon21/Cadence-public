@@ -1,4 +1,4 @@
-"""`python -m cadence ...` command line."""
+"""The `python -m cadence ...` command line."""
 from __future__ import annotations
 
 import argparse

@@ -1,4 +1,4 @@
-"""Tidal catalog source. The only module in cadence allowed to import tidalapi."""
+"""The Tidal catalog source. It's the only module in cadence that's allowed to import tidalapi."""
 from __future__ import annotations
 
 import json
