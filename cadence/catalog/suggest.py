@@ -408,8 +408,9 @@ def tidal_fetcher(open_catalog: Callable) -> Callable:
                 people, found = cat.search_all(q)
                 return [{"name": p["name"], "detail": None, "tidal_id": p["id"], "art": picture("t", p["picture"])}
                         for p in people] + albums(found)
-            if kind == "artist":
-                return [{"name": r.name, "detail": None, "tidal_id": r.id} for r in cat.search_artists(q)]
+            if kind == "artist":          # the one call that also carries their photos (search_artists has none)
+                people, _ = cat.search_all(q)
+                return [{"name": p["name"], "detail": None, "tidal_id": p["id"], "art": picture("t", p["picture"])} for p in people]
             return albums(cat.search_albums(f"{artist} {q}" if artist else q))
         finally:
             close()

@@ -164,6 +164,8 @@ def test_one_question_for_everything_gives_artists_then_albums_with_their_pictur
     rows = s.suggest("all", "low")[1]["results"]
     assert [(r["kind"], r.get("name") or r["title"]) for r in rows] == [("artist", "Low"), ("album", "Hey What")]
     assert rows[0]["tidal_id"] == 7 and rows[0]["art"] == [f"t/{U1}"] and rows[1]["art"] == [f"t/{U2}", f"g/{U1}"]
+    people = Suggester({"tidal": fetch}).suggest("artist", "low")[1]["results"]      # Add an artist: Tidal's photos too
+    assert people[0]["name"] == "Low" and people[0]["art"] == [f"t/{U1}"] and people[0]["tidal_id"] == 7
     # everything by one artist, oldest first, without the samplers they are only a guest on; with or without Tidal's id
     for ref in ("7", None):
         rows = Suggester({"tidal": fetch}).suggest("releases", "Low", artist=ref, limit=40)[1]["results"]
