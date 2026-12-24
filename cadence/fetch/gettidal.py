@@ -1,15 +1,20 @@
-"""Get an album from Tidal when Soulseek has no usable copy of it (the Add page's "Get it from Tidal").
+"""Gets an album from Tidal when Soulseek has no usable copy of it (the Add page's "Get it from Tidal").
 
-The album finder (albumsearch.py) asks Soulseek first and, in the same search, reads the album's real tracklist from Tidal,
-YouTube Music and MusicBrainz. When no Soulseek folder is usable, the owner can take the album from Tidal instead: `preview`
-says exactly what that would do (read-only, from the search result the server kept: no Tidal call), and `execute`
-  1. checks what it can BEFORE writing anything (the settings, the Tidal gate and login, a Tidal identity with a tracklist);
-  2. records the album in the ledger (catalog/addalbum.add_album, idempotent, one transaction), under the fetch lock;
-  3. fetches every track the library does not have yet with the ordinary Tidal fetch (fetch_items, source 'tidal'): lossless
-     from Tidal, a track Tidal serves only lossy goes to the configured fallbacks (CADENCE_FALLBACKS) or is held in staging,
-     never placed, exactly as for a normal fetch or a queued discography.
-Only a Tidal identity can be fetched this way: an album that only YouTube Music or MusicBrainz knows has no Tidal tracks.
-Everything from a catalogue is untrusted: the final path of every file is checked to stay inside the library."""
+The album finder (albumsearch.py) asks Soulseek first. In the same search it reads the album's real tracklist from Tidal,
+YouTube Music and MusicBrainz. When no Soulseek folder is usable, you can take the album from Tidal instead. `preview` tells
+you exactly what that would do (read-only, from the search result the server kept, so no Tidal call), and `execute`:
+
+  1. Checks what it can BEFORE writing anything (the settings, the Tidal gate and login, a Tidal identity with a
+     tracklist).
+  2. Records the album in the ledger (catalog/addalbum.add_album, safe to run twice, one transaction), under the fetch
+     lock.
+  3. Fetches every track your library doesn't have yet with the ordinary Tidal fetch (fetch_items, source 'tidal').
+     Lossless comes from Tidal. A track Tidal only serves lossy goes to the fallbacks you configured (CADENCE_FALLBACKS)
+     or is held in staging and never placed, exactly like a normal fetch or a queued discography.
+
+Only a Tidal identity can be fetched this way. An album that only YouTube Music or MusicBrainz knows has no Tidal tracks.
+Everything from a catalogue is untrusted, and the final path of every file is checked to stay inside the library.
+"""
 from __future__ import annotations
 
 import re

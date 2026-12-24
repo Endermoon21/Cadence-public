@@ -1,7 +1,8 @@
-"""Read-only reports over the ledger: what is owned, what is missing.
+"""Reports over the ledger that only read: what you own and what's missing.
 
-Counting is done on release groups (editions of one release) and recording clusters (one song across
-editions); see catalog/groups.py. A cluster is owned if a file is linked to any recording in it."""
+Counting is done on release groups (editions of one release) and recording clusters (one song across editions), see
+catalog/groups.py. You own a cluster if a file is linked to any recording in it.
+"""
 from __future__ import annotations
 
 import sqlite3

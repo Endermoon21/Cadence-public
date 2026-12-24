@@ -1,10 +1,12 @@
-"""Read-only MusicBrainz client (stdlib only), used by `cadence candidates --musicbrainz` as a tiebreaker.
+"""A read-only MusicBrainz client (stdlib only). `cadence candidates --musicbrainz` uses it as a tiebreaker.
 
-MusicBrainz asks for an identifying User-Agent and at most one request per second; both are enforced here (the agent
-names the program only: no personal address is sent).
+MusicBrainz asks for a User-Agent that identifies you and at most one request per second, and both are enforced here (the
+agent only names the program, no personal address is sent).
+
 Responses are cached in `catalog_cache` (`mb:artist:{norm}`, `mb:artistsrch:{norm}`, `mb:aliases:{mbid}`, `mb:rg:{mbid}`,
-`mb:relsearch:...`, `mb:reltracks:{mbid}`, `mb:discog:{mbid}`). The opener, sleep and clock
-are injectable so tests never touch the network."""
+`mb:relsearch:...`, `mb:reltracks:{mbid}`, `mb:discog:{mbid}`). The opener, sleep and clock can be injected, so tests never
+touch the network.
+"""
 from __future__ import annotations
 
 import json

@@ -1,8 +1,9 @@
-"""What the New releases page shows: every release of the last 90 days and the next 60, oldest first (static/focus.js).
-Read-only, like data.py; which releases these are is `data.new_releases`, the same list the plain page shows.
+"""What the New releases page shows: every release of the last 90 days and the next 60, oldest first (static/focus.js). It only
+reads, like data.py. Which releases those are comes from `data.new_releases`, the same list the plain page shows.
 
-On top of that list each one says whether Cadence gets it on its day (`release_wish`), how its download is doing and, when
-the last one failed, why."""
+On top of that list, each one says whether Cadence gets it on its day (`release_wish`), how its download is doing, and why
+the last one failed if it did.
+"""
 from __future__ import annotations
 
 import json

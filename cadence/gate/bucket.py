@@ -1,4 +1,4 @@
-"""Rate gate for Tidal calls: token bucket plus a persisted pause on HTTP 429."""
+"""The rate gate for Tidal calls: a token bucket, plus a pause that's saved when Tidal answers HTTP 429."""
 from __future__ import annotations
 
 import time

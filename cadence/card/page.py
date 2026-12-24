@@ -1,7 +1,8 @@
-"""The /card page of `cadence serve`: one checkbox per artist and per album, a budget meter, and a "won't fit" list.
+"""The /card page of `cadence serve`: one checkbox per artist and per album, a budget meter and a "won't fit" list.
 
-Self-contained HTML (no external fonts or scripts), koi-pond colours. A tick posts one rule to /card/pick and the
-answer, the whole state, re-marks every box, so the page never drifts from the ledger."""
+The HTML is self-contained (no external fonts or scripts) and uses koi-pond colours. A tick posts one rule to /card/pick.
+The answer is the whole state, which re-marks every box, so the page never drifts from the ledger.
+"""
 from __future__ import annotations
 
 import json

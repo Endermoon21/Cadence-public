@@ -1,5 +1,6 @@
-"""ntfy notifications (JSON publish to the server root). The access token is only ever sent as a header; it is never
-logged or put in an event or exception text."""
+"""ntfy notifications (published as JSON to the server root). The access token is only ever sent as a header. It's never
+logged or put in an event or exception text.
+"""
 from __future__ import annotations
 
 import requests

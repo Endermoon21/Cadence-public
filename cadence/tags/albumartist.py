@@ -1,8 +1,9 @@
-"""Rule for a clean album-artist tag: the primary artist of a multi-artist string. Audit only, no writes.
+"""The rule for a clean album-artist tag: the primary artist of a multi-artist string. It only audits and writes nothing.
 
-A name is split only when that is safe: at "feat." / "ft." / " with " always, and at ", " / " & " / " and " /
-" x " only when the part before the separator is an artist we already know. A string that is itself a known
-single artist ("Earth, Wind & Fire") is kept whole. When unsure the original is returned."""
+A name is only split when that's safe. At "feat." / "ft." / " with " it always is. At ", " / " & " / " and " / " x " it's only
+split when the part before the separator is an artist we already know. A string that's itself a known single artist
+("Earth, Wind & Fire") is kept whole. When it isn't sure, you get the original back.
+"""
 from __future__ import annotations
 
 import re

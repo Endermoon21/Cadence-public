@@ -1,6 +1,8 @@
-"""Pixel covers: a deterministic 8x8 mirrored sprite per release, drawn from a hash of its title. It is a stand-in
-for real cover art that also carries state: the pond fills from the bottom as more of the release is owned, so a
-partial album shows a half-filled pattern at a glance. Unowned cells stay as dim reed-coloured pixels."""
+"""Pixel covers: an 8x8 mirrored sprite per release, drawn from a hash of its title, so it's always the same one.
+
+It stands in for real cover art, and it also shows you something. The pond fills from the bottom as you own more of the
+release, so a partial album shows a half-filled pattern at a glance. Cells you don't own stay as dim reed-coloured pixels.
+"""
 from __future__ import annotations
 
 import hashlib

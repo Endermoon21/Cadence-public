@@ -1,11 +1,13 @@
-"""Read-only ListenBrainz client (stdlib only): the owner's most played artists, who sounds like whom, and which albums of
-an artist people play most. `cadence for-you` is the only user (catalog/foryou.py).
+"""A read-only ListenBrainz client (stdlib only): your most played artists, who sounds like whom, and which albums of an artist
+people play most. Only `cadence for-you` uses it (catalog/foryou.py).
 
-CADENCE_LISTENBRAINZ_TOKEN is the owner's user token. It only ever goes in the Authorization header: it is never logged,
-cached or put in an error. Cadence sends no plays; Music Assistant and Jellyfin have plugins for that.
-ListenBrainz asks for at most one call a second, enforced here with the Gate MusicBrainz uses. Answers that change slowly
-are kept in `catalog_cache` (`lb:similar:{mbid}`, `lb:albums:{mbid}`, `lb:artist:{norm}`); similar artists are recomputed
-there every Sunday. The opener, sleep and clock are injectable so tests never touch the network."""
+CADENCE_LISTENBRAINZ_TOKEN is your user token. It only ever goes in the Authorization header, and it's never logged, cached
+or put in an error. Cadence sends no plays (Music Assistant and Jellyfin have plugins for that).
+
+ListenBrainz asks for at most one call a second, which is enforced here with the same Gate MusicBrainz uses. Answers that
+change slowly are kept in `catalog_cache` (`lb:similar:{mbid}`, `lb:albums:{mbid}`, `lb:artist:{norm}`). Similar artists are
+recomputed there every Sunday. The opener, sleep and clock can be injected, so tests never touch the network.
+"""
 from __future__ import annotations
 
 import json

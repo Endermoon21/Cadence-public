@@ -1,11 +1,12 @@
-"""Read-only YouTube Music metadata (ytmusicapi, unauthenticated), used by `cadence ytm-match`.
+"""Read-only YouTube Music metadata (ytmusicapi, without logging in). `cadence ytm-match` uses it.
 
-Only album search and album listings are asked for: no login, no streams, no downloads, no Tidal. `ytmusicapi` is
-imported on first use (it is an optional extra), and the client object is injectable so tests never need it.
+It only asks for album search and album listings. No login, no streams, no downloads, no Tidal. `ytmusicapi` is imported the
+first time it's used (it's an optional extra), and the client object can be injected, so tests never need it.
+
 Responses are cached in `catalog_cache` (`ytm:search:{norm query}`, `ytm:album:{browseId}`, `ytm:artists:{norm name}`,
-`ytm:discog:{channelId}`, 30 days), so a re-run
-makes no network calls. Real calls are spaced `pause` seconds apart; a failed call is retried once after a backoff
-and then raises `YtmError`."""
+`ytm:discog:{channelId}`, 30 days), so running it again makes no network calls. Real calls are spaced `pause` seconds apart.
+A failed call is retried once after a backoff, and then raises `YtmError`.
+"""
 from __future__ import annotations
 
 import hashlib

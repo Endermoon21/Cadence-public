@@ -1,29 +1,34 @@
-"""What a file becomes on the player's card, and building a card-ready copy of the chosen albums. The player is the
-current device (cadence/card/devices.py: HiBy R3 Pro II by default, or the FiiO Snowsky Echo Mini); the notes below
-are the FiiO's, which is what the reduction rules were first written for. The HiBy plays up to 32-bit/384 kHz FLAC
-and ALAC natively, so those are copied untouched there (docs/HIBY.md), and it also gets m3u8 playlists.
+"""Works out what each file becomes on the player's card, and builds a card-ready copy of the albums you picked.
 
-What the FiiO needs (researched 2026-11; sources in docs/FIIO.md):
-- Plays FLAC/WAV/APE up to 24/192, DSD, MP3, WMA, M4A, OGG. No gapless, so nothing is gained by keeping albums as
-  one file. Its library holds at most 8,192 tracks, so the plan counts tracks as well as bytes.
-- Hi-res brings nothing audible on this player and costs card space and battery, so lossless files go to FLAC
-  16-bit at 44.1 or 48 kHz (88.2/176.4 -> 44.1, 96/192 -> 48; SoX resampler, triangular dither). A 24/96 album
-  shrinks to about a third. 16/44.1 and 16/48 FLAC are copied as they are. Optional space mode: MP3 V0 (LAME,
-  ID3v2.3), roughly 4 times smaller again; lossy library files are copied, never re-encoded.
-- Cover art: embedded in the file, JPEG only, square; 500-600 px is the size users report as reliable. Every file
-  gets one front cover, re-encoded by ffmpeg as a baseline (not progressive) square JPEG of `cover_px` (600), the
-  original padded rather than cropped; cover.jpg goes beside the tracks too (the earlier fiio-format-card did both).
-- Tags: unknown or bulky frames have stopped it showing tags and art (GEOB/PRIV in ID3, ID3v2.4 on some files), so
-  only TITLE, ARTIST, ALBUM, ALBUMARTIST (always set; the artist list prefers it), TRACKNUMBER, DISCNUMBER (it
-  sorts albums by disc, then track, then file name), DATE (the year) and GENRE are written; MP3 gets ID3v2.3.
-- Lyrics: a `.lrc` file with the same name beside the track. A library `.lrc` is copied as UTF-8; synced lyrics
-  embedded in a tag (LYRICS, SYNCEDLYRICS, UNSYNCEDLYRICS, USLT) with [mm:ss] stamps are written out as one.
-- Names keep the library layout (`Artist/Album/NN - Title.ext`, `D2-01 - ...` for multi-disc), already exFAT-safe.
+The player is whichever device is current (cadence/card/devices.py: HiBy R3 Pro II by default, or the FiiO Snowsky Echo
+Mini). The notes below are about the FiiO, since that's what the reduction rules were first written for. The HiBy plays
+up to 32-bit/384 kHz FLAC and ALAC natively, so those are copied untouched for it (docs/HIBY.md), and it gets m3u8
+playlists too.
 
-The build writes into a card directory Cadence owns (`card build --out DIR`, dry run unless execute), records every
-file it made in DIR/.cadence-card.json, skips what is up to date, and never overwrites a file it did not make. A file
-of an album no longer chosen is reported as stale and removed only with prune, and only if Cadence made it. The card
-itself is filled from DIR by copying (rsync without --delete); nothing here touches a card."""
+What the FiiO needs (researched 2026-11, sources in docs/FIIO.md):
+- It plays FLAC/WAV/APE up to 24/192, DSD, MP3, WMA, M4A and OGG. It has no gapless, so you gain nothing by keeping an
+  album as one file. Its library holds at most 8,192 tracks, so the plan counts tracks as well as bytes.
+- Hi-res doesn't sound any different on this player, and it costs card space and battery. So lossless files go to FLAC
+  16-bit at 44.1 or 48 kHz (88.2/176.4 -> 44.1, 96/192 -> 48; SoX resampler, triangular dither). A 24/96 album shrinks
+  to about a third. 16/44.1 and 16/48 FLAC are copied as they are. There's an optional space mode, MP3 V0 (LAME,
+  ID3v2.3), which is roughly 4 times smaller again. Lossy library files are copied, never re-encoded.
+- Cover art: embedded in the file, JPEG only, square. 500-600 px is the size people say is reliable. Every file gets one
+  front cover, re-encoded by ffmpeg as a baseline (not progressive) square JPEG of `cover_px` (600), with the original
+  padded rather than cropped. cover.jpg goes beside the tracks too (the earlier fiio-format-card did both).
+- Tags: unknown or bulky frames have stopped it showing tags and art (GEOB/PRIV in ID3, ID3v2.4 on some files). So the
+  only ones written are TITLE, ARTIST, ALBUM, ALBUMARTIST (always set, because the artist list prefers it),
+  TRACKNUMBER, DISCNUMBER (it sorts albums by disc, then track, then file name), DATE (the year) and GENRE. MP3 gets
+  ID3v2.3.
+- Lyrics: a `.lrc` file with the same name beside the track. A `.lrc` from your library is copied as UTF-8. Synced
+  lyrics embedded in a tag (LYRICS, SYNCEDLYRICS, UNSYNCEDLYRICS, USLT) with [mm:ss] stamps are written out as one.
+- Names keep the library layout (`Artist/Album/NN - Title.ext`, `D2-01 - ...` for multi-disc), which is already
+  exFAT-safe.
+
+The build writes into a card folder that Cadence owns (`card build --out DIR`, a dry run unless you execute). It records
+every file it made in DIR/.cadence-card.json, skips what's up to date, and never overwrites a file it didn't make. If an
+album isn't chosen any more, its files are reported as stale. They're only removed with prune, and only if Cadence made
+them. You fill the card itself by copying from DIR (rsync without --delete). Nothing here touches a card.
+"""
 from __future__ import annotations
 
 import base64

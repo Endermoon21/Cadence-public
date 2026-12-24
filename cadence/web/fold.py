@@ -1,9 +1,12 @@
-"""What the Artist and Album pages show: the fold (static/fold.js). Read-only, like data.py.
+"""What the Artist and Album pages show: the fold (static/fold.js). It only reads, like data.py.
 
 An artist is their releases side by side, each cut into one fold per song. `artist` carries every release with every song
-(what the picture needs); `album` adds, for one release, what a song's row says when it is open: quality, size, where the
-file is and which files a Delete would move. The counting rules are the wall's and the artist report's: a song is a recording
-cluster on the artist's own, visible releases, and it is yours when any file is linked to it."""
+(what the picture needs). `album` adds, for one release, what a song's row says when it's open: quality, size, where the file
+is and which files a Delete would move.
+
+The counting rules are the same as the wall's and the artist report's. A song is a recording cluster on the artist's own,
+visible releases, and it's yours when any file is linked to it.
+"""
 from __future__ import annotations
 
 import json

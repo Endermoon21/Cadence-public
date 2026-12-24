@@ -1,10 +1,12 @@
-"""Dynamic range (DR) of library files, for telling a dynamic master from a brick-walled one.
+"""Dynamic range (DR) of your library files, so you can tell a dynamic master from a brick-walled one.
 
-The DR number of the foobar / Pleasurize meter, computed from ffmpeg astats on 3 s blocks of a mono mix: the second
-highest block peak against the RMS of the loudest 20% of blocks (+3 dB, the meter's sine reference). ffmpeg's own
-drmeter filter was tried and gives no value or nonsense on simple signals, so it is not used. Mono mixing makes this an
-approximation of the per-channel meter, close enough to rank masters. Rough reading: DR 12+ very dynamic, 8-11
-typical, 7 and under loudness-war compressed. Files are only read."""
+It's the DR number of the foobar / Pleasurize meter, worked out from ffmpeg astats on 3 s blocks of a mono mix: the second
+highest block peak against the RMS of the loudest 20% of blocks (+3 dB, the meter's sine reference). ffmpeg has its own
+drmeter filter, but it gives no value or nonsense on simple signals, so it isn't used.
+
+Mixing to mono makes this an approximation of the per-channel meter. It's close enough to rank masters. Roughly, DR 12+ is
+very dynamic, 8-11 is typical, and 7 and under is loudness-war compressed. Files are only read.
+"""
 from __future__ import annotations
 
 import math

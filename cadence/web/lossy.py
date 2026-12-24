@@ -1,7 +1,9 @@
-"""What the Held as lossy page draws: the albums with lossy songs in them, worst first. Read-only.
+"""What the Held as lossy page draws: the albums with lossy songs in them, worst first. It only reads.
 
-A cover is printed in squares, and the lower the bitrate the fewer of them there are (`blocks`). The page only shows what is
-there; a lossless copy is asked for on the album's own page, and what is deleted here goes to the Trash (`songs`). File by file, with the fallback log: data.held (?view=list)."""
+A cover is printed in squares, and the lower the bitrate, the fewer of them there are (`blocks`). The page only shows what's
+there. You ask for a lossless copy on the album's own page, and what you delete here goes to the Trash (`songs`). For the
+file by file view, with the fallback log, see data.held (?view=list).
+"""
 from __future__ import annotations
 
 import sqlite3

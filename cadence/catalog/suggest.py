@@ -1,18 +1,22 @@
 """Type-ahead suggestions for the Add page: exact album and artist names from Tidal, MusicBrainz and YouTube Music.
 
-`cadence serve` answers GET /suggest with this; the koi web UI forwards to it (its own ledger matches it finds itself).
-Read-only apart from the catalogue caches the clients already keep. A suggestion has to come back while someone is still
-typing, so every source runs in its own thread and the answer goes out after `budget` seconds with whatever arrived; a
-source that was late keeps filling its own cache, so the next keystroke usually finds it there.
+`cadence serve` answers GET /suggest with this, and the koi web UI forwards to it (it finds its own ledger matches
+itself). It's read-only apart from the catalogue caches the clients already keep.
+
+A suggestion has to come back while you're still typing. So every source runs in its own thread, and the answer goes out
+after `budget` seconds with whatever arrived. A source that was late keeps filling its own cache, so your next keystroke
+usually finds it there.
 
 Each source is a fetcher, `fetch(kind, q, artist) -> [hit]`, built and run in the worker thread (a ledger connection
-belongs to one thread). An album hit is {title, artist, year, type}; an artist hit is {name, detail}; either may name its
-picture (`art`, see `picture`), and Tidal's say their `tidal_id`. Four kinds of question:
+belongs to one thread). An album hit is {title, artist, year, type}. An artist hit is {name, detail}. Either can name its
+picture (`art`, see `picture`), and Tidal's say their `tidal_id`. There are four kinds of question:
   album, artist   names for the type-ahead
   all             both at once, for the orbit on the Add page (one Tidal call instead of two)
-  releases        everything by one artist (q is the name, `artist` their Tidal id when it is known)
-The sources are polite: MusicBrainz and YouTube Music share one throttle each across all requests (a fetcher calls `wait()` before each
-real network call), and Tidal is asked at most once every TIDAL_EVERY_S, through its gate as always."""
+  releases        everything by one artist (q is the name, `artist` their Tidal id when it's known)
+
+The sources are polite. MusicBrainz and YouTube Music each share one throttle across all requests (a fetcher calls `wait()`
+before each real network call), and Tidal is asked at most once every TIDAL_EVERY_S, through its gate as always.
+"""
 from __future__ import annotations
 
 import re

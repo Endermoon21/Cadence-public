@@ -1,18 +1,27 @@
-"""The DSD copy: DSD (.dsf/.dff) versions of albums, fetched from Soulseek for the HiBy, kept apart from the library.
+"""The DSD copy: DSD (.dsf/.dff) versions of albums, fetched from Soulseek for the HiBy and kept apart from your library.
 
-The library stays FLAC: the web UI, the FiiO card and the planner never see a DSD file. The DSD copy is a folder of its
-own (CADENCE_DSD_DIR, outside the library, so `cadence scan` never takes it in) laid out like the library,
-`Artist/Album/NN - Title.dsf`, ready to be copied onto the HiBy's card as it is. It is filled only by a manual DSD search
-and grab (`cadence search --dsd`, then `cadence grab ID --execute`, or the DSD button on the /search page), and any
-track of a release can be fetched, owned in FLAC or not: what counts as missing here is a track with no DSD file in the
-DSD folder. The ledger's `file` table is never written; each placement is an event (dsd.placed, dsd.miss).
+The library stays FLAC. The web UI, the FiiO card and the planner never see a DSD file. The DSD copy is its own folder
+(CADENCE_DSD_DIR, outside the library, so `cadence scan` never takes it in), laid out like the library
+(`Artist/Album/NN - Title.dsf`) and ready to copy onto the HiBy's card as it is.
 
-Every file goes through checks like the FLAC fallback's: a DSF or plain (not DST-compressed) DSDIFF mutagen can open,
-whose ISRC (if it has one and the plan has one) agrees, that ffmpeg decodes, with the planned length, and whose
-spectrum has no lossy encoder's cutoff (spectral.py; weaker evidence than for a FLAC, as the noise every DSD file
-carries above 20 kHz can hide the cliff a DSD made from an MP3 would show, but it never rejects a real one). The file is
-copied to staging, tagged (album artist, title, album, track, disc, ISRC; its own cover art is kept) and linked into
-the DSD folder without ever overwriting: a track that already has a DSD file there is left alone."""
+It only gets filled by a DSD search and grab that you run yourself (`cadence search --dsd`, then
+`cadence grab ID --execute`, or the DSD button on the /search page). Any track of a release can be fetched, whether you own
+it in FLAC or not. What counts as missing here is a track with no DSD file in the DSD folder. The ledger's `file` table is
+never written. Each placement is an event (dsd.placed, dsd.miss).
+
+Every file gets checked like the FLAC fallback's:
+
+- it's a DSF or plain (not DST-compressed) DSDIFF that mutagen can open
+- its ISRC agrees (if it has one and the plan has one)
+- ffmpeg decodes it, with the planned length
+- its spectrum has no lossy encoder's cutoff (spectral.py)
+
+That last check is weaker evidence than for a FLAC. The noise every DSD file carries above 20 kHz can hide the cliff a DSD
+made from an MP3 would show, but it never rejects a real one.
+
+Then the file is copied to staging, tagged (album artist, title, album, track, disc, ISRC, keeping its own cover art) and
+linked into the DSD folder. It never overwrites: a track that already has a DSD file there is left alone.
+"""
 from __future__ import annotations
 
 import os

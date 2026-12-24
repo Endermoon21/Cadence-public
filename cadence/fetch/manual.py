@@ -1,23 +1,24 @@
-"""Manual search, Lidarr's "interactive search": for one release, list what every source offers, with quality, size,
-how many of the missing tracks it covers and why the automatic fetch would or would not take it; then grab one.
+"""Manual search, like Lidarr's "interactive search". For one release it lists what every source offers (quality, size, how
+many of the missing tracks it covers, and why the automatic fetch would or wouldn't take it), and then you grab one.
 
-Sources:
-  tidal     every Tidal edition of the release in the ledger (same release group). With a session, the first missing
-            track of each is asked for its stream (one playbackinfo call, nothing downloaded) to show what Tidal serves.
-  soulseek  one slskd search for "artist album" (behind the VPN, as for the fallback); results grouped by peer and
-            folder, each missing track matched to a file there by title and length, as the fallback matches.
-OrpheusDL only has a first-hit search, so it cannot list results; it stays a fallback.
+The sources:
+  tidal     every Tidal edition of the release in the ledger (same release group). With a session, it asks for the stream
+            of each one's first missing track (one playbackinfo call, nothing downloaded) to show what Tidal serves.
+  soulseek  one slskd search for "artist album" (behind the VPN, like the fallback). Results are grouped by peer and
+            folder, and each missing track is matched to a file there by title and length, like the fallback does.
+OrpheusDL only has a first-hit search, so it can't list results. It stays a fallback.
 
-A DSD search (`dsd_dir` given; fetch/dsd_copy.py) asks Soulseek only, for .dsf/.dff files of every track of the release
-that has no DSD copy yet, owned in FLAC or not; its results have kind 'dsd' and a grab of one places files in the DSD
-folder, never in the library. FLAC and DSD results of a release are stored side by side; each search replaces only its
+A DSD search (`dsd_dir` given, see fetch/dsd_copy.py) only asks Soulseek, for .dsf/.dff files of every track of the release
+that has no DSD copy yet, owned in FLAC or not. Its results have kind 'dsd', and grabbing one places files in the DSD
+folder, never in the library. FLAC and DSD results of a release are stored side by side, and each search only replaces its
 own kind.
 
-A search writes only its results (table manual_search, migration 014). A grab fetches the release's missing tracks
-from the chosen result and nothing else, through the usual checks: Tidal items go through fetch_items (lossless-only
-placement, a lossy stream is held in staging), Soulseek files through the fallback acceptance (verify, tags, length,
-fake-FLAC check) and `_place`, which never overwrites. Grabbing is the owner's go-ahead (`grab --execute`, the Grab
-button), never automatic."""
+A search only writes its results (table manual_search, migration 014). A grab fetches the release's missing tracks from the
+result you chose and nothing else, through the usual checks. Tidal items go through fetch_items (lossless-only placement, a
+lossy stream is held in staging). Soulseek files go through the fallback acceptance (verify, tags, length, fake-FLAC check)
+and `_place`, which never overwrites. Grabbing is your go-ahead (`grab --execute`, or the Grab button). It's never
+automatic.
+"""
 from __future__ import annotations
 
 import json

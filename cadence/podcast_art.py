@@ -1,14 +1,18 @@
-"""Podcast art and custom metadata pulled out of a Jellyfin library into Cadence (`cadence podcasts import-jellyfin`).
+"""Pulls podcast art and custom metadata out of a Jellyfin library into Cadence (`cadence podcasts import-jellyfin`).
 
-Jellyfin is only READ: its database is opened with the SQLite URI `mode=ro` (plus `query_only`), so nothing is written to it
-(a `-wal` beside it is read, never changed), and image files are only copied out of its metadata folder.
+Jellyfin is only READ. Its database is opened with the SQLite URI `mode=ro` (plus `query_only`), so nothing gets written to
+it (a `-wal` beside it is read, never changed). Image files are only copied out of its metadata folder.
 
-read_jellyfin -> plan_import (a dry-run report, no writes) -> apply_import (copy images, write `meta.json`, update titles and
-empty published dates in ONE transaction after a ledger backup, log ONE `podcast.import` event). Everything is injectable
-(paths, connection, backup callable), so tests need neither a server nor the environment. No network.
+It goes in three steps:
 
-Art lives in `<art root>/<show folder>/`: show.<ext>, backdrop.<ext>, season-<n>.<ext>, episode-<global index>.<ext>, and the
-sidecar meta.json (version 1). The art root is $CADENCE_PODCAST_ART, else `podcast-art` beside the ledger.
+read_jellyfin -> plan_import (a dry-run report, no writes) -> apply_import (copy images, write `meta.json`, update titles
+and empty published dates in ONE transaction after a ledger backup, log ONE `podcast.import` event).
+
+Everything can be injected (paths, connection, backup callable), so tests need neither a server nor the environment. No
+network.
+
+Art lives in `<art root>/<show folder>/`: show.<ext>, backdrop.<ext>, season-<n>.<ext>, episode-<global index>.<ext> and the
+sidecar meta.json (version 1). The art root is $CADENCE_PODCAST_ART, or `podcast-art` beside the ledger if that isn't set.
 """
 from __future__ import annotations
 

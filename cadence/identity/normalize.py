@@ -1,4 +1,4 @@
-"""Name and title normalisation used for identity matching."""
+"""Name and title normalisation, used for matching identities."""
 from __future__ import annotations
 
 import re

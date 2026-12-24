@@ -1,7 +1,8 @@
-"""What the Trash page shows: the deleted songs that can still be put back, by album, the last deleted first. Read-only.
+"""What the Trash page shows: the deleted songs you can still put back, by album, the last deleted first. It only reads.
 
-It reads the ledger, so the page also opens while `cadence serve` is away; deleting, putting back and emptying are serve's
-work (app.py forwards them). What each entry was comes from the snapshot taken when it was deleted (ledger/trash.py)."""
+It reads the ledger, so the page also opens while `cadence serve` is away. Deleting, putting back and emptying are serve's
+job (app.py forwards them). What each entry was comes from the snapshot taken when it was deleted (ledger/trash.py).
+"""
 from __future__ import annotations
 
 import json

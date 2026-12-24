@@ -1,32 +1,34 @@
 """An artist's discography from three providers: Tidal, MusicBrainz and YouTube Music (phase 3 of the Add rework).
 
-Tidal stays the source of files and track ids (`catalog.sync`). MusicBrainz and YouTube Music fill in what Tidal lacks:
+Tidal is still where the files and track ids come from (`catalog.sync`). MusicBrainz and YouTube Music fill in what Tidal
+is missing. Here's how:
 
-1. Pin the artist on each provider (`pin`). The id the ledger already has wins. Otherwise an exact-name search: one
-   hit is taken unless the ledger has Tidal albums and that hit shares none of them; several hits are told apart by
-   how many base album titles each shares with Tidal (at least MIN_OVERLAP, and more than the runner-up). Anything
-   else is left "ambiguous" with its candidates, for the owner to choose.
-2. Read the listings: MusicBrainz's official releases folded into release groups (with barcodes and track counts),
-   YouTube Music's albums, EPs and singles. Release groups whose secondary types are interviews, spoken word, audio
-   books or audio drama are left out.
-3. Merge (`merge`, pure). A listing joins a release the ledger already has when, in this order:
-     barcode   one of its barcodes is the release's Tidal UPC (leading zeros ignored);
+1. Pin the artist on each provider (`pin`). If the ledger already has an id, it wins. Otherwise it's an exact-name search.
+   One hit is taken, unless the ledger has Tidal albums and that hit shares none of them. Several hits are told apart by
+   how many base album titles each shares with Tidal (at least MIN_OVERLAP, and more than the runner-up). Anything else is
+   left "ambiguous" with its candidates, for you to choose.
+2. Read the listings: MusicBrainz's official releases folded into release groups (with barcodes and track counts), and
+   YouTube Music's albums, EPs and singles. Release groups whose secondary types are interviews, spoken word, audio books
+   or audio drama are left out.
+3. Merge (`merge`, pure). A listing joins a release the ledger already has if one of these matches, in this order:
+     barcode   one of its barcodes is the release's Tidal UPC (leading zeros ignored).
      year      the same base title (split_title, so "(Deluxe Edition)" and remaster tags don't split an album), a
-               matching type (album ~ compilation, EP ~ single), first-release years within YEAR_SLACK when both
-               are known, and for an album track counts within TRACK_SLACK when both are known;
+               matching type (album ~ compilation, EP ~ single), first-release years within YEAR_SLACK when both are
+               known, and for an album, track counts within TRACK_SLACK when both are known.
      title     the same base title, the very same type, track counts within TRACK_SLACK, and exactly one such release
-               (a reissue dated years after the original, e.g. a Tidal remaster carrying its reissue date).
-   What joins nothing becomes a new release: MusicBrainz groups each make one, and a YouTube Music album joins one of
-   those (or another YouTube Music album) under the "year" rule, else it makes its own. A new release has no tracks
-   and no Tidal id yet (`available = 0`): its tracklist is read when it is needed.
-4. Write (`apply`): release_source rows (one per provider id), new releases, release.secondary_types, the artist's
-   mbid / ytm_channel_id when they were empty, and one artist_source row per provider. Never deletes anything.
-5. After a later Tidal sync (`fold_into_tidal`), a release made here from MusicBrainz / YouTube Music alone that Tidal
-   now lists too hands its provider rows to Tidal's release and is hidden, so the album is not listed twice.
+               (this covers a reissue dated years after the original, like a Tidal remaster carrying its reissue date).
+   Whatever joins nothing becomes a new release. Each MusicBrainz group makes one. A YouTube Music album joins one of
+   those (or another YouTube Music album) under the "year" rule, or else makes its own. A new release has no tracks and
+   no Tidal id yet (`available = 0`). Its tracklist gets read when it's needed.
+4. Write (`apply`): release_source rows (one per provider id), new releases, release.secondary_types, the artist's mbid /
+   ytm_channel_id if they were empty, and one artist_source row per provider. It never deletes anything.
+5. After a later Tidal sync (`fold_into_tidal`), Tidal might now list a release that was made here from MusicBrainz /
+   YouTube Music alone. That release hands its provider rows to Tidal's and is hidden, so you don't see the album twice.
 
-A dry run (`plan_artist` without `apply`) writes nothing at all: the clients are built without the ledger, so not even
-their response cache is written, and the ledger can be opened read-only. Provider text is untrusted and only ever
-stored as data or printed."""
+A dry run (`plan_artist` without `apply`) writes nothing at all. The clients are built without the ledger, so not even
+their response cache gets written, and the ledger can be opened read-only. Provider text is untrusted and is only ever
+stored as data or printed.
+"""
 from __future__ import annotations
 
 import json

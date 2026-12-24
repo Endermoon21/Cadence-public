@@ -1,12 +1,13 @@
-"""What the owner plays: the most played artists of the last year, from every place that knows. Read-only.
+"""What you play: your most played artists of the last year, from every place that knows. It only reads.
 
   ListenBrainz     CADENCE_LISTENBRAINZ_TOKEN (sources/listenbrainz.py)
   Music Assistant  CADENCE_MA_URL, CADENCE_MA_TOKEN: its own listening statistics, for the user the token belongs to
   Jellyfin         CADENCE_JELLYFIN_URL, CADENCE_JELLYFIN_TOKEN: play counts of songs. An API key belongs to no user, so
-                   with several users CADENCE_JELLYFIN_USER names the one whose plays count
+                   with several users, CADENCE_JELLYFIN_USER says whose plays count
 
-The same play is often in two of them (Music Assistant sends its plays to ListenBrainz), so counts are never added up:
-an artist's plays are the highest count any one place has. A place that fails is a note, not an error."""
+The same play is often in two of them (Music Assistant sends its plays to ListenBrainz), so counts are never added up.
+An artist's plays are the highest count any one place has. If a place fails, you get a note, not an error.
+"""
 from __future__ import annotations
 
 import os

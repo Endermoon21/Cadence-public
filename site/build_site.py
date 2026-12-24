@@ -256,12 +256,44 @@ def write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+LIST_ITEM = re.compile(r"(?:[-*]|\d+\.) ")
+
+
+def inline_md(text: str) -> str:
+    """Docstring prose as Markdown: keep <id> and __main__ from being read as HTML or bold."""
+    parts = re.split(r"(`[^`]*`)", text)
+    parts[::2] = [p.replace("<", "&lt;").replace("__", "\\_\\_") for p in parts[::2]]
+    return "".join(parts)
+
+
+def notes_md(text: str) -> str:
+    """Un-wrap a docstring's paragraphs and lists. Lined-up tables stay as they are, in a code block."""
+    out = []
+    for block in re.split(r"\n\s*\n", text):
+        lines = block.split("\n")
+        stripped = [line.strip() for line in lines]
+        aligned = any("  " in s or len(line) - len(line.lstrip()) >= 7 for s, line in zip(stripped, lines))
+        if LIST_ITEM.match(stripped[0]) and not aligned:
+            items: list[str] = []
+            for s in stripped:
+                if LIST_ITEM.match(s):
+                    items.append(s)
+                else:
+                    items[-1] += " " + s
+            out.append("\n".join(inline_md(i) for i in items))
+        elif aligned or any(line.startswith("  ") for line in lines):
+            out.append("```text\n" + block + "\n```")
+        else:
+            out.append(inline_md(" ".join(stripped)))
+    return "\n\n".join(out)
+
+
 def module_page(m: dict, mods: dict, used_by: dict) -> str:
     first = m["doc"].split("\n\n")[0].replace("\n", " ").strip() if m["doc"] else ""
     fm = ["---", f"title: {yaml_str(m['id'] if m['id'] != 'cadence' else 'cadence (package root)')}",
           f"description: {yaml_str(first[:200])}" if first else "description: \"\"",
           f"tags: [module, {m['pkg']}]", "---", ""]
-    body = [first or "_No module docstring._", ""]
+    body = [inline_md(first) or "_No module docstring._", ""]
     body.append(f"| | |\n|---|---|\n| Source | [`{m['path']}`]({BLOB}{m['path']}) |\n| Package | `{m['pkg']}` |\n| Lines of code | {m['loc']:,} |\n")
     uses = sorted(m["imports"])
     if uses:
@@ -272,9 +304,9 @@ def module_page(m: dict, mods: dict, used_by: dict) -> str:
     if m["defs"]:
         shown = m["defs"][:24]
         body += ["## Public names", "", ", ".join(f"`{d}`" for d in shown) + (f" and {len(m['defs']) - 24} more" if len(m["defs"]) > 24 else ""), ""]
-    rest = m["doc"][len(m["doc"].split("\n\n")[0]):].strip() if m["doc"] else ""
+    rest = m["doc"][len(m["doc"].split("\n\n")[0]):].strip("\n") if m["doc"] else ""
     if rest:
-        body += ["## Notes from the docstring", "", rest, ""]
+        body += ["## Notes from the docstring", "", notes_md(rest), ""]
     return "\n".join(fm + body)
 
 

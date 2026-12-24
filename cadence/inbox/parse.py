@@ -1,8 +1,9 @@
-"""Turn a spoken or typed request ("get the new Will Paquin album") into a fetch scope.
+"""Turns a spoken or typed request ("get the new Will Paquin album") into a fetch scope.
 
-Deterministic on purpose: the artist must be one the ledger knows (by name or alias), and the album one of that artist's
-releases in the ledger. Anything it cannot pin down is an error with a reason, never a guess. The scope it returns is
-only ever planned as a dry run; fetching needs the owner's approval of that plan."""
+It's deterministic on purpose. The artist has to be one the ledger knows (by name or alias), and the album has to be one of
+that artist's releases in the ledger. Anything it can't pin down is an error with a reason, never a guess. The scope it
+returns is only ever planned as a dry run, and fetching needs your approval of that plan.
+"""
 from __future__ import annotations
 
 import re

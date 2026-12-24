@@ -1,16 +1,21 @@
-"""An artist's ids on every platform: Tidal, YouTube Music and MusicBrainz, recorded when the artist is added.
+"""An artist's ids on every platform (Tidal, YouTube Music and MusicBrainz), recorded when you add the artist.
 
-An artist created from an album one platform listed (a YouTube Music album, a Tidal release) used to carry only that
-platform's id, so Tidal-only commands skipped it for good (Led Zeppelin) and the other catalogues were never joined.
-`match_platforms` asks the platforms the artist still lacks, after the add is committed, and never writes a guess:
+This fixes a real problem. An artist created from an album that one platform listed (a YouTube Music album, a Tidal
+release) used to only have that platform's id. So Tidal-only commands skipped it for good (Led Zeppelin), and the other
+catalogues were never joined up.
 
-  * Tidal: an exact-name artist that has an album the ledger holds (a namesake with none is not this artist: 'ambiguous'),
-    only for an artist this add CREATED and that has no trusted Tidal id (an existing 'none' can be the owner's choice);
-  * YouTube Music: discography.ytm_pin (exact name), accepted only with a shared album (otherwise 'ambiguous');
-  * MusicBrainz: artistid.identify (the name or an alias IS exactly the name; two exact artists is ambiguous).
+`match_platforms` asks the platforms the artist still lacks, after the add is committed. It never writes a guess:
 
-Every step fails soft: a paused gate or a provider down is a warning, the artist is kept as it is and a later run
-(`cadence artist match`) can finish it. Each step commits by itself. Providers' text is untrusted: it is only stored."""
+  * Tidal: an artist with the exact name that has an album the ledger holds. A namesake with none isn't this artist
+    ('ambiguous'). It only does this for an artist this add CREATED that has no trusted Tidal id (an existing 'none' can
+    be your own choice).
+  * YouTube Music: discography.ytm_pin (exact name), only accepted with a shared album (otherwise 'ambiguous').
+  * MusicBrainz: artistid.identify (the name or an alias IS exactly the name, and two exact artists means ambiguous).
+
+Every step fails soft. If the gate is paused or a provider is down, you get a warning, the artist stays as it is, and a
+later run (`cadence artist match`) can finish it. Each step commits by itself. Text from providers is untrusted, so it's
+only ever stored.
+"""
 from __future__ import annotations
 
 import json

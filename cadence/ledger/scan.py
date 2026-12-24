@@ -1,12 +1,14 @@
-"""`cadence scan`: bring the ledger up to date with the library folder. Only reads the library.
+"""`cadence scan`: brings the ledger up to date with your library folder. It only reads the library.
 
-Files Cadence placed itself are recorded as it places them; this picks up everything else: files added by hand or
-by another tool, files whose tags or audio were replaced (size or mtime changed), and files that are gone. A file
-whose size and mtime match its row is not opened again, so a scan of an unchanged library is only a directory walk.
-New and changed files are read with mutagen (the same facts the original m1/scan_library.py collected) and upserted
-through the legacy importer, then the new ones are linked to recordings. Rows of files that are gone are reported;
-they are removed from the ledger only with forget_missing (the files themselves are never touched, they are already
-gone).
+Files Cadence placed itself are recorded as it places them. This picks up everything else: files you added by hand or with
+another tool, files whose tags or audio were replaced (size or mtime changed), and files that are gone.
+
+A file whose size and mtime match its row isn't opened again, so scanning a library that hasn't changed is just a walk
+through the folders. New and changed files are read with mutagen (the same facts the original m1/scan_library.py collected),
+upserted through the legacy importer, and then the new ones are linked to recordings.
+
+Rows of files that are gone get reported. They're only removed from the ledger with forget_missing (the files themselves are
+never touched, they're already gone).
 """
 from __future__ import annotations
 

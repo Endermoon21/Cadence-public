@@ -1,9 +1,10 @@
-"""Releases wanted before they are out: "Get it that day" on the New releases page.
+"""Releases you want before they're out: "Get it that day" on the New releases page.
 
-The tap is the approval, so nothing is asked again on the day. `due` names what `serve` should download now: from the
-release date on, and again every RETRY_HOURS while songs are missing (a release can reach Tidal or Soulseek hours late),
-TRIES_MAX times at most. `ended` writes down how a try went: a release that is all here leaves the table, one that never
-came stays with a note, so the page can say so. A date that moves simply moves the day; nothing is due before it."""
+The tap is the approval, so you aren't asked again on the day. `due` names what `serve` should download now: from the release
+date on, and again every RETRY_HOURS while songs are missing (a release can reach Tidal or Soulseek hours late), TRIES_MAX
+times at most. `ended` writes down how a try went. A release that's all here leaves the table. One that never came stays with
+a note, so the page can say so. If the date moves, the day moves with it, and nothing is due before it.
+"""
 from __future__ import annotations
 
 import sqlite3

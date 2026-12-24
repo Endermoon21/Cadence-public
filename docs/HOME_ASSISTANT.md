@@ -1,18 +1,18 @@
 # Voice requests: Home Assistant -> Cadence -> ntfy -> approve
 
-"Hey, get the new Will Paquin album" ends as a notification on your phone:
+You say "Hey, get the new Will Paquin album" and you get a notification on your phone:
 
 > **Fetch Wonderful Life?**
 > Wonderful Life by Will Paquin: 11 track(s) to fetch from 1 release(s): Wonderful Life (11). Dry run: nothing is
 > downloaded until you approve.
 > [Approve] [Reject]
 
-Nothing is fetched until you tap **Approve**. The tap fetches exactly the tracks in that notification (lossless rules,
-fallbacks and the fake-FLAC check as usual), then a second notification says how it went.
+Nothing is fetched until you tap **Approve**. When you do, it fetches exactly the tracks in that notification, with the
+usual lossless rules, fallbacks and fake-FLAC check. Then a second notification tells you how it went.
 
 ## What Cadence understands
 
-The artist must be in the ledger and matched to Tidal (or named by an alias). Examples:
+The artist has to be in the ledger and matched to Tidal (or named by an alias). For example:
 
 | Say | Plans |
 |---|---|
@@ -22,13 +22,13 @@ The artist must be in the ledger and matched to Tidal (or named by an alias). Ex
 | get the rest of Neil Young | missing tracks of releases you already own some of (scope partial) |
 | download everything by Neil Young | every unowned track (scope all) |
 
-"New" means newest **in the ledger**: run `cadence sync-catalog --artist "Will Paquin"` (or a scheduled sync) for an
-album released since the last sync. Anything Cadence cannot pin down comes back as "Cadence didn't catch that" with the
-reason; it never guesses.
+"New" means newest **in the ledger**. So if an album came out after your last sync, run
+`cadence sync-catalog --artist "Will Paquin"` first (or let a scheduled sync do it). If Cadence can't pin something down,
+you get "Cadence didn't catch that" and the reason. It never guesses.
 
 ## 1. Run the endpoint
 
-Environment (secrets go in env files, never in the repo):
+These are the settings it reads. Secrets go in env files, never in the repo.
 
 | Variable | Meaning |
 |---|---|
@@ -42,10 +42,10 @@ Environment (secrets go in env files, never in the repo):
 cadence serve --bind <LAN or Tailscale address> --port 8765
 ```
 
-Use a private ntfy topic (or your own ntfy server with an access token): the Approve button carries a single-use token
-that approves only that request, within 24 hours. Cadence stores only its hash.
+Use a private ntfy topic, or your own ntfy server with an access token. The reason is that the Approve button carries a
+token. It only works once, only for that request, and only for 24 hours. Cadence stores just its hash.
 
-Without ntfy, approve at the command line: `cadence requests` lists requests, `cadence requests --approve ID` fetches.
+No ntfy? Approve from the command line. `cadence requests` lists the requests and `cadence requests --approve ID` fetches.
 
 ## 2. Home Assistant
 
@@ -86,7 +86,7 @@ lists:
     wildcard: true
 ```
 
-If "get ..." collides with another of your sentences, keep only the "cadence ..." form.
+If "get ..." clashes with another sentence you have, just keep the "cadence ..." one.
 
 ## 3. Try it without voice
 
@@ -96,4 +96,4 @@ curl -s -X POST http://<cadence-host>:8765/api/requests \
   -d '{"text": "get the new Will Paquin album"}'
 ```
 
-or `cadence request "get the new Will Paquin album"` (add `--no-notify` to just see the plan).
+Or run `cadence request "get the new Will Paquin album"`. Add `--no-notify` if you only want to see the plan.

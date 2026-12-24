@@ -1,1 +1,1 @@
-"""Read-only audits over the files on disk."""
+"""Checks on the files on disk that only read them."""
