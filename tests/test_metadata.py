@@ -546,3 +546,16 @@ def test_audit_folders_counts_a_folder_as_covered_when_any_file_has_art_not_just
     assert f == {"art": True}
     row = metadata.audit_folders(conn, lib)[0]
     assert row["embedded_art"] is True and row["year"] == ""
+
+
+@needs_ffmpeg
+def test_cli_fill_falls_back_to_the_ledgers_tidal_cover_when_musicbrainz_has_no_match(env, capsys, monkeypatch):
+    from cadence.catalog import onadd
+    conn = db.connect(env / "c.db")
+    db.migrate(conn)
+    lib, aid, rid = seed_library(env, conn)
+    conn.close()
+    monkeypatch.setattr(MusicBrainz, "search_releases", lambda self, q, **kw: [])          # MusicBrainz does not know it
+    monkeypatch.setattr(onadd, "tidal_cover", lambda conn, opener=None: lambda folder: JPEG)
+    assert cli.main(["metadata", "fill", "--library", str(lib), "--no-ledger"]) == 0
+    assert "would cover.jpg from Tidal" in capsys.readouterr().out

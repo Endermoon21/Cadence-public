@@ -767,7 +767,7 @@ def cmd_metadata_fill(args, conn) -> int:
     """`metadata fill`: covers from the Cover Art Archive, and with --tags / --embed year, genre and pictures in the files,
     for albums that lack them. Dry run unless --execute (which backs up the ledger first)."""
     import urllib.error
-    from cadence.catalog import metadata
+    from cadence.catalog import metadata, onadd
     from cadence.sources.coverart import CoverArt
     library = args.library or os.environ.get("CADENCE_LIBRARY")
     if not library or not Path(library).is_dir():
@@ -794,6 +794,7 @@ def cmd_metadata_fill(args, conn) -> int:
     # a dry run builds the MusicBrainz client without the ledger, so not even its response cache is written
     mb = MusicBrainz(conn if args.execute else None)
     caa = CoverArt()
+    fallback = onadd.tidal_cover(conn)     # the ledger's Tidal cover, for albums the archive has nothing for
     tally: Counter = Counter()
     print(f"metadata fill{'' if args.execute else ' (dry run)'}: {len(todo)} folder(s) to check"
           + (f", stopping after {args.limit} that need MusicBrainz" if args.limit else "") + " "
@@ -809,7 +810,7 @@ def cmd_metadata_fill(args, conn) -> int:
             try:
                 for attempt in range(MB_BUSY_RETRIES + 1):
                     try:
-                        p = metadata.plan_folder(conn, lib, f, opts, mb, caa)
+                        p = metadata.plan_folder(conn, lib, f, opts, mb, caa, fallback)
                         break
                     except urllib.error.HTTPError as exc:       # 503 / 429 after the client's own retries: MusicBrainz is busy
                         if exc.code not in (429, 502, 503, 504) or attempt == MB_BUSY_RETRIES:
@@ -3686,7 +3687,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--artist", metavar="NAME", help="only this artist's folders (with a library)")
     s.add_argument("--csv", metavar="FILE", help="write one row per folder (needs the library); refuses to replace a file")
     s.set_defaults(fn=cmd_metadata_audit)
-    s = meta.add_parser("fill", help="fill the gaps from MusicBrainz and the Cover Art Archive (network; dry run unless "
+    s = meta.add_parser("fill", help="fill the gaps from MusicBrainz, the Cover Art Archive and the ledger's Tidal covers (network; dry run unless "
                         "--execute). Never changes a tag, picture or date that is already there")
     s.add_argument("--library", metavar="DIR", help="default: $CADENCE_LIBRARY")
     s.add_argument("--artist", metavar="NAME", help="only this artist")
