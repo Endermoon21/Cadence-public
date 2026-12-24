@@ -76,8 +76,16 @@
   function minis(only) {
     const most = Math.max(1, ...AL.map(s => s.sec)); let room = 0; for (const s of AL) { room = s.mini.parentNode.clientWidth; if (room) break; } if (!room) return;
     for (const s of AL) {
-      if (only && s !== only) continue; const own = s.wide && s.wide.c, c = s.mini, bars = Math.max(6, Math.round(room * Math.sqrt(s.sec / most) / 2)), n = s.eps.length, H = 36, im = Look.print(s.tex, 0); c.width = bars * 2; c.height = H; c.style.width = bars * 2 + 'px'; const x = c.getContext('2d'); x.imageSmoothingEnabled = !!own; if (!n) continue;
-      for (let i = 0; i < bars; i++) { const a = Math.floor(i * n / bars), z = Math.max(a + 1, Math.floor((i + 1) * n / bars)); let v = 0; for (let j = a; j < z; j++) v += s.eps[j].sec; const h = Math.max(1, Math.round(v / (z - a) / s.top * H / 2)); if (own) x.drawImage(own, i / bars * own.width, own.height * (.5 - h / H), own.width / bars, own.height * h * 2 / H, i * 2, H / 2 - h, bars < 40 ? 1 : 2, h * 2); else x.drawImage(im, i / bars * (N - 1), N / 2 - h * 1.6, 1, h * 3.2, i * 2, H / 2 - h, bars < 40 ? 1 : 2, h * 2); }
+      if (only && s !== only) continue; const c = s.mini, bars = Math.max(6, Math.round(room * Math.sqrt(s.sec / most) / 2)), n = s.eps.length, own = s.wide && s.wide.c;
+      // a wide picture keeps its shape: the row grows to fit it, and z (row pixels per picture pixel) is the same both ways
+      const W = bars * 2, H = own ? clamp(Math.round(W * own.height / own.width), 36, 80) : 36, k = own ? Math.min(2, Math.ceil(devicePixelRatio || 1)) : 1;
+      c.width = W * k; c.height = H * k; c.style.width = W + 'px'; c.style.height = H + 'px'; const x = c.getContext('2d'); x.scale(k, k); x.imageSmoothingEnabled = false; if (!n) continue;
+      const z = own ? Math.max(W / own.width, H / own.height) : 0, left = own ? (own.width - W / z) / 2 : 0, mid = own ? own.height / 2 : 0, im = own ? null : Look.print(s.tex, 0);
+      if (own) { x.globalAlpha = .1; x.drawImage(own, left, mid - H / 2 / z, W / z, H / z, 0, 0, W, H); x.globalAlpha = 1; }
+      for (let i = 0; i < bars; i++) {
+        const a = Math.floor(i * n / bars), to = Math.max(a + 1, Math.floor((i + 1) * n / bars)); let v = 0; for (let j = a; j < to; j++) v += s.eps[j].sec; const h = Math.max(1, Math.round(v / (to - a) / s.top * H / 2)), w = bars < 40 ? 1 : 2;
+        if (own) x.drawImage(own, left + i * 2 / z, mid - h / z, w / z, h * 2 / z, i * 2, H / 2 - h, w, h * 2); else x.drawImage(im, i / bars * (N - 1), N / 2 - h * 1.6, 1, h * 3.2, i * 2, H / 2 - h, w, h * 2);
+      }
     }
   }
 
