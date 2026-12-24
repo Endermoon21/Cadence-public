@@ -11,28 +11,34 @@
 #   auto-update.sh --pause | --resume
 #
 # What one pass does:
-#   1 stops if paused, or if main is the commit that is already live (or was already looked at);
-#   2 stops unless the live commit is in main's history (someone deployed another branch by hand: it will not
+#   1 stops if paused;
+#   2 fetches `main` and `green` from GitHub (git over ssh, with a read-only deploy key, run in a throw-away git
+#     container). `green` is a branch the CI workflow moves to a commit only after its tests passed, so this script
+#     never sees an untested commit; if `green` is already what is live, it stops;
+#   3 stops unless the live commit is in green's history (someone deployed another branch by hand: it will not
 #     overwrite that, it tells you);
-#   3 waits for the `tests` workflow on that commit to pass (red: it tells you once and does not deploy);
-#   4 downloads the commit and hands it to apply-release.sh --auto --apply, which runs every check, and then the usual
-#     backup, swap, migrate, health wait and automatic rollback. It deploys by itself only a release that is safe to
-#     ship unattended. It holds, and messages you, when the release
+#   4 hands that commit to apply-release.sh --auto --apply, which runs every check, and then the usual backup, swap,
+#     migrate, health wait and automatic rollback. It deploys by itself only a release that is safe to ship
+#     unattended. It holds, and messages you, when the release
 #       - has a database migration, or
 #       - changes Dockerfile, pyproject.toml or deploy/cadence/ (the machinery itself);
 #     it waits when a download is running or another deploy holds the lock, and does nothing for a release that
-#     changes no code that runs on Unraid (docs, tests, the Mac scripts).
+#     changes no code that runs on Unraid (docs, tests, the Mac scripts);
 #   5 a release that fails its checks, or fails to come up (and is rolled back), is remembered and not retried;
-#     the next commit on main gets a fresh try.
+#     the next green commit gets a fresh try;
+#   6 if main has been ahead of green for 45 minutes, the tests did not pass: it tells you once.
 # A manual `deploy.sh --rollback` pauses it, so it cannot put back what you just took out: `--resume` when you are ready.
 #
 # Setup, once (docs/DEPLOY.md, "Deploying without the Mac"):
-#   $APPDATA/deploy.env, chmod 600:   CADENCE_DEPLOY_TOKEN=...   a fine-grained read-only token for the repository
-#                                                                (Contents, Actions, Metadata: read)
-#                                     CADENCE_DEPLOY_REPO=Endermoon21/cadence   (the default), CADENCE_DEPLOY_BRANCH=main,
-#                                     CADENCE_DEPLOY_WORKFLOW=tests              (the defaults)
+#   1 ssh-keygen -t ed25519 -N "" -f $APPDATA/secrets/deploy_key      (chmod 600), then paste deploy_key.pub into the
+#     repository's Settings > Deploy keys, WITHOUT "Allow write access". That key can read this one repository, and
+#     do nothing else.
+#   2 optional $APPDATA/deploy.env:  CADENCE_DEPLOY_REMOTE=git@github.com:Endermoon21/cadence.git (the default)
+#                                    CADENCE_DEPLOY_KEY=$APPDATA/secrets/deploy_key              (the default)
+#                                    CADENCE_DEPLOY_RED_AFTER_MIN=45   CADENCE_GIT_IMAGE=alpine/git
 #   Messages go to the ntfy topic in cadence.env (CADENCE_NTFY_URL, CADENCE_NTFY_TOPIC), when it has one.
-#   State is in $APPDATA/.deploy/auto/: paused, seen, awaiting, rejected, notified, last-run.log.
+#   State is in $APPDATA/.deploy/auto/: repo.git (a copy of the history), paused, seen, awaiting, rejected, notified,
+#   known_hosts, last-run.log.
 #
 # The whole body is one function, so that a release that overwrites this very file while it runs cannot confuse bash.
 set -uo pipefail
@@ -85,46 +91,57 @@ esac
 exec 8> "$AUTO/lock"
 flock -n 8 || { log "another pass is running; nothing to do"; return 0; }
 
-TOKEN=$(conf CADENCE_DEPLOY_TOKEN)
-REPO=$(conf CADENCE_DEPLOY_REPO); REPO=${REPO:-Endermoon21/cadence}
-BRANCH=$(conf CADENCE_DEPLOY_BRANCH); BRANCH=${BRANCH:-main}
-WORKFLOW=$(conf CADENCE_DEPLOY_WORKFLOW); WORKFLOW=${WORKFLOW:-tests}
-[ -f "$CONF" ] || { log "no $CONF: nothing is set up yet (docs/DEPLOY.md, 'Deploying without the Mac')"; return 1; }
-[ "$(stat -c %a "$CONF")" = 600 ] || { log "$CONF must be chmod 600"; return 1; }
-[ -n "$TOKEN" ] || { log "CADENCE_DEPLOY_TOKEN is empty in $CONF"; return 1; }
-export CADENCE_DEPLOY_TOKEN=$TOKEN
+REMOTE=$(conf CADENCE_DEPLOY_REMOTE); REMOTE=${REMOTE:-git@github.com:Endermoon21/cadence.git}
+KEY=$(conf CADENCE_DEPLOY_KEY); KEY=${KEY:-$APPDATA/secrets/deploy_key}
+RED_AFTER=$(conf CADENCE_DEPLOY_RED_AFTER_MIN); RED_AFTER=${RED_AFTER:-45}
+GIT_IMAGE=$(conf CADENCE_GIT_IMAGE); GIT_IMAGE=${GIT_IMAGE:-alpine/git}
+[ -f "$KEY" ] || { log "no deploy key at $KEY: nothing is set up yet (docs/DEPLOY.md, 'Deploying without the Mac')"; return 1; }
+[ "$(stat -c %a "$KEY")" = 600 ] || { log "$KEY must be chmod 600"; return 1; }
 export CADENCE_NTFY_URL; CADENCE_NTFY_URL=$(envv CADENCE_NTFY_URL)
 export CADENCE_NTFY_TOPIC; CADENCE_NTFY_TOPIC=$(envv CADENCE_NTFY_TOPIC)
 export CADENCE_NTFY_TOKEN; CADENCE_NTFY_TOKEN=$(envv CADENCE_NTFY_TOKEN)
 
-# the helper is copied first: a release may replace the one in deploy/cadence while this pass is still running
-cp -f "$(dirname "$0")/auto-update-github.py" "$AUTO/github.py" 2>/dev/null ||
-  cp -f "$APPDATA/deploy/cadence/auto-update-github.py" "$AUTO/github.py" || { log "auto-update-github.py is missing"; return 1; }
-helper() {  # the helper runs in the Cadence image: Unraid has no python
-  docker run --rm --entrypoint "" -e HOME=/tmp -e CADENCE_DEPLOY_TOKEN -e CADENCE_GITHUB_API \
-    -e CADENCE_NTFY_URL -e CADENCE_NTFY_TOPIC -e CADENCE_NTFY_TOKEN -v "$AUTO:/auto" "$IMAGE" python3 /auto/github.py "$@"
+# the notify helper is copied first: a release may replace the one in deploy/cadence while this pass is still running
+cp -f "$(dirname "$0")/auto-update-notify.py" "$AUTO/notify.py" 2>/dev/null ||
+  cp -f "$APPDATA/deploy/cadence/auto-update-notify.py" "$AUTO/notify.py" || { log "auto-update-notify.py is missing"; return 1; }
+
+# Unraid has neither git nor python, so both run in throw-away containers
+gitc() {
+  docker run --rm --entrypoint "" -e HOME=/tmp \
+    -e GIT_SSH_COMMAND="ssh -i /key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/auto/known_hosts" \
+    -v "$KEY:/key:ro" -v "$AUTO:/auto" "$GIT_IMAGE" git -c safe.directory='*' -C /auto/repo.git "$@"
 }
-field() { sed -n "s/^$1=//p" | head -1; }
+helper_notify() {
+  docker run --rm --entrypoint "" -e HOME=/tmp -e CADENCE_NTFY_URL -e CADENCE_NTFY_TOPIC -e CADENCE_NTFY_TOKEN \
+    -v "$AUTO:/auto" "$IMAGE" python3 /auto/notify.py "$@"
+}
+sync_repo() {  # copy main and green from GitHub into $AUTO/repo.git (the whole history: it is small)
+  [ -d "$AUTO/repo.git" ] || docker run --rm --entrypoint "" -v "$AUTO:/auto" "$GIT_IMAGE" git init -q --bare /auto/repo.git >/dev/null || return 1
+  gitc fetch -q --no-tags "$REMOTE" '+refs/heads/main:refs/heads/main' >&2 || return 1
+  gitc fetch -q --no-tags "$REMOTE" '+refs/heads/green:refs/heads/green' >&2 || GREEN_MISSING=1
+  return 0
+}
+rev() { gitc rev-parse --verify -q "$1^{commit}" 2>/dev/null; }
 
 notify() {  # notify KIND SHA TITLE MESSAGE [priority]: each kind of message about a commit is sent once
   [ "$DRY" = 1 ] && { log "(would tell you: $3: $4)"; return 0; }
   grep -qxF "$2:$1" "$AUTO/notified" 2>/dev/null && return 0
   echo "$2:$1" >> "$AUTO/notified"
-  helper notify --title "$3" --message "$4" --priority "${5:-default}" >/dev/null 2>&1 || true
+  helper_notify --title "$3" --message "$4" --priority "${5:-default}" >/dev/null 2>&1 || true
 }
 remember() {  # remember FILE LINE (not in a dry run)
   [ "$DRY" = 1 ] || echo "$2" >> "$AUTO/$1"
 }
 
-# fetch SHA: the commit's files into $STAGE (git archive's content), or return 1
+# fetch SHA: the commit's files into $STAGE (what `git archive` gives), or return 1
 fetch() {
-  local sha=$1 tgz
-  tgz="$AUTO/$sha.tgz"
+  local sha=$1 tar
+  tar="$AUTO/$sha.tar"
   STAGE="$STATE/stage-auto-$(short "$sha")"
-  rm -rf "$STAGE" "$tgz"; mkdir -p "$STAGE"
-  helper download --repo "$REPO" --sha "$sha" --out "/auto/$sha.tgz" >/dev/null || { log "could not download $(short "$sha")"; return 1; }
-  tar xzf "$tgz" -C "$STAGE" --strip-components=1 || { log "the download of $(short "$sha") is not a usable archive"; rm -rf "$STAGE" "$tgz"; return 1; }
-  rm -f "$tgz"
+  rm -rf "$STAGE" "$tar"; mkdir -p "$STAGE"
+  gitc archive --format=tar "$sha" > "$tar" || { log "could not export $(short "$sha") from the copy of the repository"; rm -rf "$STAGE" "$tar"; return 1; }
+  tar xf "$tar" -C "$STAGE" || { log "the export of $(short "$sha") is not a usable archive"; rm -rf "$STAGE" "$tar"; return 1; }
+  rm -f "$tar"
 }
 
 # release SHA AUTO_FLAG: hand the staged commit to apply-release.sh; sets CODE and WHY
@@ -144,8 +161,8 @@ echo "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$AUTO/last-pass"
 
 # ---------------------------------------------------------------- --retry
 if [ "$MODE" = retry ]; then
-  st=$(helper state --repo "$REPO" --branch "$BRANCH" --live "$LIVE" --workflow "$WORKFLOW") || { log "cannot reach GitHub"; return 1; }
-  head=$(echo "$st" | field head)
+  sync_repo || { log "cannot reach GitHub (see above)"; return 1; }
+  head=$(rev refs/heads/green)
   [ -f "$AUTO/rejected" ] && { grep -v "^$head\b" "$AUTO/rejected" > "$AUTO/rejected.new" || true; mv "$AUTO/rejected.new" "$AUTO/rejected"; }
   sed -i "/^$head:/d" "$AUTO/notified" 2>/dev/null || true
   [ "$(cat "$AUTO/seen" 2>/dev/null)" = "$head" ] && rm -f "$AUTO/seen"
@@ -159,6 +176,7 @@ if [ "$MODE" = approve ]; then
   [ -n "$sha" ] || { log "nothing is waiting for your OK (give a full commit sha to deploy a particular one)"; return 1; }
   [ "${#sha}" = 40 ] || { log "give the full 40-character commit sha"; return 1; }
   log "deploying $(short "$sha") on your say-so"
+  sync_repo || { log "cannot reach GitHub (see above)"; return 1; }
   fetch "$sha" || return 1
   release "$sha" 0
   if [ "$CODE" = 0 ]; then
@@ -175,29 +193,34 @@ fi
 [ -f "$AUTO/paused" ] && { log "paused (auto-update.sh --resume); nothing to do"; return 0; }
 [ -n "$LIVE" ] || { log "no VERSION file: this server was never deployed with deploy.sh, so there is nothing to compare with"; return 1; }
 
-st=$(helper state --repo "$REPO" --branch "$BRANCH" --live "$LIVE" --workflow "$WORKFLOW") || { log "cannot ask GitHub (see above); trying again next time"; return 1; }
-HEAD=$(echo "$st" | field head); REL=$(echo "$st" | field relation); CI=$(echo "$st" | field ci); CID=$(echo "$st" | field ci_detail)
-[ "${#HEAD}" = 40 ] || { log "GitHub gave no usable head commit"; return 1; }
+GREEN_MISSING=0
+sync_repo || { log "cannot reach GitHub (see above); trying again next time"; return 1; }
+MAIN=$(rev refs/heads/main); HEAD=$(rev refs/heads/green)
+[ -n "$HEAD" ] || { log "GitHub has no green branch yet: CI has not marked any commit as tested, so there is nothing to deploy"; return 0; }
+
+# main ahead of green for a while: the tests have not passed on it
+if [ -n "$MAIN" ] && [ "$MAIN" != "$HEAD" ] && ! gitc merge-base --is-ancestor "$MAIN" "$HEAD"; then
+  age=$(( $(date +%s) - $(gitc log -1 --format=%ct "$MAIN") ))
+  if [ "$age" -ge $((RED_AFTER * 60)) ]; then
+    log "main ($(short "$MAIN")) is still not green after $((age / 60)) minutes: its tests did not pass"
+    notify not-green "$MAIN" "Cadence: tests have not passed" "Commit $(short "$MAIN") on main has not gone green after $((age / 60)) minutes, so it is not deployed. Look at the tests on GitHub. A newer commit that passes gets deployed."
+  else
+    log "main ($(short "$MAIN")) is ahead of green: waiting for its tests"
+  fi
+fi
 
 [ "$HEAD" = "$LIVE" ] && { log "up to date ($(short "$HEAD"))"; [ "$DRY" = 1 ] || : > "$AUTO/awaiting"; return 0; }
 [ "$(cat "$AUTO/seen" 2>/dev/null)" = "$HEAD" ] && { log "$(short "$HEAD") changes nothing that runs here; nothing to do"; return 0; }
 in_list rejected "$HEAD" && { log "$(short "$HEAD") was rejected earlier ($(grep "^$HEAD" "$AUTO/rejected" | tail -1 | cut -d' ' -f2- | cut -c1-80)); waiting for a newer commit (--retry to try it again)"; return 0; }
 [ "$(cat "$AUTO/awaiting" 2>/dev/null)" = "$HEAD" ] && { log "$(short "$HEAD") is waiting for your OK (auto-update.sh --approve)"; return 0; }
 
-if [ "$REL" != ahead ]; then
-  log "the live commit $(short "$LIVE") is not in $BRANCH's history (GitHub says: $REL); not touching it"
-  notify not-ahead "$HEAD" "Cadence auto-deploy is holding" "The code live on Unraid ($(short "$LIVE")) is not an ancestor of $BRANCH ($(short "$HEAD")), so something else was deployed by hand. Auto-deploy will not overwrite it. Deploy $BRANCH by hand, or run auto-update.sh --approve $HEAD." high
+if ! gitc merge-base --is-ancestor "$LIVE" "$HEAD"; then
+  log "the live commit $(short "$LIVE") is not in green's history; not touching it"
+  notify not-ahead "$HEAD" "Cadence auto-deploy is holding" "The code live on Unraid ($(short "$LIVE")) is not an ancestor of the tested main ($(short "$HEAD")), so something else was deployed by hand. Auto-deploy will not overwrite it. Deploy main by hand, or run auto-update.sh --approve $HEAD." high
   return 0
 fi
-case "$CI" in
-  success) ;;
-  failure) log "$(short "$HEAD"): $CID; not deploying"
-           notify ci-red "$HEAD" "Cadence: tests are red" "Commit $(short "$HEAD") on $BRANCH failed its tests ($CID), so it was not deployed. A newer commit, or a re-run that passes, gets deployed."
-           return 0 ;;
-  *) log "$(short "$HEAD"): $CID; waiting"; return 0 ;;
-esac
 
-log "main is at $(short "$HEAD"), live is $(short "$LIVE"), tests passed: fetching it"
+log "green is at $(short "$HEAD"), live is $(short "$LIVE"): fetching it"
 fetch "$HEAD" || return 1
 release "$HEAD" 1
 case "$CODE" in
@@ -211,7 +234,7 @@ case "$CODE" in
   5) log "nothing to deploy for $(short "$HEAD") ($WHY)"; [ "$DRY" = 1 ] || echo "$HEAD" > "$AUTO/seen" ;;
   *) log "$(short "$HEAD") was not deployed (exit $CODE): ${WHY:-see $AUTO/last-run.log}"
      remember rejected "$HEAD ${WHY:-exit $CODE}"
-     notify failed "$HEAD" "Cadence deploy failed" "Commit $(short "$HEAD") was not deployed: ${WHY:-see the log on Unraid}. $([ "$CODE" = 1 ] && echo 'It was rolled back: the old code and ledger are running.' || echo 'Nothing was changed.') It will not be retried until main has a newer commit (auto-update.sh --retry to force it)." high ;;
+     notify failed "$HEAD" "Cadence deploy failed" "Commit $(short "$HEAD") was not deployed: ${WHY:-see the log on Unraid}. $([ "$CODE" = 1 ] && echo 'It was rolled back: the old code and ledger are running.' || echo 'Nothing was changed.') It will not be retried until main has a newer green commit (auto-update.sh --retry to force it)." high ;;
 esac
 return 0
 }
