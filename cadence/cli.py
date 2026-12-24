@@ -1772,6 +1772,28 @@ _COUNTS = ("placed", "exists", "conflict", "held_lossy", "no_lossless", "via_fal
            "unrecorded", "missed", "stopped")
 
 
+def _fill_placed(conn, dirs, out=print) -> dict | None:
+    """Cover, year, genre and release date for the album folders a grab just placed (catalog/onadd.py), before the media servers
+    are told. On unless CADENCE_FILL_ON_ADD=0; never fails the run."""
+    from cadence.catalog import onadd
+    library = os.environ.get("CADENCE_LIBRARY")
+    if not dirs or not library or not onadd.enabled():
+        return None
+    try:
+        from cadence.ledger.db import log_event
+        from cadence.sources.coverart import CoverArt
+        res = onadd.fill_placed(conn, library, dirs, mb=MusicBrainz(conn), caa=CoverArt(), out=out)
+        if res["covers"] or res["tags"] or res["ledger"] or res["errors"]:
+            log_event(conn, "album.metadata", ", ".join(sorted(dirs))[:200],
+                      f"Metadata for {res['folders']} album folder(s): {res['covers']} cover(s), {res['tags']} file(s) tagged, "
+                      f"{res['ledger']} ledger change(s)" + (f", {len(res['errors'])} problem(s)" if res["errors"] else ""), res)
+            conn.commit()
+        return res
+    except Exception as exc:
+        out(f"metadata: skipped ({type(exc).__name__}: {str(exc)[:120]})")
+        return None
+
+
 def _announce(conn, dirs, out=print) -> None:
     """Media-server rescans for the album folders a run placed files in (cadence/hooks.py); never fails the run."""
     if dirs:
@@ -2666,6 +2688,7 @@ class AlbumFinder:
             except Exception:
                 pass  # the announcement is a courtesy: Cancelled must reach the caller as Cancelled, not as this failure
             raise
+        summary["metadata"] = _fill_placed(conn, summary.get("placed_dirs"), out=out)
         _announce(conn, summary.get("placed_dirs"), out=out)
         return summary
 
@@ -2717,6 +2740,7 @@ class AlbumFinder:
             except Exception:
                 pass  # the announcement is a courtesy: Cancelled must reach the caller as Cancelled, not as this failure
             raise
+        summary["metadata"] = _fill_placed(conn, summary.get("placed_dirs"), out=out)
         _announce(conn, summary.get("placed_dirs"), out=out)
         return summary
 

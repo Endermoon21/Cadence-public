@@ -127,12 +127,33 @@ def _add_facts(row: dict, h: dict) -> None:
         row["tidal_id"] = h["tidal_id"]
 
 
+ARTIST_ART = 3
+
+
+def _lend_pictures(people: list[dict], albums: list[dict]) -> list[dict]:
+    """Only Tidal has a photo of an artist. An artist no one has a photo of is shown by the covers of their albums that came
+    back in the same answer (the first credited artist counts), the way the page draws a known artist as a record."""
+    by_who: dict[str, list[str]] = {}
+    for a in albums:
+        who = album_key(a["artist"], "")[0]
+        for pic in a.get("art") or ():
+            if pic not in by_who.setdefault(who, []):
+                by_who[who].append(pic)
+    for p in people:
+        if not p.get("art"):
+            lent = by_who.get(norm_artist(p["name"]) or fold(p["name"]))
+            if lent:
+                p["art"] = lent[:ARTIST_ART]
+    return people
+
+
 def merge(kind: str, q: str, by_source: dict[str, list[dict]], artist: str | None = None, limit: int = LIMIT) -> list[dict]:
     """The hits of every source as one ranked list: the same album (or artist) from two sources is one row that names both.
     The display text is the first source's in SOURCE_ORDER (Tidal's spelling, then MusicBrainz's, then YouTube's)."""
     if kind == "all":
-        return (merge("artist", q, {s: [h for h in hs if "name" in h] for s, hs in by_source.items()}, None, limit)
-                + merge("album", q, {s: [h for h in hs if "title" in h] for s, hs in by_source.items()}, None, limit))
+        people = merge("artist", q, {s: [h for h in hs if "name" in h] for s, hs in by_source.items()}, None, limit)
+        albums = merge("album", q, {s: [h for h in hs if "title" in h] for s, hs in by_source.items()}, None, limit)
+        return _lend_pictures(people, albums) + albums
     whole = kind == "releases"        # one artist's: nothing is left out for not sounding like the question
     if whole:
         kind, want = "album", norm_artist(q) or fold(q)
