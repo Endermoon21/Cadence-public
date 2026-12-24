@@ -33,3 +33,24 @@ jobs:
           deploy/install.sh --no-build   # a second run changes nothing and stays healthy
       - if: failure()
         run: docker compose ps -a && docker compose logs --tail 80
+
+  mark-green:
+    # The updater on Unraid (deploy/cadence/auto-update.sh) follows the `green` branch, so it only ever sees a commit
+    # whose tests passed. It reads that branch with a read-only deploy key; nothing else can move it.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [pytest, docker-install]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Move green to this commit, unless main has already moved on
+        run: |
+          git fetch -q origin main
+          if [ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]; then
+            echo "main has moved on; the newer commit's run marks it"
+            exit 0
+          fi
+          git push origin "$GITHUB_SHA:refs/heads/green"

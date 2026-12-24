@@ -65,17 +65,22 @@ Migrations are `cadence/ledger/migrations/NNN_name.sql`, applied in order, once.
 
 ## Deploying without the Mac
 
-You don't have to run `deploy.sh` yourself. Unraid can watch GitHub and deploy `main` on its own. It's the same
+You don't have to run `deploy.sh` yourself. Unraid can watch GitHub and deploy on its own. It's the same
 `apply-release.sh` doing the work, so you get the same checks, the same backup and the same automatic rollback. Only
 the "fetch the release and call it" part moves from the Mac to Unraid.
 
+**How it knows a commit is safe.** When the tests pass on `main`, a CI job (`mark-green` in `.github/workflows/ci.yml`)
+moves a branch called `green` to that commit. Unraid only ever follows `green`, so it never sees a commit whose tests
+failed, and it doesn't need to ask GitHub anything. It just runs `git fetch`.
+
 Every 5 minutes it does this (`deploy/cadence/auto-update.sh`):
 
-1. Asks GitHub for the newest commit on `main`. If that's already live, it stops.
-2. Checks that the live commit is in `main`'s history. If it isn't, someone deployed another branch by hand, and it
+1. Fetches `main` and `green` from GitHub over ssh, with a read-only deploy key. If `green` is what's already live, it
+   stops.
+2. Checks that the live commit is in `green`'s history. If it isn't, someone deployed another branch by hand, and it
    won't overwrite that. It messages you instead.
-3. Waits for the `tests` workflow on that commit to pass. If the tests are red it tells you once and does nothing.
-4. Downloads the commit and hands it to `apply-release.sh --auto --apply`.
+3. Hands the commit to `apply-release.sh --auto --apply`.
+4. If `main` has been ahead of `green` for 45 minutes, the tests didn't pass. It tells you once and does nothing.
 
 ### What it deploys by itself, and what it holds for you
 
@@ -88,7 +93,7 @@ It only ships a release by itself if the release is safe to ship while nobody is
 | changes `Dockerfile`, `pyproject.toml` or `deploy/cadence/` | **held**: that's the machinery itself (or a new dependency) |
 | changes only docs, tests or the Mac scripts | nothing to deploy, so nothing restarts |
 | arrives while a download is running, or another deploy has the lock | waits, and tries again 5 minutes later |
-| fails a check, or doesn't come up healthy | rolled back (code and ledger), you get a message, and it isn't tried again until `main` has a newer commit |
+| fails a check, or doesn't come up healthy | rolled back (code and ledger), you get a message, and it isn't tried again until there's a newer green commit |
 
 When something is held, look at what changed and then say yes in either of two ways:
 
@@ -106,38 +111,44 @@ auto-update.sh --status     # what's live, paused or not, what's waiting for you
 auto-update.sh --pause      # stop deploying (do this before you deploy by hand and don't want it to jump in)
 auto-update.sh --resume
 auto-update.sh --check      # one pass that only runs the checks: changes nothing, sends nothing
-auto-update.sh --retry      # forget that the newest main commit was rejected and try it again
+auto-update.sh --retry      # forget that the newest green commit was rejected and try it again
 ```
 
-A manual `deploy.sh --rollback` pauses it by itself. Otherwise it would see `main` is ahead of what you just rolled
+A manual `deploy.sh --rollback` pauses it by itself. Otherwise it would see `green` is ahead of what you just rolled
 back to, and put the bad release straight back. Run `--resume` when you're ready.
 
 ### Setting it up (once)
 
 1. **Get the script onto Unraid.** The updater ships inside a release, so the first time (and only the first time) you
-   deploy the ordinary way: `deploy/deploy.sh --apply` from a checkout.
-2. **Make a token.** The repo is private, so Unraid needs a key to read it. On GitHub go to Settings, Developer
-   settings, Fine-grained tokens, and make one for **only** `Endermoon21/cadence` with read access to **Contents**,
-   **Actions** and **Metadata**. Nothing else. It can't push, and it can't touch any other repo.
-3. **Put it on Unraid** in `/mnt/cache/appdata/cadence/deploy.env`, and lock the file down:
+   deploy the ordinary way: `deploy/deploy.sh --apply` from a checkout. The `green` branch appears the first time CI
+   passes on `main` after this is merged.
+2. **Make a deploy key on Unraid:**
    ```sh
-   echo 'CADENCE_DEPLOY_TOKEN=github_pat_...' > /mnt/cache/appdata/cadence/deploy.env
-   chmod 600 /mnt/cache/appdata/cadence/deploy.env
+   ssh-keygen -t ed25519 -N "" -C "cadence-unraid-deploy" -f /mnt/cache/appdata/cadence/secrets/deploy_key
+   chmod 600 /mnt/cache/appdata/cadence/secrets/deploy_key
+   cat /mnt/cache/appdata/cadence/secrets/deploy_key.pub
    ```
-   Nothing else is needed (`CADENCE_DEPLOY_REPO`, `CADENCE_DEPLOY_BRANCH` and `CADENCE_DEPLOY_WORKFLOW` default to
-   `Endermoon21/cadence`, `main` and `tests`). The script refuses a file other people can read.
-4. **Try it by hand:** `auto-update.sh --check`. It should say "up to date", or tell you what it would do.
+3. **Add the public key on GitHub:** the repo's Settings, Deploy keys, Add deploy key. Paste the `.pub` line and leave
+   **Allow write access unticked**. That key can read this one repo and do nothing else. It isn't tied to your account
+   and it doesn't expire.
+4. **Try it by hand:** `auto-update.sh --check`. It should say "up to date", or tell you what it would do. The first run
+   pulls the `alpine/git` image (about 40 MB) and asks ssh to trust github.com's key.
 5. **Schedule it.** In User Scripts, add `/mnt/cache/appdata/cadence/deploy/cadence/auto-update.sh` with the custom
    schedule `*/5 * * * *`.
 
+You can change things in `/mnt/cache/appdata/cadence/deploy.env` (all optional): `CADENCE_DEPLOY_REMOTE` (the repo's ssh
+address), `CADENCE_DEPLOY_KEY` (where the key is), `CADENCE_DEPLOY_RED_AFTER_MIN` (45) and `CADENCE_GIT_IMAGE`
+(`alpine/git`).
+
 The messages go to the ntfy topic already in `cadence.env`. If there's no topic, it still works, you just have to look
-at the User Scripts log. Its own state lives in `.deploy/auto/` (`paused`, `awaiting`, `rejected`, `last-run.log`).
+at the User Scripts log. Its own state lives in `.deploy/auto/` (`repo.git`, `paused`, `awaiting`, `rejected`,
+`last-run.log`).
 
 ### What it can't do
 
 * It won't deploy a migration without you. That's on purpose. A migration is the one thing a rollback can't fully undo
   if a lot happens before you notice.
-* It can't deploy while GitHub is down, or while the token has expired. The log says so, and the live code keeps running.
+* It can't deploy while GitHub is down. The log says so, and the live code keeps running.
 * It doesn't touch the Mac scripts, `slskd` or `cadence.env`, same as `deploy.sh`.
 
 ## What is on the server
@@ -153,7 +164,7 @@ at the User Scripts log. Its own state lives in `.deploy/auto/` (`paused`, `awai
     releases/<time>-<sha>/   meta, cadence.db (ledger backup), prev-code.tgz, old/new.manifest, added/removed.list
   .deploy/auto/           the automatic updater's state (paused, awaiting, rejected, last-run.log)
   data/cadence.db         the ledger (never in a release)
-  cadence.env, web.env, deploy.env, secrets/   never in a release
+  cadence.env, web.env, deploy.env, secrets/   never in a release (the deploy key is in secrets/)
 ```
 
 ## What this does not deploy
@@ -170,11 +181,10 @@ prompt. Nothing else is installed.
 
 ## Tests
 
-`tests/test_auto_update.py` runs `auto-update.sh` the same way against a fake GitHub and ntfy (a local HTTP server that
-answers from the test's git repo): a migration is held and `--approve` ships it, a code-only commit goes out by itself,
-red or pending tests wait, a live commit that isn't in `main` is left alone, a busy server waits, a broken release is
-rolled back and not retried, a docs-only commit does nothing, a manual rollback pauses it, and the token never goes to
-the download host.
+`tests/test_auto_update.py` runs `auto-update.sh` the same way against a fake GitHub (a bare git repo with `main` and
+`green` branches) and a fake ntfy: a migration is held and `--approve` ships it, a code-only commit goes out by itself,
+a commit that isn't green is never deployed, a live commit that isn't in `green` is left alone, a busy server waits, a
+broken release is rolled back and not retried, a docs-only commit does nothing, and a manual rollback pauses it.
 
 `tests/test_deploy_release.py` runs the real scripts under bash against a fake Unraid (a temp appdata, a real SQLite
 ledger, a fake `docker` and `ssh`): checks change nothing, apply migrates and swaps, a release that is older than the
