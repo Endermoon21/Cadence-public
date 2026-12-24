@@ -302,7 +302,10 @@ def test_a_failing_sync_is_reported_and_the_artist_stays(site):
     site.adder.cat_factory = broken
     j = wait_job(site, site.s.post(f"{site.base}/add/artist", json={"tidal_id": 1}).json()["job"])
     assert j["state"] == "failed" and "RuntimeError: boom" in j["error"]
-    assert any("add Will Paquin: failed" in m for m in site.logs)
+    deadline = time.monotonic() + 5            # the job says "failed" a moment before its log line is written
+    while not any("add Will Paquin: failed" in m for m in site.logs):
+        assert time.monotonic() < deadline, site.logs
+        time.sleep(0.01)
 
 
 def test_one_add_at_a_time(site):
