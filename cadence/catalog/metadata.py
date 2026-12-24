@@ -1,21 +1,23 @@
-"""Which artists and albums lack metadata or a cover, and filling the gaps from MusicBrainz and the Cover Art Archive.
+"""Finds which artists and albums are missing metadata or a cover, and fills the gaps from MusicBrainz and the Cover Art
+Archive.
 
-The unit is the album folder: the files of one library directory, grouped under the ledger artist that owns most of them,
-and (when the ledger has one) the release they belong to. A folder that mixes several albums (a flat dump) is skipped: no
+The unit is the album folder: the files of one library folder, grouped under the ledger artist that owns most of them, and
+(if the ledger has one) the release they belong to. A folder that mixes several albums (a flat dump) is skipped. No
 picture or tag is ever lent from one album to another.
 
 `audit` and `audit_folders` only read (the ledger, and with a library the first file of each folder). `plan_folder` asks
-MusicBrainz and the Cover Art Archive what a folder with gaps could get and writes nothing; `apply_folder` writes it:
+MusicBrainz and the Cover Art Archive what a folder with gaps could get, and writes nothing. `apply_folder` writes it:
 
-  cover      a cover.jpg (or .png) beside the files, only where the folder has no picture and no file has an embedded one;
-  embed      that picture (or the folder's own) into the files that carry none          (--embed)
+  cover      a cover.jpg (or .png) beside the files, only if the folder has no picture and no file has an embedded one.
+  embed      that picture (or the folder's own) into the files that have none          (--embed)
   year/genre into files whose tag is empty: MusicBrainz's first release date and its most-voted genre   (--tags)
-  ledger     release.release_date when it is NULL, and the MusicBrainz release group as a release_source row.
+  ledger     release.release_date when it's NULL, and the MusicBrainz release group as a release_source row.
 
-Never overwritten: a tag, picture, cover file or release date that is already there. Artist ids (mbid) are NOT written
-here: `cadence artist identify` owns that, because an artist id repoints files. The MusicBrainz match is conservative: the
-artist and the album title must both match exactly (base title, as the rest of Cadence compares), and a search with more
-than one such release group is left alone rather than guessed."""
+It never overwrites a tag, picture, cover file or release date that's already there. Artist ids (mbid) are NOT written
+here. `cadence artist identify` owns that, because an artist id repoints files. The MusicBrainz match is careful: the
+artist and the album title must both match exactly (base title, like the rest of Cadence compares). If a search finds more
+than one release group like that, it's left alone rather than guessed.
+"""
 from __future__ import annotations
 
 import csv

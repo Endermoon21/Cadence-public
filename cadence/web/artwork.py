@@ -1,28 +1,32 @@
-"""Real album art for the web UI: a ~320 px baseline JPEG per release, with the pixel sprite as the fallback.
+"""Real album art for the web UI: a ~320 px baseline JPEG per release, with a pixel sprite as the fallback.
 
-Sources, in order: Tidal's image CDN when the ledger holds the release's image uuid (exact art), then art from the
-files you own for that release (cover.jpg and friends in an album folder, else a picture embedded in a file). Local art
-is only taken from a folder that holds at least half of the release's own files (at least one when the track count is
-unknown), so a flat folder with several albums never lends one release another album's cover.
+It looks in two places, in this order. First, Tidal's image CDN, when the ledger holds the release's image uuid (that's the
+exact art). Second, art from the files you own for that release (cover.jpg and friends in an album folder, or a picture
+embedded in a file). Local art is only taken from a folder that holds at least half of the release's own files (at least one
+when the track count is unknown). That way a flat folder with several albums never lends one release another album's cover.
 
-The web container only ever reads the library and the ledger. The library mount MUST be `:ro` (the web launch command
-is not in this repo's deploy scripts, so nothing here can enforce it); the ledger is opened read-only. Everything the
-container writes lives in one cache directory (`CADENCE_COVERS`, default `covers` beside the ledger), as small files:
-  <id>.jpg       the image; <id>.src says where it came from (`tidal:<uuid>` or `local`). A cached local image is
+The web container only ever reads the library and the ledger. The library mount MUST be `:ro` (the web launch command isn't
+in this repo's deploy scripts, so nothing here can enforce it). The ledger is opened read-only. Everything the container
+writes lives in one cache folder (`CADENCE_COVERS`, default `covers` beside the ledger), as small files:
+  <id>.jpg       the image. <id>.src says where it came from (`tidal:<uuid>` or `local`). A cached local image is
                  replaced by the exact art once the release has a uuid and the CDN has it.
-  <id>.miss      the CDN had no art: line 1 is the uuid it was asked for, line 2 the seconds it is not asked again
+  <id>.miss      the CDN had no art. Line 1 is the uuid it was asked for, line 2 the seconds it won't be asked again
                  (24 h for 404/403/410, 5 min for anything else: timeouts, 5xx, a bad body). A different uuid in the
                  ledger makes it stale.
-  remote/        pictures of albums and artists that are not in the ledger yet (`remote_art`, for the Add page)
-  <id>.nolocal   owned files gave no art; local art is not looked for again for 10 min.
-Missing art is never cached beyond that, so adding files or a cover uuid makes art appear.
+  remote/        pictures of albums and artists that aren't in the ledger yet (`remote_art`, for the Add page)
+  <id>.nolocal   the files you own gave no art. Local art isn't looked for again for 10 min.
+Missing art is never cached longer than that, so adding files or a cover uuid makes art show up.
 
-Load control (a page of 100 tiles must not stall the server): one lock serialises CDN requests with at least 0.3 s
-between them (monotonic clock). Up to 8 requests may queue for the lock (10 s each); a ninth, or one whose turn does
-not come in time, gets BUSY, which the route answers with 503 + Retry-After instead of tying up a worker thread.
-Local extraction (mutagen + ffmpeg) is limited to 3 at a time, waiting 1.5 s. A CDN body is read for at most 20 s.
+A page of 100 tiles must not stall the server, so load is controlled like this:
 
-All I/O is injected (http, clocks, sleep, ffmpeg runner) so tests need no network."""
+- One lock puts CDN requests in a line, with at least 0.3 s between them (monotonic clock).
+- Up to 8 requests can queue for the lock (10 s each). A ninth, or one whose turn doesn't come in time, gets BUSY, which
+  the route answers with 503 + Retry-After instead of tying up a worker thread.
+- Local extraction (mutagen + ffmpeg) is limited to 3 at a time, waiting 1.5 s.
+- A CDN body is read for at most 20 s.
+
+All I/O is injected (http, clocks, sleep, ffmpeg runner), so tests need no network.
+"""
 from __future__ import annotations
 
 import functools

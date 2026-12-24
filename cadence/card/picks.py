@@ -1,18 +1,21 @@
-"""What goes on the player's card (the current device, cadence/card/devices.py): checkbox rules per artist and per album, and the plan they make against the budget.
+"""What goes on your player's card: the checkbox rules per artist and per album, and the plan they make against the budget.
 
-The unit is the library's own folder layout (`Artist/Album/NN - Title.ext`): an artist is the first folder of a file's
-path, an album its parent folder. That is what the card scripts copy, and it covers files that were never linked to a
-recording. An album rule beats its artist's rule; with neither, the setting card.default decides (exclude unless set,
-because the library is bigger than the card).
+The card is the one for the current device (cadence/card/devices.py). The unit is your library's own folder layout
+(`Artist/Album/NN - Title.ext`): an artist is the first folder of a file's path, and an album is its parent folder. That's
+what the card scripts copy, and it covers files that were never linked to a recording.
 
-The plan fills the budget in order: albums checked one by one, then albums checked through their artist, then albums
-included only by the default; alphabetical within each. An album that does not fit is listed as "won't fit" and the
-smaller ones after it still get their turn. Nothing here touches a card: the plan and its manifest are what a card
-agent would copy, and copying never deletes.
+An album rule beats its artist's rule. If there's neither, the setting card.default decides. It's "exclude" unless you set
+it, because the library is bigger than the card.
 
-Podcasts ride along (cadence/podcasts.py): a registered show is ticked per player and only whole, and it is filled into
-the budget AFTER the music, so the music plan never changes because of them. card_pick's CHECK only allows the scopes
-artist and album (no migration for this), so a ticked show is the setting `card.<device>.podcast.<folder>` = '1'."""
+The plan fills the budget in this order: albums you checked one by one, then albums checked through their artist, then
+albums that are only in because of the default. It's alphabetical within each. An album that doesn't fit is listed as
+"won't fit", and the smaller ones after it still get their turn. Nothing here touches a card. The plan and its manifest
+are what a card agent would copy, and copying never deletes.
+
+Podcasts ride along (cadence/podcasts.py). You tick a registered show per player, and only as a whole show. It's filled
+into the budget AFTER the music, so podcasts never change the music plan. card_pick's CHECK only allows the scopes artist
+and album (there's no migration for this), so a ticked show is the setting `card.<device>.podcast.<folder>` = '1'.
+"""
 from __future__ import annotations
 
 import re

@@ -1,9 +1,12 @@
-"""Suggestions for the files `cadence link` would not guess for (link_review), from a local model.
+"""A local model's suggestions for the files `cadence link` wouldn't guess about (link_review).
 
-For each review row the model sees the file's tags, path and length, and each candidate recording with the releases it
-is on. It may pick one candidate or none. Its pick is then checked against hard facts, and dropped when it fails any:
-it must be one of the candidates, an ISRC on both sides must agree, and the lengths must be within 3 s. What survives
-is stored as a pending suggestion; nothing in the ledger changes until the owner accepts it."""
+For each review row the model sees the file's tags, path and length, plus each candidate recording and the releases
+it's on. It can pick one candidate or none.
+
+Then the pick gets checked against hard facts, and it's dropped if it fails any of them. First, it has to be one of the
+candidates. Second, if both sides have an ISRC, they have to agree. Last off, the lengths have to be within 3 s. What
+survives is stored as a pending suggestion. Nothing in the ledger changes until you accept it.
+"""
 from __future__ import annotations
 
 import json

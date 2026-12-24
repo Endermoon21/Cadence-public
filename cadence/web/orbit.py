@@ -1,9 +1,10 @@
-"""What the Add page's orbit shows from the ledger: what you have by a name, one artist's albums, and what to look at before
-anything is typed (the picks, and albums you miss). Read-only, like data.py.
+"""What the Add page's orbit shows from the ledger: what you have by a name, one artist's albums, and what to look at before you
+type anything (the picks, and albums you're missing). It only reads, like data.py.
 
 A thing on a ring is an artist or an album. An album carries one letter per song (wall.py's: owned, missing, lossy), so the
-page can cut the gaps into its cover; an artist carries a few of their albums, whose covers make the record that stands for
-them. `key` names a thing the same way whether the ledger or a catalogue found it, so the two answers fold into one."""
+page can cut the gaps into its cover. An artist carries a few of their albums, and those covers make the record that stands
+for them. `key` names a thing the same way whether the ledger or a catalogue found it, so the two answers fold into one.
+"""
 from __future__ import annotations
 
 import re

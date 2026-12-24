@@ -1,9 +1,12 @@
 """The /search pages of `cadence serve`: find a release in the ledger, run a manual search, grab a result.
 
-Self-contained HTML in the card page's style. "Search" asks the sources (Tidal stream lookups, one Soulseek search)
-and can take up to a minute; "Look for DSD" (shown when CADENCE_DSD_DIR is set) asks Soulseek for .dsf/.dff files for the
-DSD copy that goes on the HiBy (fetch/dsd_copy.py), its results marked [DSD]; "Grab" only queues the fetch on the server's worker, and the result arrives as an ntfy
-notification and in the event log."""
+The HTML is self-contained, in the card page's style. There are three buttons to know:
+
+- "Search" asks the sources (Tidal stream lookups and one Soulseek search) and can take up to a minute.
+- "Look for DSD" (shown when CADENCE_DSD_DIR is set) asks Soulseek for .dsf/.dff files for the DSD copy that goes on the
+  HiBy (fetch/dsd_copy.py). Its results are marked [DSD].
+- "Grab" only queues the fetch on the server's worker. The result arrives as an ntfy notification and in the event log.
+"""
 from __future__ import annotations
 
 import os

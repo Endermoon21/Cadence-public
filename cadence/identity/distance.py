@@ -1,11 +1,13 @@
-"""beets/Lidarr-style weighted distance between a library file and a catalog recording. Pure: no I/O, no ledger.
+"""A beets/Lidarr-style weighted distance between a library file and a catalog recording. It's pure: no I/O, no ledger.
 
-distance = sum(penalty * weight) / sum(weight of the components both sides can answer), 0 (same) .. 1 (nothing alike).
-A component the file or the recording has no data for is left out of both sums (missing data is not a mismatch).
+distance = sum(penalty * weight) / sum(weight of the parts both sides can answer). 0 means the same, 1 means nothing alike.
+If the file or the recording has no data for a part, it's left out of both sums (missing data isn't a mismatch).
 
-Verdicts: strong (<= STRONG) may auto-link; medium (<= MEDIUM) is for a human; none is no match. Three guards the
-beets recipe lacks keep a strong result from linking when the title differs in something that is identity here
-(a live/remix variant, a number as in 'Pt. 1' vs 'Pt. 2', also as 'Part Three' / 'Pt. III') or when there is no length to check: they demote it to medium.
+Verdicts: strong (<= STRONG) may link by itself. medium (<= MEDIUM) is for a human. none is no match.
+
+There are three guards the beets recipe doesn't have. They stop a strong result from linking, and demote it to medium, when
+the title differs in something that counts as identity here (a live/remix variant, or a number as in 'Pt. 1' vs 'Pt. 2',
+also as 'Part Three' / 'Pt. III'), or when there's no length to check.
 """
 from __future__ import annotations
 

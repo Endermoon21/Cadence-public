@@ -1,7 +1,8 @@
-"""What the Player card page draws: every album as a piece of land, as big as the space it takes on the card. Read-only.
+"""What the Player card page draws: every album as a piece of land, as big as the space it takes on the card. It only reads.
 
-The albums themselves hardly ever change, so they travel once (`albums`, with a version `v`); what changes while the page
-is open (what is picked, what is on the card, how far a copy is) is one letter per album and a few figures."""
+The albums themselves hardly ever change, so they're sent once (`albums`, with a version `v`). What changes while the page is
+open (what's picked, what's on the card, how far a copy is) is one letter per album and a few numbers.
+"""
 from __future__ import annotations
 
 import hashlib

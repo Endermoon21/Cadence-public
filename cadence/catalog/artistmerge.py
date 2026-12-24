@@ -1,30 +1,35 @@
-"""Merge one ledger artist into another (`cadence artist merge FROM TO`) and list the artists that probably need it
+"""Merges one ledger artist into another (`cadence artist merge FROM TO`) and lists the artists that probably need it
 (`cadence artist duplicates`).
 
-A split like 山下達郎 (added through MusicBrainz) beside Tatsuro Yamashita (added through Tidal) is one person: this moves
-everything of FROM to TO and removes FROM. `plan` only reads (the ledger and the library's directory listing) and says what
-`execute` would do; `execute` does it in this order, so a crash leaves a consistent state and running it again finishes:
+A split like 山下達郎 (added through MusicBrainz) beside Tatsuro Yamashita (added through Tidal) is one person. A merge
+moves everything of FROM over to TO and removes FROM. `plan` only reads (the ledger and the library's folder listing) and
+tells you what `execute` would do.
 
-1. the fetch lock is held and the ledger is backed up (by the caller, see cli.py);
-2. ONE transaction writes the merge intent (setting `artist.merge.pending`: both artists, FROM's folders and every spelling
-   used to retag, the card picks and lossless_wait folders to rewrite, the files moved so far) and moves every ledger row
-   that does not depend on the files: releases, recordings, wants, suggestions, requests, assistant suggestions, FROM's
-   aliases, the mbid / Tidal id when TO has none;
-3. each file, one at a time: the destination is checked first (NEVER over an existing file, a symlink or a hard-linked
-   file: that file is skipped and reported, with its old tags and its old ledger state), then the file is renamed into TO's
-   folder, its tags edited atomically (a temporary copy replaces the original) and its ledger row (path, artist, tag
-   columns, size, mtime) updated and committed in the same step. A file whose row still says FROM is simply found again by a
-   re-run; a file already moved but not yet recorded is adopted (when it plausibly is that file);
-4. ONE transaction rewrites the card picks and lossless_wait folders from the pending intent, deletes FROM (only when
-   nothing references it any more), records its name as an alias of TO, logs `artist.merge` (with every old -> new path);
-5. emptied library folders are removed (only when truly empty) and the pending intent is cleared. A re-run with FROM
-   already gone but the intent still there (`finish`) does steps 4 and 5 again.
+`execute` goes in this order, so a crash leaves things consistent and running it again finishes the job:
 
-A merge REFUSES when a file of FROM is on neither its old nor its new path (an unmounted share, a name spelled in another
-Unicode form) unless the owner allows it, and when the library folder has no entries at all.
+1. The fetch lock is held and the ledger is backed up (by the caller, see cli.py).
+2. ONE transaction writes down the plan to merge (setting `artist.merge.pending`: both artists, FROM's folders and every
+   spelling used to retag, the card picks and lossless_wait folders to rewrite, and the files moved so far). The same
+   transaction moves every ledger row that doesn't depend on the files: releases, recordings, wants, suggestions,
+   requests, assistant suggestions, FROM's aliases, and the mbid / Tidal id when TO has none.
+3. Then the files, one at a time. The destination is checked first. It's NEVER moved over an existing file, a symlink or
+   a hard-linked file: that file is skipped and reported, and keeps its old tags and old ledger state. Otherwise the file
+   is renamed into TO's folder, its tags are edited atomically (a temporary copy replaces the original), and its ledger
+   row (path, artist, tag columns, size, mtime) is updated and committed in the same step. A file whose row still says
+   FROM just gets found again by a re-run. A file that was moved but not yet recorded is adopted (when it plausibly is
+   that file).
+4. ONE transaction rewrites the card picks and lossless_wait folders from the pending plan, deletes FROM (only when
+   nothing references it any more), records its name as an alias of TO and logs `artist.merge` (with every old -> new
+   path).
+5. Emptied library folders are removed (only when they're truly empty) and the pending plan is cleared. If you re-run it
+   when FROM is already gone but the plan is still there (`finish`), it does steps 4 and 5 again.
 
-Library paths are checked with getalbum.safe_target: nothing leaves the library. Helpers here never write outside what is
-described; the caller (cli.py) holds the lock and makes the backup."""
+A merge REFUSES when a file of FROM is on neither its old nor its new path (an unmounted share, or a name spelled in
+another Unicode form), unless you allow it. It also refuses when the library folder has no entries at all.
+
+Library paths are checked with getalbum.safe_target, so nothing leaves the library. The helpers here never write outside
+what's described above. The caller (cli.py) holds the lock and makes the backup.
+"""
 from __future__ import annotations
 
 import json

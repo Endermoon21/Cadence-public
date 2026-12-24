@@ -1,12 +1,12 @@
-"""Keeping Cadence healthy unattended: routine ledger backups and a health check that alerts through ntfy.
+"""Keeps Cadence healthy when nobody's watching: routine ledger backups, and a health check that alerts you through ntfy.
 
-`backup` writes `cadence-<UTC time>.db` (SQLite online backup, checked with integrity_check) into a backup folder
-and keeps the newest `keep` of them. It only ever removes files in that folder whose names it would have written
-itself, so nothing else there is touched.
+`backup` writes `cadence-<UTC time>.db` (SQLite online backup, checked with integrity_check) into a backup folder and keeps
+the newest `keep` of them. It only ever removes files in that folder whose names it would have written itself, so nothing
+else in there gets touched.
 
-`health` looks at what an unattended Cadence can get wrong: serve not answering, no recent backup, the Tidal gate
-paused, failures logged since the last check (fetches, requests, hooks, scheduled jobs, a VPN that was down), and a
-nearly full library disk. With send it notifies once per new set of problems, and once more when all is clear.
+`health` looks at what can go wrong with a Cadence you're not watching: serve not answering, no recent backup, the Tidal
+gate paused, failures logged since the last check (fetches, requests, hooks, scheduled jobs, a VPN that was down), and a
+nearly full library disk. With send, it notifies you once per new set of problems, and once more when everything's clear.
 """
 from __future__ import annotations
 

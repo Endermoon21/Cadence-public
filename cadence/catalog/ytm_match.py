@@ -1,21 +1,23 @@
-"""Recognise library files the ledger could not match (file.match = 'unmatched') by their album on YouTube Music.
+"""Recognises library files the ledger couldn't match (file.match = 'unmatched') by their album on YouTube Music.
 
-`plan` is read-only: it groups the unmatched files by (album artist else artist, album), asks YouTube Music for the
-album (read-only metadata, see sources/ytm.py) and scores how many files each candidate album explains. `apply` records
-the YouTube album as a release (`release_source` provider 'ytm') with a track and a recording per YouTube track and
-links the explained files to those recordings as match='fuzzy'. `undo` reverses a batch exactly. Audio files and
-Tidal are never touched.
+`plan` is read-only. It groups the unmatched files by (album artist or else artist, album), asks YouTube Music for the
+album (read-only metadata, see sources/ytm.py) and scores how many files each candidate album explains.
 
-Scoring is the prototype's (ported as is): greedy one-to-one matching in tiers
+`apply` records the YouTube album as a release (`release_source` provider 'ytm') with a track and a recording per YouTube
+track, and links the explained files to those recordings as match='fuzzy'. `undo` reverses a batch exactly. Audio files
+and Tidal are never touched.
+
+The scoring is the prototype's (ported as is): greedy one-to-one matching in tiers.
   strict   title close (>= 0.85) and length within 3 s
   renamed  same track number, length within 3 s, title sim >= 0.4          (kana vs romaji titles, renamed tracks)
   nodur    file has no length (0 / NULL) and title sim >= 0.95
   loose    title sim >= 0.95, same track number, length within 12 s        (another remaster)
   sequence positional: real track numbers on every file, equal track counts (off by one)
-A file is only ever linked through one of these tiers. Albums whose files sit across several YouTube editions are
-reported as 'editions' and never applied; so are 'partial' and 'none' verdicts.
+A file is only ever linked through one of these tiers. Albums whose files sit across several YouTube editions are reported
+as 'editions' and never applied, and so are 'partial' and 'none' verdicts.
 
-Helpers here never commit except `apply` / `undo`, which commit once per album (batch event)."""
+The helpers here never commit, except `apply` / `undo`, which commit once per album (batch event).
+"""
 from __future__ import annotations
 
 import csv

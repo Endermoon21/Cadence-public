@@ -1,6 +1,7 @@
-"""Derived views over the ledger: release groups (editions) and recording clusters. Never deletes anything.
+"""Views worked out from the ledger: release groups (editions) and recording clusters. It never deletes anything.
 
-Helpers here never commit; the caller owns the transaction."""
+The helpers here never commit. The caller owns the transaction.
+"""
 from __future__ import annotations
 
 import sqlite3

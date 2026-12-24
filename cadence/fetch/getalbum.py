@@ -1,21 +1,27 @@
-"""Get this album (phase 2 of find-album): take one Soulseek folder the search found and make it part of the library.
+"""Get this album (phase 2 of find-album): takes one Soulseek folder the search found and makes it part of your library.
 
-`preview` is read-only (it reads the ledger and the disk and writes nothing) and says exactly what `execute` would do:
-which catalogue identity the album gets, the artist and whether it is new or spelled differently in the ledger, each track
-of the tracklist with the file of the folder that matches it and the path it will have, the files that match nothing, the
-free space, and warnings and refusals. `execute` then
-  0. checks everything it can BEFORE writing anything: slskd and its downloads folder, the VPN, ffmpeg, that the library
-     exists (it is never created) and that staging is outside it on the same filesystem with hard links, and that every
-     target path stays inside the library;
-  1. records the album in the ledger (catalog/addalbum.py: a Tidal album like a one-release catalogue sync, any other as a
-     release with no Tidal id that `fetch` never plans), in one transaction, idempotently;
-  2. adopts files that an interrupted run left in the library without a ledger row (decode, length and our own tags agree);
-  3. downloads exactly the matched files from that peer through the existing pinned-Soulseek path (manual.grab_soulseek):
+`preview` is read-only (it reads the ledger and the disk and writes nothing). It tells you exactly what `execute` would do:
+which catalogue identity the album gets, the artist and whether it's new or spelled differently in the ledger, each track of
+the tracklist with the folder file that matches it and the path it'll have, the files that match nothing, the free space,
+and any warnings and refusals.
+
+`execute` then does this:
+
+  0. Checks everything it can BEFORE writing anything: slskd and its downloads folder, the VPN, ffmpeg, that the library
+     exists (it's never created), that staging is outside it on the same filesystem with hard links, and that every target
+     path stays inside the library.
+  1. Records the album in the ledger (catalog/addalbum.py: a Tidal album like a one-release catalogue sync, anything else as
+     a release with no Tidal id that `fetch` never plans), in one transaction. Safe to run twice.
+  2. Adopts files an interrupted run left in the library without a ledger row (decode, length and our own tags agree).
+  3. Downloads exactly the matched files from that peer through the existing pinned-Soulseek path (manual.grab_soulseek):
      slskd download (aborted past the advertised size), decode check, length against the tracklist within 3 s, spectral
-     check, tags, placement that never overwrites, file rows linked to the recording. A track the folder lacks stays missing.
-Only FLAC is imported (lossy and other lossless formats are refused). Everything from a peer or a catalogue is untrusted:
-every path component is made safe by the library's naming rules and the final path is checked to stay inside the library
-(early, and again in `_place` right before the link)."""
+     check, tags, placement that never overwrites, and file rows linked to the recording. A track the folder doesn't have
+     stays missing.
+
+Only FLAC is imported (lossy and other lossless formats are refused). Everything from a peer or a catalogue is untrusted.
+Every path part is made safe by the library's naming rules, and the final path is checked to stay inside the library
+(early, and again in `_place` right before the link).
+"""
 from __future__ import annotations
 
 import os

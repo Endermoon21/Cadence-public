@@ -1,14 +1,18 @@
-"""Pure grouping rules: editions of one release, and the same song across editions.
+"""The rules for grouping: editions of one release, and the same song across editions. No I/O.
 
-Canonical recording of a cluster (editions policy, decided 2026-10-26: the latest remaster is the default):
-  1. if any member is a remaster, the LATEST remaster wins, ordered by (remaster_year or 0, remaster_date, id):
-     the year written on the remaster marker first ('(2016 Remaster)'; Tidal often dates a remaster with the
-     original release date, so the date alone cannot rank them), then the release date, then the highest id.
-     A remaster whose marker has no year uses the year of its release date (done by the caller, groups.py);
-  2. otherwise the earliest first_release_date wins (tie: lowest id).
-A recording is a remaster when its own title/version or the release it is on carries the 'remaster' flag of
-normalize.split_title (that covers '(Remastered)', '(2011 Remaster)', '- Remastered 2011' ...). Originals stay
-in the cluster as secondary members; nothing is merged or dropped by this choice, only who is first."""
+Which recording of a cluster is the canonical one? The editions policy (decided 2026-10-26) is that the latest remaster is
+the default:
+
+  1. If any member is a remaster, the LATEST remaster wins, ordered by (remaster_year or 0, remaster_date, id). The year
+     written on the remaster marker comes first ('(2016 Remaster)'), because Tidal often dates a remaster with the original
+     release date, so the date alone can't rank them. Then the release date, then the highest id. A remaster whose marker
+     has no year uses the year of its release date (the caller does that, groups.py).
+  2. Otherwise the earliest first_release_date wins (tie: lowest id).
+
+A recording is a remaster when its own title/version, or the release it's on, carries the 'remaster' flag of
+normalize.split_title (that covers '(Remastered)', '(2011 Remaster)', '- Remastered 2011' ...). Originals stay in the
+cluster as secondary members. Nothing is merged or dropped by this choice, it only changes who's first.
+"""
 from __future__ import annotations
 
 import re

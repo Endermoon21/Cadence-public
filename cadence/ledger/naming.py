@@ -1,8 +1,9 @@
 """The one place that knows the library layout: `Artist/Album/NN - Title.ext` (see DESIGN.md section 5).
 
-Only characters that exFAT/macOS cannot hold are touched (`/ : * ? " < > |`, trailing dots and spaces on a
-folder name); the replacements follow what the existing library already shows: `/` -> `+`, `:` -> `-`
-(`: ` -> ` - `), `*` -> `-`, and `? " < > |` are dropped."""
+Only characters that exFAT/macOS can't hold are touched (`/ : * ? " < > |`, plus trailing dots and spaces on a folder
+name). The replacements follow what the existing library already shows: `/` -> `+`, `:` -> `-` (`: ` -> ` - `), `*` -> `-`,
+and `? " < > |` are dropped.
+"""
 from __future__ import annotations
 
 import re

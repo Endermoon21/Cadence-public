@@ -1,4 +1,4 @@
-"""Match a library file to a catalog recording. Never guesses on title alone."""
+"""Matches a library file to a catalog recording. It never guesses on the title alone."""
 from __future__ import annotations
 
 import re

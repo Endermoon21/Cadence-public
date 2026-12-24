@@ -1,6 +1,8 @@
-"""`cadence link --distance-report`: what the distance tier would say about every unlinked file. Read-only: it runs
-SELECTs only, never writes, never commits. Files the existing tiers would match are counted apart, so the verdict
-counts are about the files the distance tier would actually decide for."""
+"""`cadence link --distance-report`: what the distance tier would say about every unlinked file.
+
+It's read-only (only SELECTs, never writes, never commits). Files the existing tiers would match are counted separately,
+so the verdict counts are about the files the distance tier would actually decide on.
+"""
 from __future__ import annotations
 
 import sqlite3

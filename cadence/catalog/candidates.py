@@ -1,5 +1,8 @@
-"""Help pick the right Tidal profile for an ambiguous artist by comparing each candidate's releases
-with the albums we actually own. Read-only: it never changes an artist row, it only suggests a command."""
+"""Helps you pick the right Tidal profile for an ambiguous artist by comparing each candidate's releases with the albums you
+actually own.
+
+It's read-only. It never changes an artist row, it only suggests a command.
+"""
 from __future__ import annotations
 
 import json

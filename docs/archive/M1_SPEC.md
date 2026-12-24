@@ -1,14 +1,14 @@
 # Cadence M1 — implementation spec
 
-Read-only milestone: build the ledger, pull Tidal catalogs, link existing library files to recordings, and report what is missing.
-Context: `DESIGN.md` §4 (data model), §6 (Tidal gate), §8/§8b (findings), §11 (backend). Schema: `cadence/ledger/migrations/001_init.sql` (authoritative; do not change it without saying so).
+This milestone is read-only. You build the ledger, pull Tidal catalogs, link the library files you already have to recordings, and report what's missing.
+Context: `DESIGN.md` §4 (data model), §6 (Tidal gate), §8/§8b (findings), §11 (backend). Schema: `cadence/ledger/migrations/001_init.sql` (it's the authority, so don't change it without saying so).
 
 **Hard rules**
-- Python 3.13 venv at `.venv` (`.venv/bin/python -m pytest -q`). Runtime deps: `tidalapi==0.8.11`, `mutagen`. Dev: `pytest`. No other dependencies.
-- Nothing in M1 writes to the music library or to `~/.config/tidal_dl_ng/token.json`. Read-only everywhere outside `data/`.
-- Tests make **zero network calls**. Tidal is always faked in tests.
+- Use the Python 3.13 venv at `.venv` (`.venv/bin/python -m pytest -q`). Runtime deps: `tidalapi==0.8.11`, `mutagen`. Dev: `pytest`. No other dependencies.
+- Nothing in M1 writes to the music library or to `~/.config/tidal_dl_ng/token.json`. Everything outside `data/` is read-only.
+- Tests make **zero network calls**, and Tidal is always faked in them.
 - Only `cadence/sources/*` may import `tidalapi`.
-- Style: stdlib `sqlite3`, `dataclasses`, `argparse`, type hints, small functions, docstrings only where behaviour isn't obvious.
+- Style: stdlib `sqlite3`, `dataclasses`, `argparse`, type hints, small functions, and docstrings only where the behaviour isn't obvious.
 
 ## Layout
 ```
@@ -34,11 +34,11 @@ tests/fixtures/library_will_paquin.jsonl   # 30 Will Paquin files + 6 other-arti
 ## Part A — identity and gate (pure, no DB)
 
 ### `identity/normalize.py`
-- `fold(s: str) -> str`: NFKC; map ’ ‘ ʼ ´ ` to `'` and “ ” to `"`; map – — to `-`; `&` -> ` and `; strip diacritics (NFKD, drop combining marks); casefold; **delete apostrophes** (so `Her's` and `Her’s` both -> `hers`); replace every other char that is not alphanumeric (`str.isalnum`, unicode-aware so Japanese survives) with a space; collapse whitespace; strip.
+- `fold(s: str) -> str`: NFKC; map ’ ‘ ʼ ´ ` to `'` and “ ” to `"`; map – — to `-`; `&` -> ` and `; strip diacritics (NFKD, drop combining marks); casefold; then **delete apostrophes** (so `Her's` and `Her’s` both become `hers`). Every other character that isn't alphanumeric (`str.isalnum`, unicode-aware so Japanese survives) becomes a space. Last, collapse whitespace and strip.
 - `norm_artist(name: str) -> str`: `fold(name)`, then drop a leading `the `.
 - `@dataclass(frozen=True) TitleParts(base: str, variant: str | None, flags: frozenset[str])`
 - `split_title(title: str, version: str | None = None) -> TitleParts`
-  - Groups are `(...)` and `[...]` anywhere (also with no space before them: `romantico(2022 Remaster)`), plus a trailing ` - suffix` **only if** the suffix contains a known keyword (remaster, live, remix, mix, edit, version, demo, instrumental, acoustic, mono, stereo). `version` (Tidal's separate field) is treated as one more group unless it already appears in the title.
+  - Groups are `(...)` and `[...]` anywhere (even with no space before them: `romantico(2022 Remaster)`), plus a trailing ` - suffix`, but **only if** the suffix has a known keyword in it (remaster, live, remix, mix, edit, version, demo, instrumental, acoustic, mono, stereo). `version` (Tidal's separate field) counts as one more group unless it's already in the title.
   - Classify each group (after `fold`):
     - **feat**: starts with `feat`, `ft`, `featuring`, `with ` -> flag `feat`, removed.
     - **neutral**: remaster/remastered (with or without a year, either order), `explicit`, `clean`, `album version`, `original mix`, `original version`, `single version`, `mono`, `stereo`, `bonus track`, deluxe/expanded/anniversary/special edition variants -> flag (`remaster`, `explicit`, `clean`, `deluxe`, or `neutral`), removed.
@@ -80,9 +80,9 @@ class MatchResult: recording_id: int; method: str  # 'isrc' | 'fuzzy'
                    score: float
 def match_file(f: FileFacts, cands: Sequence[RecCandidate], tolerance_s: float = 2.0) -> MatchResult | None
 ```
-1. ISRC equal (strip + upper) -> `('isrc', 1.0)`.
-2. Else candidates with `norm_title(f.title) == cand.norm_title` and both durations known and `abs(diff) <= tolerance_s`. Pick: album match first (`norm_title(f.album) in cand.release_norm_titles`), then smallest duration diff, then lowest `recording_id`. Score 0.9 with album match, else 0.8.
-3. Else `None`. Never guess on title alone.
+1. If the ISRCs are equal (strip + upper) -> `('isrc', 1.0)`.
+2. Otherwise take candidates with `norm_title(f.title) == cand.norm_title`, both durations known and `abs(diff) <= tolerance_s`. Pick an album match first (`norm_title(f.album) in cand.release_norm_titles`), then the smallest duration difference, then the lowest `recording_id`. The score is 0.9 with an album match, else 0.8.
+3. Otherwise `None`. Never guess on the title alone.
 
 ### `gate/bucket.py`
 ```python
@@ -97,11 +97,11 @@ class Gate:
     def paused_until(self) -> datetime | None: ...
     def trip(self, retry_after: int | None, reason: str) -> datetime: ...
 ```
-- Token bucket: capacity `burst`, refills one token per `min_interval` seconds. `call` sleeps until a token is available, then calls `fn`, increments `calls`.
-- If paused (`paused_until() > now()`) `call` raises `GatePaused` without calling `fn`.
-- If `fn` raises an exception whose class name is `TooManyRequests` (do **not** import tidalapi; duck-type, read `retry_after` attribute if present): `trip(...)` then raise `GatePaused` (chain the original).
-- `trip`: if `retry_after` > 0 pause that long (minimum 60 s); else use the ladder 15 min, 1 h, 4 h, 4 h... indexed by consecutive trips (a successful call resets the counter). Persist ISO-8601 `paused_until` via `save_state(f"gate.{name}.paused_until", iso)` and read it back via `load_state` on init, so a new process respects an earlier pause.
-- Tests use a fake clock/sleep/now; no real sleeping.
+- It's a token bucket: capacity `burst`, one token back every `min_interval` seconds. `call` sleeps until there's a token, then calls `fn` and increments `calls`.
+- If it's paused (`paused_until() > now()`), `call` raises `GatePaused` without calling `fn`.
+- If `fn` raises an exception whose class name is `TooManyRequests` (do **not** import tidalapi; duck-type it, and read the `retry_after` attribute if there is one), call `trip(...)` and raise `GatePaused` (chaining the original).
+- `trip`: if `retry_after` > 0, pause that long (at least 60 s). Otherwise use the ladder 15 min, 1 h, 4 h, 4 h... by how many trips happened in a row (a call that works resets the counter). Save the ISO-8601 `paused_until` with `save_state(f"gate.{name}.paused_until", iso)` and read it back with `load_state` on init, so a new process respects an earlier pause.
+- Tests use a fake clock/sleep/now, so nothing really sleeps.
 
 ## Part B — ledger, Tidal source, sync, link, report, CLI
 
@@ -109,7 +109,7 @@ class Gate:
 `connect(path) -> sqlite3.Connection` (creates parent dir; `row_factory=sqlite3.Row`; `PRAGMA foreign_keys=ON`, `journal_mode=WAL` for files, `busy_timeout=5000`). `migrate(conn)`: creates `schema_version(version INTEGER PRIMARY KEY, applied_at TEXT)` if absent, applies `migrations/NNN_*.sql` in order that aren't recorded, each in one transaction. `log_event(conn, kind, subject, message, data=None)`. `get_setting(conn, key)`, `set_setting(conn, key, value)`. `":memory:"` must work for tests.
 
 ### `ledger/legacy.py`
-`import_scan(conn, jsonl_path) -> dict` stats. Upsert `file` by `path`: `dur->duration_s, sr->sample_rate, bits->bit_depth, br->bitrate, art->has_art, codec, size, mtime, title->tag_title, artist->tag_artist, albumartist->tag_albumartist, album->tag_album, track->tag_track, disc->tag_disc, date->tag_date, isrc->tag_isrc, mb_track->tag_mb_track`, `seen_at=now`. Artist name = albumartist, else artist; skip empty or `is_various`. Upsert `artist` by `norm_artist(name)` (keep the first display name seen). Set `file.artist_id`. Re-import must not reset `recording_id`/`match` of existing rows, and must never clobber `match='manual'`.
+`import_scan(conn, jsonl_path) -> dict` returns stats. It upserts `file` by `path`: `dur->duration_s, sr->sample_rate, bits->bit_depth, br->bitrate, art->has_art, codec, size, mtime, title->tag_title, artist->tag_artist, albumartist->tag_albumartist, album->tag_album, track->tag_track, disc->tag_disc, date->tag_date, isrc->tag_isrc, mb_track->tag_mb_track`, `seen_at=now`. The artist name is the albumartist, else the artist (skip empty or `is_various`). Upsert `artist` by `norm_artist(name)` (keeping the first display name seen) and set `file.artist_id`. The catch with re-importing: it must not reset `recording_id`/`match` on rows that exist, and must never clobber `match='manual'`.
 
 ### `sources/base.py`
 ```python
@@ -134,9 +134,9 @@ class CatalogSource(Protocol):
 - `CatalogCache(conn, max_age_days=7)`: `get(key) -> obj | None`, `put(key, obj)` on the `catalog_cache` table (JSON). Keys: `tidal:search:{norm}`, `tidal:releases:{artist_id}`, `tidal:tracks:{release_id}`. Cache hits spend no gate calls.
 
 ### `catalog/sync.py`
-- `resolve_artist(conn, catalog, artist_row) -> int | None`: keep existing `auto`/`manual` ids. Else search; exact = results whose `norm_artist(name) == artist.norm_name`. One -> `auto`; several -> first one, `ambiguous`, store candidates JSON; none -> `none`, store top 5 candidates. A UNIQUE clash on `tidal_id` -> `ambiguous` with no id. Log an event either way.
-- `sync_artist(conn, catalog, artist_row) -> dict`: releases upserted via `release_source(provider='tidal', provider_ref=str(id))`; `role='own'` iff `release.artists[0].id == artist.tidal_id`, else `appears_on`. Tracks fetched **only for own releases**. Recording upsert: by ISRC when present, else by `(artist_id, norm_title, |duration| <= 2)`; `recording.norm_title = norm_title(title, version)`, `variant = split_title(...).variant`. Track upsert by `tidal_id`. Commit once per artist (so a pause mid-run keeps finished artists). Set `artist.catalog_synced_at`.
-- `sync_all(conn, catalog, names=None, max_calls=400, force=False) -> dict`: artists by name (or only `names`), skipping ones synced within 7 days unless `force`. Stop cleanly on `GatePaused` (log it; return `stopped='paused'` and the `until` time) or when `catalog.gate.calls >= max_calls` (`stopped='budget'`).
+- `resolve_artist(conn, catalog, artist_row) -> int | None`: keep existing `auto`/`manual` ids. Otherwise search, where exact means results whose `norm_artist(name) == artist.norm_name`. One -> `auto`. Several -> take the first, mark it `ambiguous` and store the candidates as JSON. None -> `none`, and store the top 5 candidates. A UNIQUE clash on `tidal_id` -> `ambiguous` with no id. Log an event either way.
+- `sync_artist(conn, catalog, artist_row) -> dict`: releases are upserted through `release_source(provider='tidal', provider_ref=str(id))`, with `role='own'` only if `release.artists[0].id == artist.tidal_id`, else `appears_on`. Tracks are fetched **only for own releases**. Recordings are upserted by ISRC when there is one, else by `(artist_id, norm_title, |duration| <= 2)`, with `recording.norm_title = norm_title(title, version)` and `variant = split_title(...).variant`. Tracks are upserted by `tidal_id`. It commits once per artist (so a pause mid-run keeps the artists that finished) and sets `artist.catalog_synced_at`.
+- `sync_all(conn, catalog, names=None, max_calls=400, force=False) -> dict`: goes through artists by name (or just `names`), skipping ones synced in the last 7 days unless `force`. It stops cleanly on `GatePaused` (logs it, returns `stopped='paused'` and the `until` time) or when `catalog.gate.calls >= max_calls` (`stopped='budget'`).
 
 ### `catalog/link.py`
 `link_files(conn, artist_id=None, rematch=False) -> dict`: for files with an `artist_id` and `match='unmatched'` (all non-manual if `rematch`), build `RecCandidate`s from that artist's recordings (release norm titles via track->release), run `match_file`, store `recording_id`, `match`, `match_score`. Never touch `match='manual'`.
@@ -151,13 +151,22 @@ Env: `CADENCE_DB` (default `data/cadence.db`), `CADENCE_TIDAL_TOKEN` (default `~
 - `init` -> migrate
 - `import-legacy PATH`
 - `sync-catalog [--artist NAME]... [--all] [--max-calls 400] [--interval 2.0] [--burst 3] [--force]` (prints one line per artist; exit code 3 if paused; the gate persists its pause in `setting`)
-- `candidates [--artist NAME]... [--max-calls 150] [--interval 2.0] [--burst 3] [--json] [--musicbrainz]`: helps resolve `tidal_match='ambiguous'` artists (all of them, or only the named ones). For each stored candidate profile it fetches the release listing (`artist_releases` only: same gate, call budget and `tidal:releases:{id}` cache as `sync-catalog`; never tracks) and compares the release titles with the albums the artist's library files are tagged with (`split_title(...).base`, so remaster/deluxe tags don't matter). One line per candidate, best first: release count, library albums and files matched, example titles, the tidal.com link. It prints `-> suggest: cadence artist set-tidal "NAME" ID` only when one candidate has the most matched files and leads the runner-up by >= 2 files or 1 album (and its id isn't already another artist's); otherwise `-> no clear winner, check the links`. Read-only: it never applies a choice. No ambiguous artists means exit 0 before login; a paused gate exits 3 (partial output, no suggestion for the artist it stopped on); a rejected login exits 1. `--musicbrainz` (off by default, network) adds a tiebreaker for artists whose library evidence is tied (no clear winner): it looks up the exact-name MusicBrainz artist (`sources/musicbrainz.py`, read-only, contact User-Agent, >= 1.1 s between requests, cached in `catalog_cache` as `mb:artist:{norm}` / `mb:rg:{mbid}`), counts how many of each candidate's release titles are MusicBrainz release groups (`mb-overlap N/M`) and suggests a candidate only if it is among those tied on library files/albums, shares >= 2 titles and leads the other tied candidates by >= 2. A clear library winner is never questioned (no MusicBrainz request), and nothing is applied automatically.
+- `candidates [--artist NAME]... [--max-calls 150] [--interval 2.0] [--burst 3] [--json] [--musicbrainz]`: this helps you sort out `tidal_match='ambiguous'` artists (all of them, or just the ones you name).
+  - For each stored candidate profile it fetches the release listing (`artist_releases` only: the same gate, call budget and `tidal:releases:{id}` cache as `sync-catalog`; never tracks) and compares the release titles with the albums your library files are tagged with (`split_title(...).base`, so remaster/deluxe tags don't matter).
+  - You get one line per candidate, best first: release count, library albums and files matched, example titles, the tidal.com link.
+  - It only prints `-> suggest: cadence artist set-tidal "NAME" ID` when one candidate has the most matched files and leads the runner-up by >= 2 files or 1 album (and its id isn't already another artist's). Otherwise it prints `-> no clear winner, check the links`.
+  - It's read-only and never applies a choice. No ambiguous artists means exit 0 before login, a paused gate exits 3 (partial output, no suggestion for the artist it stopped on), and a rejected login exits 1.
+  - `--musicbrainz` (off by default, uses the network) adds a tiebreaker for artists with no clear winner. It looks up the exact-name MusicBrainz artist (`sources/musicbrainz.py`, read-only, contact User-Agent, >= 1.1 s between requests, cached in `catalog_cache` as `mb:artist:{norm}` / `mb:rg:{mbid}`), counts how many of each candidate's release titles are MusicBrainz release groups (`mb-overlap N/M`), and only suggests a candidate if it's among those tied on library files/albums, shares >= 2 titles and leads the other tied candidates by >= 2. A clear library winner is never questioned (no MusicBrainz request), and nothing is applied by itself.
 - `link [--artist NAME] [--rematch]`
 - `report [--artist NAME] [--json]`
-- `quality` (migration `004_quality.sql`, `ledger/quality.py`): `file.lossy` / `quality_received` (e.g. `FLAC 16/44.1`, `AAC 320`) are set by `import-legacy` for every scanned file (`quality_requested` stays NULL for legacy rows). `quality` first fills them in from the stored codec facts where missing (no file access), then prints total / lossless / lossy / unknown file counts and the top 10 artists by lossy files. `report` shows a `lossy` count per artist and, for one artist, `lossy_files` when there are any.
-- `audit-tags` (`tags/albumartist.py`): read-only audit of the rule `primary_album_artist`, which keeps only the primary artist of a multi-artist album-artist tag (`TV Girl, George Clanton` -> `TV Girl`). It splits at `feat.` / `ft.` / ` with ` always, and at `, ` / ` & ` / ` and ` / ` x ` only when the part before is an artist the ledger knows as a single act (resolved on Tidal, or a name with no separator); a known single act (`Earth, Wind & Fire`) stays whole. It prints, per ledger artist, how many files would change plus up to 20 example rewrites. It writes nothing to files or the ledger; applying the tag is a separate decision.
+- `quality` (migration `004_quality.sql`, `ledger/quality.py`): `import-legacy` sets `file.lossy` / `quality_received` (e.g. `FLAC 16/44.1`, `AAC 320`) for every scanned file (`quality_requested` stays NULL for legacy rows). `quality` first fills in any that are missing from the stored codec facts (no file access), then prints total / lossless / lossy / unknown file counts and the top 10 artists by lossy files. `report` shows a `lossy` count per artist, and `lossy_files` for a single artist when there are any.
+- `audit-tags` (`tags/albumartist.py`): a read-only audit of the rule `primary_album_artist`, which keeps only the primary artist in a multi-artist album-artist tag (`TV Girl, George Clanton` -> `TV Girl`). It always splits at `feat.` / `ft.` / ` with `. It only splits at `, ` / ` & ` / ` and ` / ` x ` when the part before is an artist the ledger knows as a single act (resolved on Tidal, or a name with no separator), so a known single act (`Earth, Wind & Fire`) stays whole. Per ledger artist, it prints how many files would change plus up to 20 example rewrites. It writes nothing to files or the ledger. Applying the tag is a separate decision.
 - `artist set-tidal NAME TIDAL_ID` (sets `manual`)
-- `alias add ALIAS TARGET [--note TEXT]` / `alias list` / `alias remove ALIAS` (migration `003_alias.sql`, `catalog/alias.py`): for tags that are another name for an artist already in the ledger ("Bill Evans Trio" -> "Bill Evans"). `add` stores `artist_alias(alias_norm -> artist_id)`, then points every file whose album-artist tag (else artist tag) normalizes to the alias at TARGET; a moved file's `recording_id`/`match` is reset to `unmatched` (never for `manual`), so run `cadence link` afterwards. `import-legacy` resolves aliases before artist names, so re-imports keep the mapping. `add` refuses an unknown TARGET, an alias equal to TARGET's own name, and an alias that is itself an artist with a resolved Tidal id (`tidal_match` `auto`/`manual`; an `ambiguous` artist's provisional id doesn't count). `remove` only deletes the mapping: files stay with TARGET until `import-legacy` is re-run. One alias maps to one artist, so a collab tag ("TV Girl, George Clanton") credits only TARGET.
+- `alias add ALIAS TARGET [--note TEXT]` / `alias list` / `alias remove ALIAS` (migration `003_alias.sql`, `catalog/alias.py`): this is for tags that are another name for an artist already in the ledger ("Bill Evans Trio" -> "Bill Evans").
+  - `add` stores `artist_alias(alias_norm -> artist_id)`, then points every file whose album-artist tag (else artist tag) normalizes to the alias at TARGET. A moved file's `recording_id`/`match` is reset to `unmatched` (never for `manual`), so run `cadence link` afterwards.
+  - `import-legacy` resolves aliases before artist names, so importing again keeps the mapping.
+  - `add` refuses an unknown TARGET, an alias equal to TARGET's own name, and an alias that's itself an artist with a resolved Tidal id (`tidal_match` `auto`/`manual`; an `ambiguous` artist's provisional id doesn't count).
+  - `remove` only deletes the mapping, so files stay with TARGET until you run `import-legacy` again. One alias maps to one artist, so a collab tag ("TV Girl, George Clanton") only credits TARGET.
 - `gate-status`
 
 ### Acceptance test (`tests/test_will_paquin_e2e.py`)
@@ -168,4 +177,4 @@ In-memory DB -> `migrate` -> `import_scan(library_will_paquin.jsonl)` -> a `Fake
 - all 30 Will files matched; exactly 1 duplicate recording (*Hahaha*, two files)
 - the 6 other-artist files belong to other artists and do not appear in Will's report
 - a second `sync_all` without `force` spends **0** gate calls (cache + recently-synced skip)
-If real data contradicts an expectation, report the exact files/titles rather than loosening the assertion.
+If real data contradicts one of these, report the exact files and titles. Don't loosen the assertion.

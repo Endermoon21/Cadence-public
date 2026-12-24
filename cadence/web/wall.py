@@ -1,9 +1,10 @@
-"""What the two drawn pages show: the Library's wall of covers and the Home record. Read-only, like data.py.
+"""What the two drawn pages show: the Library's wall of covers and the Home record. It only reads, like data.py.
 
 The wall draws one tile per artist and cuts its cover into one square per song, so it needs every artist's songs at once.
-`report.library_summary` asks the ledger several questions per artist; here it is a few set-based queries for all of them,
-and each artist's songs travel as runs ("a12b4c" = 12 owned, 4 missing, 1 owned only as a lossy file). The counting rules
-are the report's: a song is a recording cluster on the artist's own, visible releases, owned when any file is linked to it."""
+`report.library_summary` asks the ledger several questions per artist. Here it's a few set-based queries for all of them, and
+each artist's songs travel as runs ("a12b4c" = 12 owned, 4 missing, 1 owned only as a lossy file). The counting rules are the
+report's: a song is a recording cluster on the artist's own, visible releases, and it's owned when any file is linked to it.
+"""
 from __future__ import annotations
 
 import json

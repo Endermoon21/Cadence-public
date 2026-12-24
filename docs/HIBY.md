@@ -1,9 +1,9 @@
 # HiBy R3 Pro II: what goes on the card, and how
 
-Researched 2026-11 for the owner's current player: a HiBy R3 Pro II with a 256 GB microSD card. This is the default
-card player (`cadence card device` shows and sets it). The code is `cadence/card/devices.py` (the player's numbers),
-`cadence/card/picks.py` (what is chosen) and `cadence/card/fiio.py` (what each file becomes; the module name is from
-the first player). The FiiO Echo Mini stays as a profile: see `docs/FIIO.md`.
+This was researched in 2026-11 for the player in use now, a HiBy R3 Pro II with a 256 GB microSD card. It's the default
+card player (`cadence card device` shows it and sets it). If you want the code, `cadence/card/devices.py` has the player's
+numbers, `cadence/card/picks.py` decides what's chosen and `cadence/card/fiio.py` decides what each file becomes (it's
+named after the first player). The FiiO Echo Mini is still there as a profile: see `docs/FIIO.md`.
 
 ## What the player does
 
@@ -21,41 +21,43 @@ the first player). The FiiO Echo Mini stays as a profile: see `docs/FIIO.md`.
 
 ## What Cadence makes of it (`card build`)
 
-- **Lossless audio kept as it is:** FLAC and ALAC (in `.m4a`) up to 32-bit/384 kHz are copied byte for byte, so
-  hi-res stays hi-res; only tags and art are rewritten. WAV, AIFF, APE, WavPack and other PCM become FLAC with the
-  rate and bit depth of the source (a 24/96 WAV becomes a 24/96 FLAC; no dither and no resampling unless something
-  actually changes). Above 384 kHz the file is resampled to the largest 44.1 or 48 kHz family rate within 384 kHz (705.6 kHz becomes
-  352.8, 768 becomes 384), with dither; above 32 bit it is cut to 24. FLAC is made with the `s32` sample format
-  and `bits_per_raw_sample 24` for 24-bit.
-- **Space mode** (`card format mp3`): lossless albums as MP3 V0 (ID3v2.3, UTF-16), as for the FiiO. Lossy library
-  files are never re-encoded.
-- **Tags:** only TITLE, ARTIST, ALBUM, ALBUMARTIST, TRACKNUMBER, DISCNUMBER, DATE and GENRE, as for the FiiO.
-- **Cover:** a 480 x 480 baseline JPEG embedded in every file (the screen is 720 x 480), and `cover.jpg` beside the
+- **Lossless audio stays as it is.** FLAC and ALAC (in `.m4a`) up to 32-bit/384 kHz are copied byte for byte, so hi-res
+  stays hi-res. Only tags and art are rewritten. WAV, AIFF, APE, WavPack and other PCM become FLAC with the source's rate
+  and bit depth (a 24/96 WAV becomes a 24/96 FLAC). There's no dither and no resampling unless something actually
+  changes. Above 384 kHz the file is resampled to the largest 44.1 or 48 kHz family rate within 384 kHz (705.6 kHz
+  becomes 352.8, 768 becomes 384), with dither. Above 32 bit it's cut to 24. The FLAC is made with the `s32` sample
+  format and `bits_per_raw_sample 24` for 24-bit.
+- **Space mode** (`card format mp3`) turns lossless albums into MP3 V0 (ID3v2.3, UTF-16), same as for the FiiO. Lossy
+  library files are never re-encoded.
+- **Tags:** you only get TITLE, ARTIST, ALBUM, ALBUMARTIST, TRACKNUMBER, DISCNUMBER, DATE and GENRE, same as the FiiO.
+- **Cover:** every file gets a 480 x 480 baseline JPEG embedded (the screen is 720 x 480), plus `cover.jpg` beside the
   tracks, because HiBy's pages disagree on which one wins. `card.hiby_r3proii.cover_px` changes the size (the manual
   allows up to 1024).
-- **Lyrics:** as for the FiiO (a library `.lrc` copied as UTF-8; timed lyrics in a tag written out).
-- **Playlists:** after a successful build, `playlist_data/` in the card directory gets `Cadence - All.m3u8` (every
-  card track: artist, album, file) and one `Cadence - <Artist>.m3u8` per artist folder. UTF-8 with BOM, `#EXTM3U`,
-  then `#EXTINF:<seconds>,<artist> - <title>` and a path such as `../Music/Artist/Album/01 - Title.flac`, relative to
-  `playlist_data`. `Music` is `card.hiby_r3proii.dest` and must equal `CARD_DEST` of the Mac helper
-  (`deploy/mac/`). A playlist is rewritten only when its content changed; one Cadence made earlier and no longer
-  wanted is removed. They are tracked in `playlist_data/.cadence-playlists.json` (not in `.cadence-card.json`, which
-  the Mac helper treats as files under `Music`), and nothing else in `playlist_data` is touched. A pass that stopped
-  for lack of space writes none. A failed playlist write is reported and counted (`playlists_failed`) but never
-  fails the build. Titles and durations come from the ledger, so no library file is opened for them.
-  **A playlist on the card named `Cadence - *.m3u8` belongs to Cadence:** the Mac helper replaces or removes it on
-  each sync, so save your own playlists under another name. `card.hiby_r3proii.playlists` = `off` turns them off.
-- **Names:** the library layout as is (`Artist/Album/NN - Title.ext`, `D2-01 - ...`). Playlist file names have
-  `\ / : * ? " < > |` and control characters replaced by `_`, and are cut to about 120 characters.
-- **Budget:** the default is 230 GiB (for a 256 GB card); `card budget` changes it. The plan counts the card copy's
-  estimated size. The track limit in the plan is 50,000, but it **warns** when the tracks that fit exceed 5,800:
-  "check albums still all show on the player". It does not cap there, because the sources disagree.
+- **Lyrics:** same as the FiiO. A library `.lrc` is copied as UTF-8, and timed lyrics in a tag are written out.
+- **Playlists:** after a build that worked, `playlist_data/` in the card directory gets `Cadence - All.m3u8` (every card
+  track: artist, album, file) and one `Cadence - <Artist>.m3u8` for each artist folder. They're UTF-8 with BOM:
+  `#EXTM3U`, then `#EXTINF:<seconds>,<artist> - <title>` and a path such as `../Music/Artist/Album/01 - Title.flac`,
+  relative to `playlist_data`. `Music` is `card.hiby_r3proii.dest` and has to equal `CARD_DEST` of the Mac helper
+  (`deploy/mac/`).
+  - A playlist is only rewritten when its content changed, and one Cadence made earlier that isn't wanted any more is
+    removed. They're tracked in `playlist_data/.cadence-playlists.json` (not in `.cadence-card.json`, which the Mac helper
+    treats as files under `Music`). Nothing else in `playlist_data` is touched.
+  - A pass that stopped for lack of space writes none. A failed playlist write is reported and counted
+    (`playlists_failed`) but never fails the build. Titles and durations come from the ledger, so no library file is
+    opened for them.
+  - **The catch: a playlist on the card named `Cadence - *.m3u8` belongs to Cadence.** The Mac helper replaces or removes
+    it on each sync, so save your own playlists under another name. `card.hiby_r3proii.playlists` = `off` turns them off.
+- **Names:** same layout as your library (`Artist/Album/NN - Title.ext`, `D2-01 - ...`). In playlist file names,
+  `\ / : * ? " < > |` and control characters become `_`, and they're cut to about 120 characters.
+- **Budget:** 230 GiB by default (for a 256 GB card), and `card budget` changes it. The plan counts how big the card copy
+  is likely to be. The track limit in the plan is 50,000, but it **warns** you when more than 5,800 tracks fit:
+  "check albums still all show on the player". It doesn't stop there, because the sources disagree.
 
 ## Using it
 
-Same flow as the FiiO's (`docs/FIIO.md`): plug the card into the Mac, tick albums on the card page (`/card`, or
-`/player` in the web UI for the registered card), press **Sync to card**. Then eject the card and put it in the
-player. With Automatic scan on it rescans by itself; otherwise run a library scan from the Playback settings.
+It works like the FiiO (`docs/FIIO.md`). Plug the card into the Mac, tick albums on the card page (`/card`, or `/player`
+in the web UI for the registered card) and press **Sync to card**. Then eject the card and put it in the player. If
+Automatic scan is on it rescans by itself. If not, run a library scan from the Playback settings.
 
 ```sh
 cadence card device                  # which player is current
@@ -65,24 +67,25 @@ cadence card build --execute         # the card copy, with playlists
 ```
 
 Settings and ticks are kept per player (`card.<id>.format|max_rate|cover_px|max_tracks|budget|default|playlists|dest`).
-Switching player rebuilds the card copy (the build's profile key contains the player), and the FiiO ticks were copied
-to the HiBy by migration 018.
+If you switch players, the card copy is rebuilt (the build's profile key contains the player). Migration 018 copied your
+FiiO ticks to the HiBy.
 
 ## Deploy and switching players
 
-- Install the new Mac helper (`~/bin/cadence-card-sync.sh`) **before** the first HiBy build reaches the card: an
-  older helper would copy `playlist_data` into `Music/`.
-- The card directory (`CADENCE_CARD_DIR`) is shared by both players. Switching device rebuilds the whole card copy
-  (the profile key contains the device). Run `cadence card device fiio` before plugging in the old FiiO card, and
+- Install the new Mac helper (`~/bin/cadence-card-sync.sh`) **before** the first HiBy build reaches the card. An older
+  helper would copy `playlist_data` into `Music/`.
+- Both players share the card directory (`CADENCE_CARD_DIR`). Switching device rebuilds the whole card copy (the profile
+  key contains the device). So run `cadence card device fiio` before you plug in the old FiiO card, and
   `cadence card device hiby_r3proii` to come back.
-- `card.<id>.dest` must be a plain relative path like the Mac helper's `CARD_DEST` (no leading `/`, no `..`, no
-  `\`, no `:`); anything else falls back to `Music` and the build reports a warning.
-- `card build` stops when the disk holding the card directory has less than 20 GiB free (it shares the Unraid cache
-  pool with the ledger and appdata).
+- `card.<id>.dest` has to be a plain relative path like the Mac helper's `CARD_DEST` (no leading `/`, no `..`, no `\`,
+  no `:`). Anything else falls back to `Music` and the build warns you.
+- `card build` stops when the disk holding the card directory has less than 20 GiB free. That's because it shares the
+  Unraid cache pool with the ledger and appdata.
 
 ## Not known (test on the device)
 
-- Whether `../Music/...` relative playlist paths work from `playlist_data` (fallback: absolute `a:\Music\...` paths).
+- Whether `../Music/...` relative playlist paths work from `playlist_data` (if not, the fallback is absolute
+  `a:\Music\...` paths).
 - Whether a hand-made `playlist_data` folder is picked up (the owner reports that on an older R3 one playlist has to
   be saved on the player first).
 - How albums group by album artist, and how multi-disc names (`D2-01 - ...`) sort.

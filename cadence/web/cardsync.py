@@ -1,9 +1,9 @@
-"""POST /player/sync: ask the `cadence serve` server to start "Sync to card".
+"""POST /player/sync: asks the `cadence serve` server to start "Sync to card".
 
-The koi UI never builds the card copy itself (that is the server's job, one build at a time); it forwards the press to
-the server's own POST /card/sync with the API key and passes the answer back. The key lives only in this process's
-environment: it is never logged and never part of an answer. Redirects are refused so the key can never follow one to
-another host."""
+The koi UI never builds the card copy itself. That's the server's job, one build at a time. So it forwards your press to the
+server's own POST /card/sync with the API key, and passes the answer back. The key only lives in this process's environment.
+It's never logged and never part of an answer. Redirects are refused, so the key can never follow one to another host.
+"""
 from __future__ import annotations
 
 import json

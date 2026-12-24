@@ -1,9 +1,10 @@
-"""A request's life: parse -> dry-run plan -> stored, pending -> notification with Approve / Reject -> (approved) the
-planned tracks are fetched -> a result notification.
+"""A request goes like this: parse -> dry-run plan -> stored as pending -> notification with Approve / Reject -> (if
+approved) the planned tracks are fetched -> a result notification.
 
-Nothing here fetches without an approval: `submit` only plans (no network, no disk), and `execute` refuses a request
-that is not in the 'approved' state. An approved run fetches only the Tidal tracks the owner was shown; anything the
-planner would add since is left for a new request."""
+Nothing here fetches without your approval. `submit` only plans (no network, no disk), and `execute` refuses a request that
+isn't in the 'approved' state. An approved run only fetches the Tidal tracks you were shown. Anything the planner would add
+since then is left for a new request.
+"""
 from __future__ import annotations
 
 import sqlite3

@@ -1,10 +1,11 @@
-"""New releases from followed artists, each offered as a request to approve (ntfy Approve / Reject, as for voice
-requests). Nothing is fetched without that approval.
+"""New releases from artists you follow, each one offered as a request to approve (ntfy Approve / Reject, like voice
+requests). Nothing gets fetched without that approval.
 
-`cadence watch` first syncs the followed artists' Tidal catalogues (metadata only), then looks in the ledger for own,
-visible releases of followed artists that first appeared after the last watch and came out recently
-(`recent_days`, default 60: a newly followed artist's back catalogue is not "new"). Each one that is not owned and
-has never been requested before becomes one pending request. The first watch only sets the starting point."""
+`cadence watch` first syncs your followed artists' Tidal catalogues (metadata only). Then it looks in the ledger for their
+own, visible releases that first appeared after the last watch and came out recently (`recent_days`, default 60, so a newly
+followed artist's back catalogue isn't "new"). Each one you don't own, and that has never been requested before, becomes one
+pending request. The first watch only sets the starting point.
+"""
 from __future__ import annotations
 
 import sqlite3

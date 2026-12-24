@@ -1,6 +1,6 @@
-"""SQLite ledger: connection, migrations, event log, settings.
+"""The SQLite ledger: connection, migrations, event log and settings.
 
-Helpers here never commit; the caller owns the transaction.
+The helpers here never commit. The caller owns the transaction.
 """
 from __future__ import annotations
 

@@ -1,10 +1,10 @@
 # FiiO Snowsky Echo Mini: what goes on the card, and how
 
-> The current card player is the HiBy R3 Pro II: see [HIBY.md](HIBY.md). The FiiO is kept as a profile
-> (`cadence card device fiio`); its settings are `card.fiio.*`, and everything below applies when it is selected.
+> The card player in use now is the HiBy R3 Pro II: see [HIBY.md](HIBY.md). The FiiO is kept as a profile
+> (`cadence card device fiio`). Its settings are `card.fiio.*`, and everything below applies when you select it.
 
-Researched 2026-11-03 for the owner's player: an Echo Mini with a 128 GB microSD card. The code is
-`cadence/card/picks.py` (what is chosen) and `cadence/card/fiio.py` (what each file becomes).
+This was researched on 2026-11-03 for an Echo Mini with a 128 GB microSD card. In the code, `cadence/card/picks.py`
+decides what's chosen and `cadence/card/fiio.py` decides what each file becomes.
 
 ## What the player does
 
@@ -25,41 +25,41 @@ Researched 2026-11-03 for the owner's player: an Echo Mini with a 128 GB microSD
 
 ## What Cadence makes of it (`card build`)
 
-- **Lossless audio:** FLAC, 16-bit, 44.1 or 48 kHz. Hi-res is reduced (88.2/176.4 kHz to 44.1, 96/192 to 48;
-  SoX resampler at 28-bit precision, triangular dither). Nothing audible is lost on this player, and a 24/96 album
-  takes about a third of the space, which matters with a library (~139 GB) bigger than the card. 16-bit 44.1/48
-  FLAC files are copied as they are and only re-tagged.
-- **Space mode** (`card format mp3`): lossless albums as MP3 V0 (LAME, ID3v2.3), about 245 kbit/s, roughly a quarter
-  of FLAC. Off by default. Lossy library files are never re-encoded in either mode.
-- **Tags:** only TITLE, ARTIST, ALBUM, ALBUMARTIST (always set, from ARTIST when missing), TRACKNUMBER and DISCNUMBER
-  (plain numbers), DATE (the year) and GENRE. MP3 gets ID3v2.3 with UTF-16 text and no other frames.
-- **Cover:** one front cover per file, from the file's own art or the folder's cover/folder/front image, re-encoded
-  as a 600 x 600 baseline JPEG, padded (not cropped) when not square; `cover.jpg` beside the tracks as well.
+- **Lossless audio** becomes FLAC, 16-bit, 44.1 or 48 kHz. Hi-res is turned down (88.2/176.4 kHz to 44.1, 96/192 to 48,
+  with the SoX resampler at 28-bit precision and triangular dither). You don't lose anything you can hear on this player,
+  and a 24/96 album takes about a third of the space. That matters when the library (~139 GB) is bigger than the card.
+  16-bit 44.1/48 FLAC files are copied as they are and only re-tagged.
+- **Space mode** (`card format mp3`) turns lossless albums into MP3 V0 (LAME, ID3v2.3), about 245 kbit/s, which is roughly
+  a quarter of FLAC. It's off by default. Lossy library files are never re-encoded in either mode.
+- **Tags:** you only get TITLE, ARTIST, ALBUM, ALBUMARTIST (always set, from ARTIST when it's missing), TRACKNUMBER and
+  DISCNUMBER (plain numbers), DATE (the year) and GENRE. MP3 gets ID3v2.3 with UTF-16 text and no other frames.
+- **Cover:** one front cover per file, from the file's own art or the folder's cover/folder/front image. It's re-encoded
+  as a 600 x 600 baseline JPEG, padded (not cropped) if it isn't square, with `cover.jpg` beside the tracks too.
   `card.cover_px` changes the size (the earlier fiio-format-card used 750, which also worked).
-- **Lyrics:** a library `.lrc` is copied as UTF-8; synced lyrics in a tag (LYRICS, SYNCEDLYRICS, UNSYNCEDLYRICS,
-  USLT) become a `.lrc`. Unsynced text is not written (the player shows timed lines).
-- **Names:** the library layout as is (`Artist/Album/NN - Title.ext`, `D2-01 - ...` for multi-disc), which is
-  already exFAT-safe.
-- **Budget:** the plan counts the card copy's estimated size (including each file's ~40 KiB embedded cover), not the
-  library's, and stops at 8,192 tracks. The
-  default budget is 115 GiB (the card's ~119 GiB minus headroom); `card budget` changes it.
+- **Lyrics:** a library `.lrc` is copied as UTF-8, and synced lyrics in a tag (LYRICS, SYNCEDLYRICS, UNSYNCEDLYRICS,
+  USLT) become a `.lrc`. Unsynced text isn't written, because the player shows timed lines.
+- **Names:** same layout as your library (`Artist/Album/NN - Title.ext`, `D2-01 - ...` for multi-disc), which is already
+  safe for exFAT.
+- **Budget:** the plan counts how big the card copy is likely to be, not the library (that includes each file's ~40 KiB
+  embedded cover), and it stops at 8,192 tracks. The default budget is 115 GiB, which is the card's ~119 GiB minus some
+  headroom. `card budget` changes it.
 
 ## Using it
 
 On the website (plug in first):
 
-1. Plug the card into the Mac. The card helper reads the albums under `Music/` and sends them to Cadence, then waits.
-2. Open the FiiO card page (`serve`'s /card). It shows "Card plugged in", the free space, and next to every album
-   whether it is *on card*, *will be added*, *will be removed* or *yours, stays* (music Cadence did not put there).
-   Albums on the card that are not in the library are listed under "Also on the card" and never touched. Your ticks
-   are kept between syncs; "Tick what's already on the card" ticks every library album that is on the card now.
+1. Plug the card into the Mac. The card helper reads the albums under `Music/`, sends them to Cadence and waits.
+2. Open the FiiO card page (`serve`'s /card). It shows "Card plugged in", the free space, and next to every album whether
+   it's *on card*, *will be added*, *will be removed* or *yours, stays* (music Cadence didn't put there). Albums on the
+   card that aren't in the library are listed under "Also on the card" and never touched. Your ticks are kept between
+   syncs, and "Tick what's already on the card" ticks every library album that's on the card now.
 3. Press **Sync to card**. The server builds the card copy (`card build --execute --prune`), the Mac copies it, and the
-   page says when it is done. Then eject the card and choose "Update media library" on the player.
+   page tells you when it's done. Then eject the card and choose "Update media library" on the player.
 
-If nobody presses Sync within `WAIT_MIN` minutes (default 30, in the helper's config), the helper syncs the saved
-ticks on its own; `WAIT_MIN=0` turns the waiting off.
+If nobody presses Sync within `WAIT_MIN` minutes (30 by default, in the helper's config), the helper syncs the saved
+ticks on its own. `WAIT_MIN=0` turns the waiting off.
 
-Same thing from the command line:
+You can do the same thing from the command line:
 
 ```sh
 cadence card pick "Will Paquin"                  # or tick boxes at /card
@@ -68,14 +68,14 @@ CADENCE_CARD_DIR=/mnt/user/appdata/cadence/card cadence card build            # 
 CADENCE_CARD_DIR=/mnt/user/appdata/cadence/card cadence card build --execute  # write the card copy
 ```
 
-Then copy the card directory to the card, never deleting (on the Mac, with the card at `/Volumes/NO NAME`):
+Then copy the card directory to the card, and don't delete anything (on the Mac, with the card at `/Volumes/NO NAME`):
 
 ```sh
 rsync -rt --modify-window=2 --exclude .cadence-card.json --exclude '._*' --exclude '.*.part*' "<card dir>/" "/Volumes/NO NAME/"
 ```
 
-and run "update media library" on the player. The build never overwrites a file it did not make, and removes
-files only with `--prune --execute`, and only ones it made for albums no longer chosen.
+Then run "update media library" on the player. The build never overwrites a file it didn't make. It only removes files
+with `--prune --execute`, and only ones it made for albums you've since unticked.
 
 ## Not known (worth a test on the device)
 

@@ -1,24 +1,33 @@
-"""Library quarantine: lossy files picked by hand are MOVED to a trash folder (restorable), never deleted.
+"""The library quarantine: lossy files you picked by hand are MOVED to a trash folder (so you can restore them), never
+deleted.
 
-Hard rule 1 (docs/PROJECT.md): never delete or overwrite a user file. Here that means:
-  * `move` / `restore` never write the final name directly and never overwrite: a file is published with a hard link
-    (`os.link` fails if the name exists) and the source is unlinked only afterwards. When a hard link is impossible
-    (another filesystem, or one without hard links) the file is copied to `<dst>.cadence-part`, fsynced, size-checked and
-    published from there; on ANY failure that part file is removed and the source is untouched;
-  * `empty` is the ONLY function that unlinks anything from the trash, and it refuses paths outside the trash root;
-  * every function that changes disk or ledger takes `dry_run` (default True).
-Ledger paths are library-relative ("Artist/Album/01 - Title.m4a"); the trash holds <trash_root>/<batch id>/<that path>.
+Hard rule 1 (docs/PROJECT.md) is to never delete or overwrite a user file. Here that means:
 
-Crash safety of `move` (per file): 1) INSERT trash_item with the `file` row snapshot and COMMIT (the intent), 2) rename the
-file, 3) DELETE the `file` row and COMMIT. A crash after 1 leaves an item whose file is still in the library; a crash after
-2 leaves the file in the trash with its item recorded and the `file` row still there. Nothing is ever untracked, and the next
-real `move` (see `_reconcile`) finishes either case. A batch's n_files stays 0 until the batch ends, which marks it as
-unfinished. These functions commit (the intent has to be durable before the rename).
-If the process dies between the copy and the unlink, both files exist; `_reconcile` finishes the move when the sizes are
-equal and drops the (partial) trash copy when they differ. `empty` only touches FINISHED batches (n_files > 0).
+  * `move` / `restore` never write the final name directly and never overwrite. A file is published with a hard link
+    (`os.link` fails if the name exists), and the source is only unlinked afterwards. When a hard link isn't possible
+    (another filesystem, or one without hard links), the file is copied to `<dst>.cadence-part`, fsynced, size-checked and
+    published from there. On ANY failure that part file is removed and the source is left alone.
+  * `empty` is the ONLY function that unlinks anything from the trash, and it refuses paths outside the trash root.
+  * every function that changes the disk or the ledger takes `dry_run` (default True).
 
-Known loss: deleting a `file` row cascades (ON DELETE CASCADE) into `link_review` and `assist_suggestion`. Those rows are
-NOT snapshotted and NOT restored; `move` reports how many it dropped as `cascaded`.
+Ledger paths are library-relative ("Artist/Album/01 - Title.m4a"). The trash holds <trash_root>/<batch id>/<that path>.
+
+What if it crashes? `move` goes like this for each file:
+
+1. INSERT trash_item with the `file` row snapshot and COMMIT (the intent).
+2. Rename the file.
+3. DELETE the `file` row and COMMIT.
+
+A crash after 1 leaves an item whose file is still in the library. A crash after 2 leaves the file in the trash with its item
+recorded and the `file` row still there. Nothing is ever untracked, and the next real `move` (see `_reconcile`) finishes
+either case. A batch's n_files stays 0 until the batch ends, which marks it as unfinished. These functions commit, because
+the intent has to be saved before the rename.
+
+If the process dies between the copy and the unlink, both files exist. `_reconcile` finishes the move when the sizes are
+equal, and drops the (partial) trash copy when they're different. `empty` only touches FINISHED batches (n_files > 0).
+
+The one thing you lose: deleting a `file` row cascades (ON DELETE CASCADE) into `link_review` and `assist_suggestion`. Those
+rows are NOT snapshotted and NOT restored. `move` reports how many it dropped as `cascaded`.
 """
 from __future__ import annotations
 

@@ -1,12 +1,15 @@
 """DSD audio (Direct Stream Digital, the SACD format): .dsf and .dff (DSDIFF) files.
 
-DSD is 1-bit audio at a very high rate: DSD64 is 2.8224 MHz (64 x 44.1 kHz), DSD128 twice that, and so on. It is
-lossless. Both containers carry their tags as ID3v2 (a DSF at the end of the file, a DSDIFF in an "ID3 " chunk), which
-mutagen reads and writes; ffmpeg decodes both. A DST-compressed DSDIFF is left out (ffmpeg decodes it, but players
-often do not), as are SACD .iso images, which hold a whole disc and need sacd_extract to become tracks.
+DSD is 1-bit audio at a very high rate. DSD64 is 2.8224 MHz (64 x 44.1 kHz), DSD128 is twice that, and so on. It's
+lossless. Both containers carry their tags as ID3v2 (at the end of the file for DSF, in an "ID3 " chunk for DSDIFF).
+mutagen reads and writes them, and ffmpeg decodes both.
 
-This module only knows the format: the extensions, the quality label, and the tags as plain names. What Cadence does
-with DSD files is decided where they are fetched and built."""
+Two things are left out. A DST-compressed DSDIFF (ffmpeg decodes it, but players often don't), and SACD .iso images,
+which hold a whole disc and need sacd_extract to become tracks.
+
+This module only knows the format: the extensions, the quality label, and the tags as plain names. What Cadence does with
+DSD files is decided where they're fetched and built.
+"""
 from __future__ import annotations
 
 import os

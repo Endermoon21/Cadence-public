@@ -1,4 +1,4 @@
-"""Import the legacy library scan (m1/scan_library.py JSONL) into the `file` and `artist` tables."""
+"""Imports the legacy library scan (m1/scan_library.py JSONL) into the `file` and `artist` tables."""
 from __future__ import annotations
 
 import json

@@ -1,9 +1,12 @@
 """The /lossy and /trash pages of `cadence serve`: delete library files in one click, and the Trash bin they land in.
 
-Both pages are static; the data arrives as JSON (/lossy/data[?all=1], /trash/data) and goes into the page with textContent /
-createElement only, never as HTML (a file named `<script>` is just text). "Delete" moves a file to the trash right away
-(POST /trash/delete, no confirmation) and shows an Undo toast for 10 seconds (POST /trash/restore). Nothing is gone for good
-until "Empty trash" on /trash, which asks once. The words on the pages are Delete, Trash and Restore."""
+Both pages are static. The data arrives as JSON (/lossy/data[?all=1], /trash/data) and goes into the page with
+textContent / createElement only, never as HTML (a file named `<script>` is just text).
+
+"Delete" moves a file to the trash right away (POST /trash/delete, no confirmation) and shows an Undo toast for 10 seconds
+(POST /trash/restore). Nothing is gone for good until you hit "Empty trash" on /trash, which asks once. The words on the
+pages are Delete, Trash and Restore.
+"""
 from __future__ import annotations
 
 from cadence.inbox.search_page import _page

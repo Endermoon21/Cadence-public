@@ -1,8 +1,9 @@
-"""The /add page of `cadence serve`: search Tidal for an artist, add it to the ledger, and see whether Soulseek and
+"""The /add page of `cadence serve`: search Tidal for an artist, add them to the ledger, and see whether Soulseek and
 OrpheusDL are ready (phase 1 of docs/ADD_FROM_INDEXERS_PLAN.md).
 
-The page is static: everything Tidal or a source says arrives as JSON and is put in the page with textContent, never
-as HTML. Adding syncs the artist's catalogue in the background (progress below the results); nothing is downloaded."""
+The page is static. Everything Tidal or a source says arrives as JSON and goes into the page with textContent, never as
+HTML. Adding syncs the artist's catalogue in the background (progress shows below the results). Nothing gets downloaded.
+"""
 from __future__ import annotations
 
 from cadence.inbox.search_page import _page

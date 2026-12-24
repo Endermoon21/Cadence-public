@@ -1,4 +1,4 @@
-"""Pull an artist's Tidal catalog into releases / tracks / recordings."""
+"""Pulls an artist's Tidal catalog into releases / tracks / recordings."""
 from __future__ import annotations
 
 import json

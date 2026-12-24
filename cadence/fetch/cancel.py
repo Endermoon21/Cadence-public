@@ -1,10 +1,14 @@
 """Cooperative cancellation for downloads.
 
-A `cancel` argument is any object with `is_set()` (a `threading.Event`); None means "never cancelled" and changes
-nothing. The code that downloads checks it at safe points (before a search or a download, at every poll, between the
-tracks of an album), cleans up what it started and raises `Cancelled`. A `Cancelled` is not a failure: nothing records it
-as one, and it must not be retried, backed off or counted against the ledger. Tracks that finished before the cancel
-(placed in the library and recorded) stay; `Cancelled.result` has the counts so far, when the raiser had them."""
+A `cancel` argument is any object with `is_set()` (a `threading.Event`). None means "never cancelled" and changes nothing.
+
+The download code checks it at safe points: before a search or a download, at every poll, and between the tracks of an
+album. It cleans up what it started and raises `Cancelled`.
+
+A `Cancelled` isn't a failure. Nothing records it as one, and it must not be retried, backed off or counted against the
+ledger. Tracks that finished before the cancel (placed in the library and recorded) stay. `Cancelled.result` has the
+counts so far, when whoever raised it had them.
+"""
 from __future__ import annotations
 
 import time

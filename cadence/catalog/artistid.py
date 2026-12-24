@@ -1,14 +1,20 @@
-"""Who an external-album artist really is: bridge scripts and spellings through MusicBrainz so "山下達郎" is not filed as a
-new artist when "Tatsuro Yamashita" is already in the ledger.
+"""Works out who an external-album artist really is, so "山下達郎" doesn't get filed as a new artist when "Tatsuro Yamashita"
+is already in the ledger. It bridges scripts and spellings through MusicBrainz.
 
-`norm_artist` never maps one script onto another, and an album added through YouTube Music / MusicBrainz has no Tidal id to
-find the artist by, so the name alone creates a duplicate (and a library folder in the wrong script). The bridge is the
-MusicBrainz artist: `mb_identify` accepts a MusicBrainz artist only when its name or one of its aliases IS the name asked
-about (never on search score alone, never on a "Search hint" alias), `find_existing` looks for the ledger artist by that identity, and `link_identity` stores
-the mbid and the aliases so the next lookup, and the Soulseek search, know every spelling. `find_duplicates` reports artists
-that are probably one (pure local, no network).
+The problem: `norm_artist` never maps one script onto another. An album added through YouTube Music or MusicBrainz has no
+Tidal id to find the artist by. So going on the name alone creates a duplicate (and a library folder in the wrong script).
 
-Helpers here never commit; the caller owns the transaction. Network happens only in `mb_identify` / `identify`."""
+The bridge is the MusicBrainz artist:
+
+- `mb_identify` only accepts a MusicBrainz artist when its name or one of its aliases IS the name that was asked about.
+  Never on search score alone, and never on a "Search hint" alias.
+- `find_existing` looks for the ledger artist with that identity.
+- `link_identity` stores the mbid and the aliases, so the next lookup (and the Soulseek search) knows every spelling.
+- `find_duplicates` reports artists that are probably the same one. It's purely local, no network.
+
+The helpers here never commit, so the caller owns the transaction. The only network calls are in `mb_identify` /
+`identify`.
+"""
 from __future__ import annotations
 
 import re

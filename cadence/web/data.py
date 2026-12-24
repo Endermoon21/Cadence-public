@@ -1,6 +1,7 @@
-"""Read-only queries for the web UI. Every function takes an open connection and returns plain dicts, so the
-templates never touch SQL. Nothing here writes to the ledger (the one write the UI makes, a card pick, goes
-through cadence.card.picks from app.py)."""
+"""The web UI's queries, which only read. Every function takes an open connection and returns plain dicts, so the templates
+never touch SQL. Nothing here writes to the ledger (the one write the UI makes, a card pick, goes through
+cadence.card.picks from app.py).
+"""
 from __future__ import annotations
 
 import json

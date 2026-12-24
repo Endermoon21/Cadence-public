@@ -1,9 +1,12 @@
-"""How the koi UI asks `cadence serve` for what only serve can do (catalogue suggestions today; searches and grabs next).
+"""How the koi UI asks `cadence serve` for the things only serve can do (catalogue suggestions today, searches and grabs next).
 
-The UI never calls Tidal, MusicBrainz, YouTube Music or Soulseek itself: `cadence serve` owns the sources and the download
-line, so the UI forwards to it server-side. The API key stays in this process (it is never sent to a browser, logged or put
-in an answer), redirects are refused so it cannot follow one elsewhere, and the link exists only when both
-CADENCE_SERVE_URL and CADENCE_API_KEY are set; without them the Add page still searches the library."""
+The UI never calls Tidal, MusicBrainz, YouTube Music or Soulseek itself. `cadence serve` owns the sources and the download
+line, so the UI forwards to it from its own server side. The API key stays in this process (it's never sent to a browser,
+logged or put in an answer), and redirects are refused so it can't follow one somewhere else.
+
+The link only exists when both CADENCE_SERVE_URL and CADENCE_API_KEY are set. Without them the Add page still searches your
+library.
+"""
 from __future__ import annotations
 
 import http.client

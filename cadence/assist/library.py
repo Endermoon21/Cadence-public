@@ -1,12 +1,15 @@
-"""Alias and variant suggestions from the local model, plus the one place every kind of suggestion is listed,
+"""Alias and variant suggestions from the local model. It's also the one place where every kind of suggestion gets listed,
 accepted or dismissed.
 
-alias:   a tag-name artist that is not matched to Tidal ("Neil Young & Crazy Horse", "NY") is probably another name for
-         one that is. The model may only choose from a shortlist of matched artists that share a word with the name
-         (or all of them, for very short names); accepting runs `alias add`.
-variant: an unowned release whose title the rules did not mark as a variant but is one ("Sped Up", "Taylor's Version",
-         "8D Audio", "Karaoke"). The model may only name titles it was shown; accepting hides the release from
-         "missing" (hidden_reason 'variant (assist)', which a catalogue sync leaves alone)."""
+There are two kinds:
+
+alias:   a tag-name artist that isn't matched to Tidal ("Neil Young & Crazy Horse", "NY") is probably another name for
+         one that is. The model can only choose from a shortlist of matched artists that share a word with the name
+         (or all of them, for very short names). Accepting runs `alias add`.
+variant: a release you don't own whose title the rules didn't mark as a variant, but it is one ("Sped Up",
+         "Taylor's Version", "8D Audio", "Karaoke"). The model can only name titles it was shown. Accepting hides the
+         release from "missing" (hidden_reason 'variant (assist)', which a catalogue sync leaves alone).
+"""
 from __future__ import annotations
 
 import json

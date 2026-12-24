@@ -1,11 +1,15 @@
-"""The podcast-specific half of "import and embed": what the Jellyfin importer left on the server (cadence/podcast_art.py,
-`<art_root>/<show folder>/meta.json` plus the images beside it) turned into the tags and the art a card copy of an episode
-should carry. Pure reading and deciding, nothing is written here: the cover conversion (fiio.card_cover) and the tag
-writer (fiio.write_tags) are the music build's own and are used by fiio.build_podcasts.
+"""The podcast half of "import and embed": turns what the Jellyfin importer left on the server into the tags and art a card
+copy of an episode should carry.
 
-Sidecar (version 1): {"show": {name, author, genre, album, poster, backdrop}, "seasons": {"1": "season-1.webp"},
-"episodes": {"<path under the podcasts root>": {poster, author, genre, year, index}}}. Every image name is a plain file name
-in the show's art folder; one that is absolute, has '..' or leads out of the folder (also by a link) is never used."""
+What the importer left is `<art_root>/<show folder>/meta.json` plus the images beside it (cadence/podcast_art.py). This
+only reads and decides, and nothing gets written here. The cover conversion (fiio.card_cover) and the tag writer
+(fiio.write_tags) are the same ones the music build uses, and fiio.build_podcasts calls them.
+
+The sidecar (version 1) looks like this: {"show": {name, author, genre, album, poster, backdrop}, "seasons": {"1":
+"season-1.webp"}, "episodes": {"<path under the podcasts root>": {poster, author, genre, year, index}}}. Every image name
+is a plain file name in the show's art folder. One that's absolute, has '..' or leads out of the folder (also by a link)
+is never used.
+"""
 from __future__ import annotations
 
 import hashlib

@@ -1,8 +1,12 @@
-"""The portable players a card can be made for. A device says what the player plays natively (so what is copied
-untouched and what is reduced or transcoded), its cover size, its library limits and how it learns about new files.
-Everything the owner can change lives in settings named `card.<device id>.<name>`, so each player keeps its own
-format, budget, default and so on; the one global setting is `card.device`, the player the card commands act on.
-Researched facts and sources: docs/HIBY.md and docs/FIIO.md."""
+"""The portable players you can make a card for.
+
+A device says what the player plays natively (so what gets copied untouched, and what gets reduced or transcoded), its
+cover size, its library limits and how it finds out about new files.
+
+Everything you can change lives in settings named `card.<device id>.<name>`. That way each player keeps its own format,
+budget, default and so on. The one global setting is `card.device`, which is the player the card commands act on. The
+research and sources are in docs/HIBY.md and docs/FIIO.md.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass

@@ -1,8 +1,9 @@
-"""Diagnostics for the web UI: environment, ledger and folder health, recent problems, and a report that is safe to
-paste into a bug report. Read-only: it opens nothing for writing and never reads a token or a credential file.
+"""Diagnostics for the web UI: environment, ledger and folder health, recent problems, and a report that's safe to paste into a
+bug report. It's read-only: it opens nothing for writing and never reads a token or a credential file.
 
-`scrub` is applied to every line that leaves the page: known folders become <library>, <staging>, <ledger> and <home>,
-and anything shaped like a token, a long secret, an email address or a URL query string is removed."""
+`scrub` is applied to every line that leaves the page. Known folders become <library>, <staging>, <ledger> and <home>, and
+anything shaped like a token, a long secret, an email address or a URL query string is removed.
+"""
 from __future__ import annotations
 
 import datetime as dt

@@ -1,4 +1,4 @@
-"""What quality a file actually is: a short label and a lossy flag, derived from the scanned codec facts."""
+"""What quality a file actually is: a short label and a lossy flag, worked out from the scanned codec facts."""
 from __future__ import annotations
 
 import sqlite3
