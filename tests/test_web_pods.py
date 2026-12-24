@@ -128,6 +128,22 @@ def test_pages(web, conn):
     assert web.get("/api/podcasts", headers={"If-None-Match": r.headers["etag"]}).status_code == 304
 
 
+def test_wide_picture(web, conn, path):
+    sid = show(conn, "Moss", [("One", 1, 1, "2024-01-02", 90, 3_000_000)])
+    assert web.get("/api/podcasts").json()["shows"][0]["wide"] == 0
+    assert web.get(f"/cover/podcast/{sid}/wave.png").status_code == 404
+    art = Path(podcast_art.default_art_root(str(path))) / "Moss"
+    art.mkdir(parents=True)
+    (art / "wave.png").write_bytes(b"not a picture")
+    assert web.get(f"/cover/podcast/{sid}/wave.png").status_code == 404
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+    (art / "wave.png").write_bytes(png)
+    assert web.get("/api/podcasts").json()["shows"][0]["wide"] > 0
+    r = web.get(f"/cover/podcast/{sid}/wave.png")
+    assert r.content == png and r.headers["content-type"] == "image/png"
+    assert web.get(f"/cover/podcast/{sid + 1}/wave.png").status_code == 404
+
+
 # ---- adding ----
 
 def test_add_a_folder_and_look_for_new_episodes(web, root, conn):

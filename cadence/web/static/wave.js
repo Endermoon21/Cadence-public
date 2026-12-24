@@ -1,5 +1,7 @@
 // Podcasts: the wave. The chosen show is drawn as its own sound: a bar per episode in listening order, as tall as the episode
-// is long, with the show's own picture seen through the bars and a gap between seasons. Point at a bar, drag along it or use
+// is long, with the show's own picture seen through the bars and a gap between seasons. A show with a wide picture of its
+// own (wave.png) is drawn with that instead, at its own shape, and faintly behind the bars so that the whole of it shows.
+// Point at a bar, drag along it or use
 // the arrow keys to read an episode. The list below has every show as a small wave, wider the more there is to hear (by the
 // square root of the hours, so a short show still shows). With more episodes than there is room for, a bar is a few of them.
 (function () {
@@ -12,13 +14,26 @@
   const S = { sel: null, ep: null, over: null, say: '', note: '', busy: false };
   let AL = [], loaded = false, awake = 1, again = () => {}, tag = '', device = '';
 
+  // ---- wide pictures ---------------------------------------------------------------------------------------------------
+  const wides = new Map();                     // by address; .c is the picture once it is here
+  function wideArt(id, changed) {
+    if (!changed) return null; const url = '/cover/podcast/' + id + '/wave.png?v=' + changed; let w = wides.get(url);
+    if (!w) { w = { c: null }; wides.set(url, w); const im = new Image(); im.onload = () => { w.c = lifted(im); for (const s of AL) if (s.wide === w && s.mini.parentNode) minis(s); stir(); }; im.src = url; }
+    return w;
+  }
+  function lifted(im) {                        // never quite black, like a cover (Look.print), so every bar keeps its shape
+    const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; const x = c.getContext('2d'); x.drawImage(im, 0, 0);
+    const d = x.getImageData(0, 0, c.width, c.height), p = d.data; for (let i = 0; i < p.length; i += 4) { const up = Math.max(0, 30 - p[i] * .3 - p[i + 1] * .59 - p[i + 2] * .11); p[i] += up * .8; p[i + 1] += up * .95; p[i + 2] += up * 1.2; }
+    x.putImageData(d, 0, 0); return c;
+  }
+
   // ---- the shows -----------------------------------------------------------------------------------------------------
   function take(d) {
     const was = new Map(AL.map(s => [s.folder, s])), at = S.sel && S.sel.folder, ep = S.ep && S.ep.i; device = d.device;
     AL = d.shows.map(s => {
       const o = was.get(s.folder), groups = []; let last;
       s.eps = s.eps.map(([t, season, n, date, sec, bytes], i) => { if (!groups.length || season !== last) groups.push({ season, eps: [] }); last = season; const e = { i, t, season, n, date, sec, bytes }; groups[groups.length - 1].eps.push(e); return e; });
-      s.groups = groups; s.sec = s.eps.reduce((a, e) => a + e.sec, 0); s.top = Math.max(1, ...s.eps.map(e => e.sec)); s.seasons = groups.filter(g => g.season !== null).length; s.pic = 'podcast/' + s.id; s.tex = Look.cover(s.pic, s.id * 7 + 3);
+      s.groups = groups; s.sec = s.eps.reduce((a, e) => a + e.sec, 0); s.top = Math.max(1, ...s.eps.map(e => e.sec)); s.seasons = groups.filter(g => g.season !== null).length; s.pic = 'podcast/' + s.id; s.tex = Look.cover(s.pic, s.id * 7 + 3); s.wide = wideArt(s.id, s.wide);
       s.newest = s.eps.reduce((a, e) => e.date.length === 10 && e.date > a ? e.date : a, ''); s.same = !!o && o.eps.length === s.eps.length && o.sec === s.sec; return s;
     });
     loaded = true; S.sel = AL.find(s => s.folder === at) || null; S.over = null; S.ep = S.sel && ep !== null && ep !== undefined && S.sel.same ? S.sel.eps[ep] : null; if (!S.sel) S.sel = AL[0] || null;
@@ -61,8 +76,8 @@
   function minis(only) {
     const most = Math.max(1, ...AL.map(s => s.sec)); let room = 0; for (const s of AL) { room = s.mini.parentNode.clientWidth; if (room) break; } if (!room) return;
     for (const s of AL) {
-      if (only && s !== only) continue; const c = s.mini, bars = Math.max(6, Math.round(room * Math.sqrt(s.sec / most) / 2)), n = s.eps.length, H = 36, im = Look.print(s.tex, 0); c.width = bars * 2; c.height = H; c.style.width = bars * 2 + 'px'; const x = c.getContext('2d'); x.imageSmoothingEnabled = false; if (!n) continue;
-      for (let i = 0; i < bars; i++) { const a = Math.floor(i * n / bars), z = Math.max(a + 1, Math.floor((i + 1) * n / bars)); let v = 0; for (let j = a; j < z; j++) v += s.eps[j].sec; const h = Math.max(1, Math.round(v / (z - a) / s.top * H / 2)); x.drawImage(im, i / bars * (N - 1), N / 2 - h * 1.6, 1, h * 3.2, i * 2, H / 2 - h, bars < 40 ? 1 : 2, h * 2); }
+      if (only && s !== only) continue; const own = s.wide && s.wide.c, c = s.mini, bars = Math.max(6, Math.round(room * Math.sqrt(s.sec / most) / 2)), n = s.eps.length, H = 36, im = Look.print(s.tex, 0); c.width = bars * 2; c.height = H; c.style.width = bars * 2 + 'px'; const x = c.getContext('2d'); x.imageSmoothingEnabled = !!own; if (!n) continue;
+      for (let i = 0; i < bars; i++) { const a = Math.floor(i * n / bars), z = Math.max(a + 1, Math.floor((i + 1) * n / bars)); let v = 0; for (let j = a; j < z; j++) v += s.eps[j].sec; const h = Math.max(1, Math.round(v / (z - a) / s.top * H / 2)); if (own) x.drawImage(own, i / bars * own.width, own.height * (.5 - h / H), own.width / bars, own.height * h * 2 / H, i * 2, H / 2 - h, bars < 40 ? 1 : 2, h * 2); else x.drawImage(im, i / bars * (N - 1), N / 2 - h * 1.6, 1, h * 3.2, i * 2, H / 2 - h, bars < 40 ? 1 : 2, h * 2); }
     }
   }
 
@@ -77,13 +92,17 @@
     const total = Math.max(L, 1); B = bars.map((b, i) => { const o = old.length ? old[Math.floor(i * old.length / bars.length)] : null; b.u = (b.x - X0) / total; b.uw = w / total; b.wide = L / W; return Object.assign(b, same && old.length === bars.length ? { cx: b.x, cw: b.w, ch: o.ch, late: 0 } : { cx: o ? o.cx : b.x, cw: o ? o.cw : b.w, ch: o ? o.ch : 0, late: still ? 0 : i / bars.length * .22 }); });
   }
   const stir = () => { awake = 1; again(); };
-  const FLAT = 'rgba(4,8,14,.4)';
+  const FLAT = 'rgba(4,8,14,.4)', TIP = 'rgba(214,236,232,.6)';
   function draw(t, dt) {
     const s = S.sel, x = Look.sharp(pic); if (!s) return; const e = still ? 1 : 1 - Math.exp(-dt * 9), im = Look.print(s.tex, 0), on = S.over || S.ep;
+    // a wide picture covers the whole wave at its own shape: z is screen pixels per picture pixel, (left, mid) its middle
+    const own = s.wide && s.wide.c, L = B.length ? W * B[0].wide : 0, z = own ? Math.max(L / own.width, HH * 2 / own.height) : 0, left = own ? (own.width - L / z) / 2 : 0, mid = own ? own.height / 2 : 0;
+    if (own && L) { x.globalAlpha = .1; x.drawImage(own, left, mid - HH / z, L / z, HH * 2 / z, B[0].x, CY - HH, L, HH * 2); x.globalAlpha = 1; }
     for (const b of B) {
       b.late -= dt; if (b.late <= 0) { b.cx += (b.x - b.cx) * e; b.cw += (b.w - b.cw) * e; b.ch += (b.h - b.ch) * e; }
-      const thin = b.cw < 5, breath = still ? 1 : 1 + .03 * Math.sin(t * 2.2 - b.x * .018), h = Math.round(b.ch * breath), w = thin ? Math.max(1, Math.floor(b.cw) - 1) : b.cw - 2, mine = on && b.eps.includes(on), cut = N * b.wide;
-      const X = thin ? Math.round(b.cx) : b.cx, edge = thin ? 0 : 1; x.fillStyle = '#04080E'; x.fillRect(X - edge, CY - h - 3, w + edge * 2, h * 2 + 6); x.drawImage(im, (N - cut) / 2 + b.u * cut * .992, N / 2 - h / HH * N / 4, Math.max(.4, b.uw * cut * w / b.w), Math.max(.5, h / HH * N / 2), X, CY - h, w, h * 2);
+      const thin = !own && b.cw < 5, breath = still ? 1 : 1 + .03 * Math.sin(t * 2.2 - b.x * .018), h = Math.round(b.ch * breath), w = own ? Math.max(1, Math.round(b.cx + b.cw) - Math.round(b.cx) - 1) : thin ? Math.max(1, Math.floor(b.cw) - 1) : b.cw - 2, mine = on && b.eps.includes(on), cut = N * b.wide;
+      const X = thin || own ? Math.round(b.cx) : b.cx, edge = thin || own ? 0 : 1; x.fillStyle = '#04080E'; x.fillRect(X - edge, CY - h - 3, w + edge * 2, h * 2 + 6); if (own) x.drawImage(own, left + b.u * L / z, mid - h / z, w / z, Math.max(.5, h * 2 / z), X, CY - h, w, h * 2); else x.drawImage(im, (N - cut) / 2 + b.u * cut * .992, N / 2 - h / HH * N / 4, Math.max(.4, b.uw * cut * w / b.w), Math.max(.5, h / HH * N / 2), X, CY - h, w, h * 2);
+      if (own) { x.fillStyle = TIP; x.fillRect(X, CY - h - 2, w, 2); x.fillRect(X, CY + h, w, 2); }      // the ends, so each length still reads against the faint copy
       if (mine) { x.fillStyle = '#fff'; x.fillRect(X, CY - h - 10, Math.max(3, w), 6); x.fillRect(X, CY + h + 4, Math.max(3, w), 6); } else if (on) { x.fillStyle = FLAT; x.fillRect(X, CY - h, w, h * 2); }
     }
     if (names.length > 1) { x.font = FACE(0, 16); x.textBaseline = 'middle'; x.lineWidth = 5; x.lineJoin = 'round'; x.strokeStyle = 'rgba(5,9,14,.85)'; x.fillStyle = '#E3EAEE'; const say = [g => g.t, g => g.n ? 'S' + g.n : g.t, g => g.n ? '' + g.n : ''], fits = say.find(k => names.every((g, i) => x.measureText(k(g)).width + 10 <= (names[i + 1] ? names[i + 1].x : W + 10) - g.x)) || say[2]; let end = -1; for (const g of names) { const t = fits(g); if (!t || g.x < end || g.x + x.measureText(t).width > W) continue; x.strokeText(t, g.x, H - 12); x.fillText(t, g.x, H - 12); end = g.x + x.measureText(t).width + 8; } }
