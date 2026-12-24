@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -412,3 +413,13 @@ def test_the_newest_releases_are_kept_and_old_ones_pruned(rig):
         assert r.returncode == 0, out(r)
         os.utime(rig.release(), None)
     assert len(list((rig.app / ".deploy" / "releases").iterdir())) == 2
+
+
+def test_no_deploy_script_pipes_into_grep_q_under_pipefail():
+    """`printf ... | grep -q` fails now and then under pipefail: grep exits at the first match, printf dies of SIGPIPE, and
+    the pipeline reports "not found". apply-release.sh once held a release for a migration that was already applied."""
+    for script in (ROOT / "deploy" / "cadence").glob("*.sh"):
+        text = script.read_text()
+        if "pipefail" in text:
+            bad = [ln.strip() for ln in text.splitlines() if not ln.lstrip().startswith("#") and re.search(r"\|\s*grep\s+-\w*q", ln)]
+            assert not bad, f"{script.name}: {bad}"
