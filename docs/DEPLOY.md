@@ -63,6 +63,83 @@ Migrations are `cadence/ledger/migrations/NNN_name.sql`, applied in order, once.
   everything, remove `data/cadence.db-wal` and `-shm`, copy it over `data/cadence.db`), and `old.manifest`. Then
   `deploy/cadence/run-cadence-serve.sh --apply` and `docker restart cadence-web`.
 
+## Deploying without the Mac
+
+You don't have to run `deploy.sh` yourself. Unraid can watch GitHub and deploy `main` on its own. It's the same
+`apply-release.sh` doing the work, so you get the same checks, the same backup and the same automatic rollback. Only
+the "fetch the release and call it" part moves from the Mac to Unraid.
+
+Every 5 minutes it does this (`deploy/cadence/auto-update.sh`):
+
+1. Asks GitHub for the newest commit on `main`. If that's already live, it stops.
+2. Checks that the live commit is in `main`'s history. If it isn't, someone deployed another branch by hand, and it
+   won't overwrite that. It messages you instead.
+3. Waits for the `tests` workflow on that commit to pass. If the tests are red it tells you once and does nothing.
+4. Downloads the commit and hands it to `apply-release.sh --auto --apply`.
+
+### What it deploys by itself, and what it holds for you
+
+It only ships a release by itself if the release is safe to ship while nobody is watching.
+
+| The release... | What happens |
+|---|---|
+| changes code under `cadence/` and nothing risky | deployed, and you get a ntfy message |
+| has a database migration | **held**: you get a message and nothing is touched |
+| changes `Dockerfile`, `pyproject.toml` or `deploy/cadence/` | **held**: that's the machinery itself (or a new dependency) |
+| changes only docs, tests or the Mac scripts | nothing to deploy, so nothing restarts |
+| arrives while a download is running, or another deploy has the lock | waits, and tries again 5 minutes later |
+| fails a check, or doesn't come up healthy | rolled back (code and ledger), you get a message, and it isn't tried again until `main` has a newer commit |
+
+When something is held, look at what changed and then say yes in either of two ways:
+
+```sh
+/mnt/cache/appdata/cadence/deploy/cadence/auto-update.sh --approve    # on Unraid
+deploy/deploy.sh --apply                                              # from a checkout, like before
+```
+
+Either one runs the full deploy with the backup, and the held release is gone from the waiting list once it's live.
+
+### The switches
+
+```sh
+auto-update.sh --status     # what's live, paused or not, what's waiting for you
+auto-update.sh --pause      # stop deploying (do this before you deploy by hand and don't want it to jump in)
+auto-update.sh --resume
+auto-update.sh --check      # one pass that only runs the checks: changes nothing, sends nothing
+auto-update.sh --retry      # forget that the newest main commit was rejected and try it again
+```
+
+A manual `deploy.sh --rollback` pauses it by itself. Otherwise it would see `main` is ahead of what you just rolled
+back to, and put the bad release straight back. Run `--resume` when you're ready.
+
+### Setting it up (once)
+
+1. **Get the script onto Unraid.** The updater ships inside a release, so the first time (and only the first time) you
+   deploy the ordinary way: `deploy/deploy.sh --apply` from a checkout.
+2. **Make a token.** The repo is private, so Unraid needs a key to read it. On GitHub go to Settings, Developer
+   settings, Fine-grained tokens, and make one for **only** `Endermoon21/cadence` with read access to **Contents**,
+   **Actions** and **Metadata**. Nothing else. It can't push, and it can't touch any other repo.
+3. **Put it on Unraid** in `/mnt/cache/appdata/cadence/deploy.env`, and lock the file down:
+   ```sh
+   echo 'CADENCE_DEPLOY_TOKEN=github_pat_...' > /mnt/cache/appdata/cadence/deploy.env
+   chmod 600 /mnt/cache/appdata/cadence/deploy.env
+   ```
+   Nothing else is needed (`CADENCE_DEPLOY_REPO`, `CADENCE_DEPLOY_BRANCH` and `CADENCE_DEPLOY_WORKFLOW` default to
+   `Endermoon21/cadence`, `main` and `tests`). The script refuses a file other people can read.
+4. **Try it by hand:** `auto-update.sh --check`. It should say "up to date", or tell you what it would do.
+5. **Schedule it.** In User Scripts, add `/mnt/cache/appdata/cadence/deploy/cadence/auto-update.sh` with the custom
+   schedule `*/5 * * * *`.
+
+The messages go to the ntfy topic already in `cadence.env`. If there's no topic, it still works, you just have to look
+at the User Scripts log. Its own state lives in `.deploy/auto/` (`paused`, `awaiting`, `rejected`, `last-run.log`).
+
+### What it can't do
+
+* It won't deploy a migration without you. That's on purpose. A migration is the one thing a rollback can't fully undo
+  if a lot happens before you notice.
+* It can't deploy while GitHub is down, or while the token has expired. The log says so, and the live code keeps running.
+* It doesn't touch the Mac scripts, `slskd` or `cadence.env`, same as `deploy.sh`.
+
 ## What is on the server
 
 ```
@@ -74,15 +151,16 @@ Migrations are `cadence/ledger/migrations/NNN_name.sql`, applied in order, once.
     current.manifest      sha256 of every file the live release put there (the drift check compares against it)
     history.log           one line per applied release
     releases/<time>-<sha>/   meta, cadence.db (ledger backup), prev-code.tgz, old/new.manifest, added/removed.list
+  .deploy/auto/           the automatic updater's state (paused, awaiting, rejected, last-run.log)
   data/cadence.db         the ledger (never in a release)
-  cadence.env, web.env, secrets/   never in a release
+  cadence.env, web.env, deploy.env, secrets/   never in a release
 ```
 
 ## What this does not deploy
 
 * `deploy/mac/*` (the card sync helper): run on the Mac, copy by hand (`docs/PRODUCTION.md`, "Card copy on the Mac").
 * `deploy/slskd/run-slskd.sh`: the Soulseek/VPN containers; run it by hand after changing it.
-* Cron entries and Unraid User Scripts.
+* Cron entries and Unraid User Scripts (the `auto-update.sh` schedule is one: see "Deploying without the Mac").
 * Changes to `cadence.env` / `web.env` (secrets are never in git).
 
 ## Needs on Unraid
@@ -91,6 +169,12 @@ Migrations are `cadence/ledger/migrations/NNN_name.sql`, applied in order, once.
 prompt. Nothing else is installed.
 
 ## Tests
+
+`tests/test_auto_update.py` runs `auto-update.sh` the same way against a fake GitHub and ntfy (a local HTTP server that
+answers from the test's git repo): a migration is held and `--approve` ships it, a code-only commit goes out by itself,
+red or pending tests wait, a live commit that isn't in `main` is left alone, a busy server waits, a broken release is
+rolled back and not retried, a docs-only commit does nothing, a manual rollback pauses it, and the token never goes to
+the download host.
 
 `tests/test_deploy_release.py` runs the real scripts under bash against a fake Unraid (a temp appdata, a real SQLite
 ledger, a fake `docker` and `ssh`): checks change nothing, apply migrates and swaps, a release that is older than the
