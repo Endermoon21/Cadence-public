@@ -3658,7 +3658,7 @@ def build_parser() -> argparse.ArgumentParser:
                           ).add_subparsers(dest="sub", required=True)
     s = meta.add_parser("audit", help="count artists, releases, files and folders lacking ids, dates, genres or covers "
                         "(read-only; no network)")
-    s.add_argument("--library", metavar="DIR", help="also read one file per folder; default: $CADENCE_LIBRARY if set")
+    s.add_argument("--library", metavar="DIR", help="also read the files of each folder (until a picture is found); default: $CADENCE_LIBRARY if set")
     s.add_argument("--artist", metavar="NAME", help="only this artist's folders (with a library)")
     s.add_argument("--csv", metavar="FILE", help="write one row per folder (needs the library); refuses to replace a file")
     s.set_defaults(fn=cmd_metadata_audit)

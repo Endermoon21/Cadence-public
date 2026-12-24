@@ -188,7 +188,7 @@ def audit(conn: sqlite3.Connection) -> dict:
 
 def audit_folders(conn: sqlite3.Connection, library: Path, artist: str | None = None) -> list[dict]:
     """One row per usable folder, with what is on disk: a picture file, and (from its first readable file) the embedded
-    picture, year and genre. Reads one file per folder; writes nothing."""
+    picture, year and genre. Reads the first readable file per folder (more only while no picture has been found); writes nothing."""
     rows = []
     for f in folders(conn, artist):
         if f.skip:
@@ -196,12 +196,15 @@ def audit_folders(conn: sqlite3.Connection, library: Path, artist: str | None = 
         d = library / f.dir if f.dir else library
         pic = folder_picture(d)
         probe: dict = {}
-        for rel in f.paths:
+        for rel in f.paths:         # year and genre from the first readable file; art if ANY file carries a picture
             try:
-                probe = embed.probe(library / rel)
-                break
+                one = embed.probe(library / rel)
             except (embed.Unsupported, OSError):
                 continue
+            probe = probe or dict(one)
+            if one["art"]:
+                probe["art"] = True
+                break
         mbid = conn.execute("SELECT mbid FROM artist WHERE id = ?", (f.artist_id,)).fetchone()[0]
         rows.append({"artist": f.artist, "album": f.title, "dir": f.dir, "files": len(f.paths),
                      "release_id": f.release_id, "artist_mbid": bool((mbid or "").strip()),
@@ -493,7 +496,7 @@ def format_audit(res: dict, disk: dict | None = None) -> str:
     if d["no_embedded_art_examples"]:
         lines.append("  folders with no embedded art: " + "; ".join(d["no_embedded_art_examples"]))
     if disk is not None:
-        lines += [f"On disk ({disk['folders']} folders, one file read per folder): {disk['no_cover']} have no cover at all "
+        lines += [f"On disk ({disk['folders']} folders, first file read per folder): {disk['no_cover']} have no cover at all "
                   f"(no picture file, nothing embedded); {disk['picture_but_no_embedded']} have a picture file but nothing "
                   f"embedded; no year tag {disk['no_year']}; no genre tag {disk['no_genre']}; "
                   f"{disk['unreadable']} unreadable"]

@@ -536,3 +536,13 @@ def test_no_ledger_leaves_release_dates_and_links_alone_and_only_covers_remain(t
     assert all(not mutagen.flac.FLAC(f).pictures for f in (lib / "Neil Young" / "Harvest").glob("*.flac"))   # no embed, no tags
     done = plan(conn, lib, FakeMB([hit()], INFO), FakeArchive(), ledger=False)
     assert done.status == "complete"                              # with the cover there, nothing is left to fetch
+
+
+@needs_ffmpeg
+def test_audit_folders_counts_a_folder_as_covered_when_any_file_has_art_not_just_the_first(tmp_path):
+    conn = fresh()
+    lib, aid, rid = seed_library(tmp_path, conn, n=3)
+    f = embed.fill(lib / "Neil Young" / "Harvest" / "03.flac", cover=JPEG)       # only the LAST file carries a picture
+    assert f == {"art": True}
+    row = metadata.audit_folders(conn, lib)[0]
+    assert row["embedded_art"] is True and row["year"] == ""
