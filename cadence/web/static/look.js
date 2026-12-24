@@ -133,7 +133,7 @@
   // the cover of a release; `seed` picks the stand-in picture until (or unless) there is real art
   function cover(id, seed) {
     const c = art(id); if (c) return c;
-    const k = seed || id || 1; let s = sketches.get(k);
+    const k = +(seed || id) || +String(id).replace(/\D+/g, '') || 1; let s = sketches.get(k);   // an id can be "artist/12"
     if (!s) { if (sketches.size > 700) sketches.clear(); s = sketch(k); sketches.set(k, s); }
     return s;
   }

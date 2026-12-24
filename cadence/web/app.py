@@ -30,7 +30,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from cadence.web import artwork, cardsync, data, diagnostics, feed, fold, isles, lossy as lossy_page, news, orbit, pods, trashed, wall
+from cadence.web import artwork, cardsync, data, diagnostics, fanart, feed, fold, isles, lossy as lossy_page, news, orbit, pods, trashed, wall
 from cadence.web.serve_link import ServeError, ServeLink
 from cadence.web.covers import cover
 
@@ -228,10 +228,11 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
                 except OSError:
                     out.append(None)
             return tuple(out)
-        now = stamp()
+        photos = fanart.key(db_path) is not None
+        now = (stamp(), photos)
         kept = walls.get("last")
         if kept is None or kept[0] != now:
-            body = json.dumps(with_conn(wall.artists), ensure_ascii=False, separators=(",", ":")).encode()
+            body = json.dumps(with_conn(lambda c: wall.artists(c, photos)), ensure_ascii=False, separators=(",", ":")).encode()
             kept = walls["last"] = (now, body, '"' + hashlib.sha1(body).hexdigest()[:16] + '"')
         _, body, etag = kept
         headers = {"Cache-Control": "no-cache", "ETag": etag}
@@ -477,7 +478,7 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
             if d is None:
                 return render(request, "missing.html", c, "library", status_code=404)
             return render(request, "artist.html", c, "library", a=d,
-                          art=data.artist_art(c, artist_id).get(artist_id))
+                          art=(fanart.key(db_path) and data.photo_ref(c, artist_id)) or data.artist_art(c, artist_id).get(artist_id))
         return with_conn(go)
 
     @app.get("/album/{release_id:int}", response_class=HTMLResponse)
@@ -646,7 +647,8 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
     def suggest_library(q: str = ""):
         """The instant half of the type-ahead: albums and artists already in the ledger."""
         q = _clip(q, 120)
-        return JSONResponse({"results": with_conn(lambda c: data.add_suggest_library(c, q)) if q else []},
+        photos = fanart.key(db_path) is not None
+        return JSONResponse({"results": with_conn(lambda c: data.add_suggest_library(c, q, photos)) if q else []},
                             headers={"Cache-Control": "no-store"})
 
     @app.get("/api/suggest/catalog")
@@ -1136,6 +1138,28 @@ def create_app(db_path: str | Path | None = None, *, library_dir: str | Path | N
             return artwork.release_art(c, int(release_id), library=Path(lib_root) if lib_root else None,
                                        covers_dir=covers_dir, ffmpeg=shutil.which("ffmpeg"), http=art_http or requests)
         return _picture(request, with_conn(go))
+
+    @app.get("/cover/artist/{artist_id:int}.jpg")
+    def artist_photo(request: Request, artist_id: int):
+        """A photo of the artist from fanart.tv (see fanart.py), else the cover that stood for them before; 404 keeps the sprite."""
+        def go(c):
+            import requests
+            http = art_http or requests
+            api_key = fanart.key(db_path)
+            row = c.execute("SELECT mbid FROM artist WHERE id = ?", (artist_id,)).fetchone() if c is not None else None
+            if row is None:
+                return None, 0
+            if api_key and row["mbid"]:
+                shot = fanart.photo(row["mbid"], covers_dir=covers_dir, api_key=api_key, http=http)
+                if shot is not None:
+                    return shot, 86400
+            release_id = data.artist_art(c, artist_id).get(artist_id) or data.artist_cover(c, artist_id)
+            if release_id is None:
+                return None, 0
+            return artwork.release_art(c, release_id, library=Path(lib_root) if lib_root else None,
+                                       covers_dir=covers_dir, ffmpeg=shutil.which("ffmpeg"), http=http), 300
+        art, age = with_conn(go)
+        return _picture(request, art, age=age)      # the stand-in is kept briefly, so the photo can take over
 
     @app.get("/cover/podcast/{show_id:int}.jpg")
     def podcast_cover(request: Request, show_id: int):

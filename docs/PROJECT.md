@@ -436,6 +436,7 @@ You run `python -m cadence <command>` (or the `cadence` script). Every command t
 | `CADENCE_JELLYFIN_USER` | whose Jellyfin plays count for `for-you`, when Jellyfin has several users |
 | `CADENCE_NAVIDROME_URL`, `CADENCE_NAVIDROME_USER`, `CADENCE_NAVIDROME_PASSWORD` | Navidrome Subsonic `startScan` (salted token; the password is never sent) |
 | `CADENCE_HA_WEBHOOK` | Home Assistant webhook, `{"event": "cadence_placed", "albums": [...]}` |
+| `CADENCE_FANART_KEY` | your fanart.tv project key: artist photos in the Library and the Add page search, for artists with a MusicBrainz id. The web UI also reads it from `secrets/fanart.key`, next to the folder the ledger is in (sent only to fanart.tv, never logged) |
 | `CADENCE_COVERS` | album-art cache folder of the web UI (default: `covers` beside `CADENCE_DB`) |
 | `CADENCE_FILL_ON_ADD` | set to `0` to stop `serve` filling in a cover, year and genre for an album right after it grabs it (default: on) |
 | `CADENCE_FILL_ON_ADD_EMBED` | set to `1` to also write the cover into the audio files of a new album (default: off, because it rewrites the files) |
